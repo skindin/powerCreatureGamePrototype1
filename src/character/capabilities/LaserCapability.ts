@@ -7,7 +7,7 @@ import type { Arena } from "../../engine/Arena.js";
  */
 export class LaserCapability {
   public static getAnticipatedModifier(char: Character): AnticipatedModifier | null {
-    if (char.laserModule && char.laserModule.enabled && char.laserModule.isAiming && !char.laserModule.isFiring) {
+    if (char.laserModule && char.laserModule.enabled && char.laserModule.consumesEnergy && char.laserModule.isAiming && !char.laserModule.isFiring) {
       const demandedPower = char.laserModule.calculateDemandedPower(
         char.properties,
         char.laserPowerFraction > 0 ? char.laserPowerFraction : 1.0

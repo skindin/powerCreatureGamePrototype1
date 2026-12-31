@@ -474,29 +474,28 @@ export class ThrowModule {
 
     const mass = Math.max(0.05, heldObject.mass);
 
-    // If consumesEnergy, max throw speed is governed by maxThrowSpeed * strength (speedCap),
-    // bounded by available burst power/energy (up to full burst capacity):
-    // E_metabolic <= maxPower (1.0s full burst exertion = 500 Joules of muscle energy)
-    // W_mech = E_metabolic * efficiency * strength
-    // v_max = sqrt(2 * W_mech / m)
-    if (this.consumesEnergy && thrower) {
+    // Always enforce throw power capacity (maxPower * strength), regardless of whether energy is consumed.
+    // Energy/stamina reserves only further constrain max speed when consumesEnergy is enabled.
+    if (thrower) {
+      const throwCap = this.maxPowerProp.get(thrower.properties);
       const ep = thrower.energyPool;
-      if (ep && ep.enabled) {
-        const throwCap = this.maxPowerProp.get(thrower.properties);
-        const efficiency = Math.max(0.01, ep.getMuscleEfficiency(thrower.properties));
+      const efficiency = Math.max(
+        0.01,
+        ep ? ep.getMuscleEfficiency(thrower.properties) : (thrower.properties?.get("muscleEfficiency") ?? 0.25)
+      );
+      let maxDeliverableMetabolicJoules = throwCap * strength;
+      if (this.consumesEnergy && ep && ep.enabled) {
         const currentStamina = ep.currentStaminaProp.get(thrower.properties);
         const poolEnergy = ep.infiniteEnergy ? Infinity : ep.getCurrentEnergy(thrower.properties);
-        // The maximum metabolic energy deliverable in an instantaneous throw burst:
-        // Capped by throw power rating * strength, available stamina Joules, and reservoir pool energy:
-        const maxDeliverableMetabolicJoules = Math.min(
-          throwCap * strength,
+        maxDeliverableMetabolicJoules = Math.min(
+          maxDeliverableMetabolicJoules,
           currentStamina,
           poolEnergy
         );
-        const availableMechJoules = Math.max(0, maxDeliverableMetabolicJoules) * efficiency;
-        const massLimitedSpeed = Math.sqrt((2 * Math.max(0.1, availableMechJoules)) / mass);
-        return massLimitedSpeed;
       }
+      const availableMechJoules = Math.max(0, maxDeliverableMetabolicJoules) * efficiency;
+      const massLimitedSpeed = Math.sqrt((2 * Math.max(0.1, availableMechJoules)) / mass);
+      return massLimitedSpeed;
     }
 
     // Baseline fallback: F = m * a scaling against 1.0u reference mass

@@ -15,7 +15,9 @@ import { GameObject } from "../../engine/GameObject.js";
 import { GrabIntentArbiter } from "../../character/capabilities/GrabIntentArbiter.js";
 import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
+import { FlightCapability } from "../../character/capabilities/FlightCapability.js";
 import { VomitCapability } from "../../character/capabilities/VomitCapability.js";
+import { EnergyGrowthCapability } from "../../character/capabilities/EnergyGrowthCapability.js";
 import { ServerObjectSync } from "./ServerObjectSync.js";
 
 export class ServerReliableActionProcessor {
@@ -163,6 +165,21 @@ export class ServerReliableActionProcessor {
         ent.supportingSurfaceHeight =
           supWall && ent.position.z >= supWall.wallHeight - 0.05 ? supWall.wallHeight : 0;
       };
+      const reconcileBarfBallBeforeRelease = (target: GameObject | null | undefined): void => {
+        (char as any)._serverVomitDepositActive = false;
+        char.isVomitDepositing = false;
+        (char as any)._serverEatingActive = false;
+        char.isUsingItem = false;
+        if (
+          target &&
+          target.id.startsWith("vomit_glob_") &&
+          typeof actAny.barfBallEnergy === "number" &&
+          Number.isFinite(actAny.barfBallEnergy)
+        ) {
+          VomitCapability.reconcileServerBarfBallEnergy(char, target, actAny.barfBallEnergy, sim.arena);
+          EnergyGrowthCapability.tick(char);
+        }
+      };
 
       if (actType === "pickup") {
         if (char.isDying || (char as any).isAwaitingRespawn) continue;
@@ -187,34 +204,43 @@ export class ServerReliableActionProcessor {
             const grabRes = GrabIntentArbiter.executeGrab(char, itemToHold, sim.arena.wallHeight);
             let mode = grabRes.mode;
             if (!grabRes.success) {
-              // Network latency reach tolerance (up to 1.4x reach)
-              const dx = itemToHold.position.x - char.position.x;
-              const dy = itemToHold.position.y - char.position.y;
-              const dz = (itemToHold.position.z ?? 0) - (char.position.z ?? 0);
-              const dist3D = Math.hypot(dx, dy, dz);
-              const maxToleranceReach = Math.max(
-                char.pickupModule?.enabled ? char.pickupModule.pickupReachProp.get(char.properties) : 0,
-                char.grappleModule?.enabled ? char.grappleModule.getGrappleReach(char.properties) : 0,
-                char.telekinesisModule?.enabled ? char.telekinesisModule.getTelekinesisReach(char.properties) : 0
-              ) * 1.45;
+              // Network latency reach tolerance (up to 1.45x reach, using continuous swept 3D closest approach)
+              const approach = GrabIntentArbiter.computeSweptGrabApproach(char, itemToHold, sim.arena.wallHeight);
+              const dist3D = approach.minDist3D;
+              const basePickupReach = char.pickupModule?.enabled
+                ? char.pickupModule.pickupReachProp.get(char.properties)
+                : 0;
+              const baseGrappleReach = char.grappleModule?.enabled
+                ? char.grappleModule.getGrappleReach(char.properties)
+                : 0;
+              const baseTkReach = char.telekinesisModule?.enabled
+                ? char.telekinesisModule.getTelekinesisReach(char.properties)
+                : 0;
+              const maxToleranceReach = Math.max(basePickupReach, baseGrappleReach, baseTkReach) * 1.45;
               if (dist3D <= maxToleranceReach && !itemToHold.isImmovable) {
-                const tkReach = char.telekinesisModule?.enabled
-                  ? char.telekinesisModule.getTelekinesisReach(char.properties) * 1.45
-                  : 0;
-                const pickupReach = char.pickupModule?.enabled
-                  ? char.pickupModule.pickupReachProp.get(char.properties) * 1.45
-                  : 0;
-                const grappleReach = char.grappleModule?.enabled
-                  ? char.grappleModule.getGrappleReach(char.properties) * 1.45
-                  : 0;
-                if (char.pickupModule?.enabled && GrabIntentArbiter.canLift(char, itemToHold) && dist3D <= pickupReach) {
+                const tkReach = baseTkReach * 1.45;
+                const pickupReach = basePickupReach * 1.45;
+                const grappleReach = baseGrappleReach * 1.45;
+                if (
+                  char.pickupModule?.enabled &&
+                  GrabIntentArbiter.canLift(char, itemToHold) &&
+                  char.pickupModule.isWithinRelativeVelocity(char, itemToHold) &&
+                  dist3D <= pickupReach
+                ) {
                   char.pickupModule.pickup(char, itemToHold);
                   if ((char.heldObject as GameObject | null) === itemToHold) {
                     itemToHold.isHeld = true;
                     itemToHold.heldBy = char;
                     mode = "pickup";
                   }
-                } else if (char.grappleModule?.enabled && dist3D <= grappleReach) {
+                } else if (
+                  char.grappleModule?.enabled &&
+                  char.grappleModule.isWithinRelativeVelocity(char, itemToHold) &&
+                  dist3D <= grappleReach
+                ) {
+                  if (approach.endDist3D > baseGrappleReach) {
+                    GrabIntentArbiter.snapTargetToSweptCatchPoint(char, itemToHold, approach, baseGrappleReach);
+                  }
                   char.grappledTarget = itemToHold;
                   (itemToHold as any).grappledBy = char;
                   char.hasDiedAwaitingNewPickup = false;
@@ -264,6 +290,7 @@ export class ServerReliableActionProcessor {
         let releasedAny = false;
         if (char.heldObject && char.pickupModule && matchesDropTarget(char.heldObject)) {
           const held = char.heldObject;
+          reconcileBarfBallBeforeRelease(held);
           applyBoundedReleasePos(held, 2.2, true);
           char.pickupModule.drop(char);
           if (held) {
@@ -277,6 +304,7 @@ export class ServerReliableActionProcessor {
         }
         if (char.grappledTarget && matchesDropTarget(char.grappledTarget)) {
           const gr = char.grappledTarget;
+          reconcileBarfBallBeforeRelease(gr);
           GrappleCapability.releaseGrapple(char);
           if (!gr.isCharacter) {
             const maxGrOffset = Math.max(2.2, (char.grappleModule?.getGrappleReach(char.properties) ?? 1.35) * 1.45);
@@ -304,11 +332,20 @@ export class ServerReliableActionProcessor {
         }
         sim.syncGrappleTransitions();
       } else if (actType === "throw") {
-        const throwTarget = char.heldObject || (act.targetObjectId ? (() => {
-          const t = findTargetById(act.targetObjectId);
-          return t && (!t.isHeld || t.heldBy === char) ? t : null;
-        })() : null);
+        const throwTarget =
+          char.heldObject ||
+          (char.grappledTarget && (!act.targetObjectId || char.grappledTarget.id === act.targetObjectId)
+            ? char.grappledTarget
+            : null) ||
+          (act.targetObjectId ? (() => {
+            const t = findTargetById(act.targetObjectId);
+            return t && (!t.isHeld || t.heldBy === char) ? t : null;
+          })() : null);
         if (throwTarget && char.throwModule) {
+          reconcileBarfBallBeforeRelease(throwTarget);
+          if (char.grappledTarget === throwTarget) {
+            GrappleCapability.releaseGrapple(char);
+          }
           if (!char.heldObject) {
             char.heldObject = throwTarget;
             throwTarget.isHeld = true;
@@ -326,40 +363,75 @@ export class ServerReliableActionProcessor {
             y: (act as any).launchStartY,
             z: (act as any).launchStartZ ?? 0
           } : undefined;
+          const savedMaxPower = char.throwModule.maxPowerProp.literalValue;
+          let bumpedMaxPower = false;
+          let usedRttStaminaTopUp = false;
+          const throwConsumesEnergy = Boolean(char.throwModule.consumesEnergy && char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy);
+          if (throwConsumesEnergy && char.energyPool) {
+            if (char.energyPool.isExhausted || char.energyPool.getCurrentStamina(char.properties) <= 0.5) {
+              continue;
+            }
+          }
           if (char.energyPool && launchVel) {
             const pool = char.energyPool;
             const heldMass = throwTarget.hasMass ? Math.max(0.1, throwTarget.mass) : 1.0;
             const launchSpeed = Math.hypot(launchVel.vx, launchVel.vy, launchVel.vz);
             const poolEfficiency = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
-            const neededJoules = (0.5 * heldMass * launchSpeed * launchSpeed) / poolEfficiency + 100;
-            pool.isExhausted = false;
+            const actualCost = (0.5 * heldMass * launchSpeed * launchSpeed) / poolEfficiency;
             const curStam = pool.getCurrentStamina(char.properties);
-            if (curStam < neededJoules) {
-              pool.currentStaminaProp.set(neededJoules, char.properties);
+            // Allow only a tiny RTT tolerance without clearing exhaustion or minting free stamina/energy
+            if (
+              !pool.isExhausted &&
+              !pool.infiniteEnergy &&
+              curStam < actualCost &&
+              curStam >= actualCost * 0.85 &&
+              actualCost - curStam <= 60
+            ) {
+              pool.currentStaminaProp.set(
+                Math.min(pool.getMaxStamina(char.properties), actualCost),
+                char.properties
+              );
+              usedRttStaminaTopUp = true;
             }
-            if (!pool.infiniteEnergy && pool.getCurrentEnergy(char.properties) < neededJoules) {
-              pool.currentEnergyProp.set(neededJoules, char.properties);
-            }
-            if (char.throwModule && char.throwModule.maxPowerProp.get(char.properties) < neededJoules) {
-              char.throwModule.maxPowerProp.set(neededJoules, char.properties);
+            if (char.throwModule.maxPowerProp.get(char.properties) < actualCost) {
+              char.throwModule.maxPowerProp.set(actualCost, char.properties);
+              bumpedMaxPower = true;
             }
           }
-          const thrown = char.throwModule.throwHeldObject(
-            char,
-            aimX,
-            aimY,
-            sim.arena,
-            undefined,
-            undefined,
-            act.isLockHeld ?? false,
-            launchVel,
-            launchPos
-          );
+          let thrown: GameObject | null = null;
+          try {
+            thrown = char.throwModule.throwHeldObject(
+              char,
+              aimX,
+              aimY,
+              sim.arena,
+              undefined,
+              undefined,
+              act.isLockHeld ?? false,
+              launchVel,
+              launchPos
+            );
+          } finally {
+            if (bumpedMaxPower && char.throwModule) {
+              char.throwModule.maxPowerProp.literalValue = savedMaxPower;
+            }
+          }
           if (thrown) {
+            if (
+              throwConsumesEnergy &&
+              char.energyPool &&
+              (usedRttStaminaTopUp || char.energyPool.getCurrentStamina(char.properties) <= 5.0)
+            ) {
+              char.energyPool.setCurrentStamina(0, char.properties);
+            }
             throwTarget.isHeld = false;
             throwTarget.heldBy = null;
+            thrown.isInFlight = true;
+            thrown.applyKnockbackWindow(2500);
+            thrown.wakeUp();
             applyRollStateFromAction(thrown);
             syncSurfaceHeightAtPos(thrown);
+            EnergyGrowthCapability.tick(char);
             (char as any)._lastServerThrowTime = performance.now();
             (char as any)._pendingThrowUntilMs = 0;
           }
@@ -373,7 +445,7 @@ export class ServerReliableActionProcessor {
           if (elapsedMs < cooldownMs * 0.5) continue;
           const bypassCooldown = elapsedMs >= Math.min(cooldownMs * 0.8, cooldownMs - 75);
 
-          if (char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy) {
+          if (char.meleeModule.consumesEnergy && char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy) {
             const pool = char.energyPool;
             const maxForce = char.meleeModule.getMaxForce(char.properties);
             const eff = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
@@ -469,6 +541,67 @@ export class ServerReliableActionProcessor {
             (char as any)._lastServerTelepunchTime = nowTp;
           }
         }
+      } else if (actType === "slam") {
+        if (char.isDying || (char as any).isAwaitingRespawn) continue;
+        if (char.slamModule && char.slamModule.enabled) {
+          const nowSlam = performance.now();
+          const cooldownMs = char.slamModule.getCooldownSec(char.properties) * 1000.0;
+          const sinceLast = nowSlam - ((char as any)._lastServerSlamTime ?? 0);
+          if (sinceLast < Math.max(160, cooldownMs * 0.5)) continue;
+          const elapsedMod = nowSlam - char.slamModule.lastSlamTime;
+          if (elapsedMod < cooldownMs * 0.72) continue;
+
+          // Allow slight network jitter tolerance on slam cooldown
+          if (!char.slamModule.canSlamNow(nowSlam, char.properties)) {
+            char.slamModule.lastSlamTime = nowSlam - cooldownMs - 5;
+          }
+          const rawImpact = Number(actAny.impactSpeed ?? 0);
+          const clampedImpact = Number.isFinite(rawImpact) ? Math.max(0, Math.min(28, rawImpact)) : 0;
+          const candidates = [...sim.allCharacters.filter((c) => c !== char), ...sim.objects];
+          const res = char.slamModule.executeSlam(char, clampedImpact, candidates, sim.arena, nowSlam);
+          if (res) {
+            (char as any)._lastServerSlamTime = nowSlam;
+            char.isSlamArmed = false;
+            char.slamPeakDownwardSpeed = 0;
+          }
+        }
+      } else if (actType === "self_throw") {
+        if (char.isDying || (char as any).isAwaitingRespawn) continue;
+        if (char.flightModule && char.flightModule.dashEnabled) {
+          const nowDash = performance.now();
+          const cooldownMs = char.flightModule.getDashCooldownSec(char.properties) * 1000.0;
+          const sinceLast = nowDash - ((char as any)._lastServerDashTime ?? 0);
+          if (sinceLast < Math.max(120, cooldownMs * 0.5)) continue;
+          const elapsedMod = nowDash - char.flightModule.lastDashTime;
+          if (cooldownMs > 0 && elapsedMod < cooldownMs * 0.72) continue;
+
+          // Allow small network jitter tolerance on dash cooldown
+          if (cooldownMs > 0 && nowDash - char.flightModule.lastDashTime < cooldownMs) {
+            char.flightModule.lastDashTime = nowDash - cooldownMs - 5;
+          }
+
+          const rawDirX = Number(actAny.dirX ?? Math.cos(char.facingAngle || 0));
+          const rawDirY = Number(actAny.dirY ?? Math.sin(char.facingAngle || 0));
+          const dirMag = Math.hypot(rawDirX, rawDirY);
+          const dirX = dirMag > 0.001 && Number.isFinite(rawDirX) ? rawDirX / dirMag : Math.cos(char.facingAngle || 0);
+          const dirY = dirMag > 0.001 && Number.isFinite(rawDirY) ? rawDirY / dirMag : Math.sin(char.facingAngle || 0);
+
+          const rawMag = Number(actAny.magnitude ?? 1.0);
+          const clampedMag = Number.isFinite(rawMag) ? Math.max(0.1, Math.min(1.0, rawMag)) : 1.0;
+
+          const res = FlightCapability.executeSelfThrow(char, dirX, dirY, sim.arena, {
+            skipCooldownCheck: true,
+            magnitude: clampedMag,
+          });
+          if (res) {
+            (char as any)._lastServerDashTime = nowDash;
+            (char as any)._lastServerDashRejectTime = 0;
+          } else {
+            (char as any)._lastServerDashRejectTime = nowDash;
+          }
+        } else {
+          (char as any)._lastServerDashRejectTime = performance.now();
+        }
       } else if (actType === "grapple_connect") {
         if (
           !char.heldObject &&
@@ -526,9 +659,11 @@ export class ServerReliableActionProcessor {
         }
       } else if (actType === "grapple_release") {
         const charId = char.playerId || (char as any).serverCharId || char.id;
-        const prevTarget = char.grappledTarget;
+        const prevTarget = char.grappledTarget || (act.targetObjectId ? findTargetById(act.targetObjectId) : null);
+        reconcileBarfBallBeforeRelease(prevTarget);
+        const wasGrappled = Boolean(char.grappledTarget);
         GrappleCapability.releaseGrapple(char);
-        if (prevTarget && !prevTarget.isCharacter) {
+        if (wasGrappled && prevTarget && !prevTarget.isCharacter) {
           const maxGrOffset = Math.max(2.2, (char.grappleModule?.getGrappleReach(char.properties) ?? 1.35) * 1.45);
           applyBoundedReleasePos(prevTarget, maxGrOffset, false);
           applyBoundedReleaseVel(prevTarget);
@@ -549,30 +684,63 @@ export class ServerReliableActionProcessor {
         }
         (char as any)._lastServerGrappleReleaseMs = performance.now();
         sim.syncGrappleTransitions();
-        if (!prevTarget && act.targetObjectId) {
+        if (!wasGrappled && act.targetObjectId) {
           sim.forceEmitGrappleDisconnect(charId, act.targetObjectId);
         }
       } else if (actType === "shove") {
-        if (!char.grappledTarget && act.targetObjectId) {
-          const t = findTargetById(act.targetObjectId);
-          if (t && (!(t as any).grappledBy || (t as any).grappledBy === char)) {
-            char.grappledTarget = t;
-            (t as any).grappledBy = char;
+        const candidateTarget = char.grappledTarget || (act.targetObjectId ? findTargetById(act.targetObjectId) : null);
+        if (candidateTarget) {
+          reconcileBarfBallBeforeRelease(candidateTarget);
+        }
+        if (candidateTarget && (char.heldObject === candidateTarget || (candidateTarget.isHeld && candidateTarget.heldBy === char))) {
+          if (char.heldObject === candidateTarget) char.heldObject = null;
+          candidateTarget.isHeld = false;
+          candidateTarget.heldBy = null;
+        }
+        if (!char.grappledTarget && candidateTarget) {
+          if (!(candidateTarget as any).grappledBy || (candidateTarget as any).grappledBy === char) {
+            char.grappledTarget = candidateTarget;
+            (candidateTarget as any).grappledBy = char;
           }
         }
         if (char.grappledTarget) {
           const shoveTarget = char.grappledTarget;
           const shoveAngle = (act as any).shoveAngle ?? act.aimX ?? char.facingAngle;
           const shoveCharge = (act as any).shoveCharge ?? (act as any).chargeProgress ?? 1.0;
-          if (char.energyPool) {
-            char.energyPool.isExhausted = false;
+          const shoveConsumesEnergy = Boolean(
+            char.grappleModule?.consumesEnergy !== false &&
+            char.energyPool &&
+            char.energyPool.enabled &&
+            !char.energyPool.infiniteEnergy
+          );
+          let usedRttStaminaTopUp = false;
+          if (shoveConsumesEnergy && char.energyPool) {
+            if (char.energyPool.isExhausted || char.energyPool.getCurrentStamina(char.properties) <= 0.5) {
+              continue;
+            }
+            const kin = GrappleCapability.calculateShoveKinematics(char, shoveTarget, shoveCharge);
             const curStam = char.energyPool.getCurrentStamina(char.properties);
-            const maxStam = char.energyPool.getMaxStamina(char.properties);
-            if (curStam < maxStam * 0.25) {
-              char.energyPool.currentStaminaProp.set(maxStam, char.properties);
+            if (
+              curStam < kin.demandedMetabolicJoules &&
+              curStam >= kin.demandedMetabolicJoules * 0.9 &&
+              kin.demandedMetabolicJoules - curStam <= 60
+            ) {
+              char.energyPool.currentStaminaProp.set(
+                Math.min(char.energyPool.getMaxStamina(char.properties), kin.demandedMetabolicJoules),
+                char.properties
+              );
+              usedRttStaminaTopUp = true;
             }
           }
           const shoved = GrappleCapability.executeShove(char, shoveAngle, shoveCharge);
+          if (
+            shoved &&
+            shoveConsumesEnergy &&
+            char.energyPool &&
+            (usedRttStaminaTopUp || char.energyPool.getCurrentStamina(char.properties) <= 5.0)
+          ) {
+            char.energyPool.setCurrentStamina(0, char.properties);
+          }
           if (shoved && !shoveTarget.isCharacter) {
             if (
               typeof actAny.launchStartX === "number" && Number.isFinite(actAny.launchStartX) &&
@@ -615,6 +783,8 @@ export class ServerReliableActionProcessor {
             }
             applyRollStateFromAction(shoveTarget);
             syncSurfaceHeightAtPos(shoveTarget);
+            shoveTarget.wakeUp();
+            EnergyGrowthCapability.tick(char);
           }
           (char as any)._lastServerThrowTime = performance.now();
           sim.syncGrappleTransitions();
@@ -702,7 +872,34 @@ export class ServerReliableActionProcessor {
             sim.objects,
             sim.arena
           );
+          EnergyGrowthCapability.tick(char);
           sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+        }
+      } else if (actType === "vomit_deposit") {
+        const aAny = act as any;
+        const globId = typeof aAny.globId === "string" ? aAny.globId : "";
+        if (globId) {
+          if (char.isDying || (char as any).isAwaitingRespawn) {
+            sim.triggerObjectDeletion(globId);
+          } else {
+            const created = VomitCapability.createAuthoritativeDepositGlob(
+              char,
+              globId,
+              typeof aAny.initialEnergy === "number" ? aAny.initialEnergy : 80,
+              sim.objects,
+              sim.arena,
+              typeof aAny.rateWatts === "number" ? aAny.rateWatts : undefined,
+              typeof aAny.targetCapEnergy === "number" ? aAny.targetCapEnergy : null
+            );
+            if (created) {
+              EnergyGrowthCapability.tick(char);
+              sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+            } else {
+              // Server rejected optimistic barf ball (insufficient energy, exhausted, or hands busy):
+              // emit authoritative deletion so the client immediately removes it and reconciles energy/scale.
+              sim.triggerObjectDeletion(globId);
+            }
+          }
         }
       } else if (actType === "fire_bullet") {
         const aAny = act as any;

@@ -16,7 +16,13 @@ import type { PlayerInputPacket, ReliableActionCommand } from "../engine/physics
 import { WorldConfig, applyCharacterConfig, serializeCharacter } from "../config/WorldConfig.js";
 import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
 import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
+import { EnergyGrowthCapability } from "../character/capabilities/EnergyGrowthCapability.js";
+import { VomitCapability } from "../character/capabilities/VomitCapability.js";
+import { ServerTelemetryBroadcaster } from "./ServerTelemetryBroadcaster.js";
+import type { CharacterPresenceEvent, DeathRespawnEvent } from "../network/RelayClient.js";
 import initialWorldConfig from "../config/worldConfig.json";
+import { DEFAULT_MAP_ID, getMapDefinition, isValidMapId } from "../engine/maps/MapRegistry.js";
+import { ServerWorldInitializer } from "./sync/ServerWorldInitializer.js";
 
 export type ConnectionQuality = "good" | "poor" | "critical";
 
@@ -29,6 +35,7 @@ export interface ConnectionHealthConfig {
   kickBackpressureBytes: number;
   kickGraceMs: number;
   snapshotBackpressureLimitBytes: number;
+  mobileSnapshotBackpressureLimitBytes: number;
 }
 
 export interface ClientCharacterEntry {
@@ -45,6 +52,7 @@ export interface ClientCharacterEntry {
 
 export interface ConnectedRoomClient {
   id: string;
+  connectedOrder: number;
   ws: WebSocket;
   characters: Map<string, ClientCharacterEntry>;
   lastPingMs: number;
@@ -57,6 +65,12 @@ export interface ConnectedRoomClient {
   pendingServerPingId: number | null;
   pendingServerPingSentAt: number | null;
   snapshotSkipCount: number;
+  isMobile?: boolean;
+  snapshotTickCounter?: number;
+  lastLeaderboardSig?: string;
+  lastLeaderboardSentTick?: number;
+  pendingServerPings?: Map<number, number>;
+  lastProtocolPingSentAt?: number | null;
 }
 
 /**
@@ -74,17 +88,27 @@ export class UniversalRoomManager {
   public isRunning = false;
   public currentWorldConfig: WorldConfig | null = null;
   public connectionHealthConfig: ConnectionHealthConfig = {
-    warnPingMs: 250,
-    kickPingMs: 600,
-    warnSilenceMs: 1500,
-    kickSilenceMs: 4500,
+    warnPingMs: 350,
+    kickPingMs: 1500,
+    warnSilenceMs: 3500,
+    kickSilenceMs: 12000,
     warnBackpressureBytes: 256 * 1024,
     kickBackpressureBytes: 1024 * 1024,
-    kickGraceMs: 6000,
+    kickGraceMs: 12000,
     snapshotBackpressureLimitBytes: 512 * 1024,
+    mobileSnapshotBackpressureLimitBytes: 32 * 1024,
   };
   private needsMapReload: boolean = false;
+  private nextClientConnectedOrder: number = 1;
+  private currentMapId: string = DEFAULT_MAP_ID;
+  private roomMapInitializedForSession: boolean = false;
   private serverPingSeq: number = 0;
+  private presenceSeq: number = 0;
+  /** Priority character presence (choosing / spawned) events retransmitted until every connected client ACKs. */
+  private pendingPresenceEvents: Map<
+    string,
+    { event: CharacterPresenceEvent; acks: Set<string>; createdMs: number; lastPushMs: number }
+  > = new Map();
 
   private loopInterval: NodeJS.Timeout | null = null;
   private heartbeatInterval: NodeJS.Timeout | null = null;
@@ -106,13 +130,19 @@ export class UniversalRoomManager {
         if (targetClient && targetClient.ws.readyState === WebSocket.OPEN) {
           try {
             targetClient.ws.send(JSON.stringify({ type: "grapple_state_event", event }));
-          } catch (_) {}
+          } catch (_) { }
         }
         return;
       }
       this.broadcastMessage({ type: "grapple_state_event", event });
     };
     this.simulation.getConnectedClientIds = () => Array.from(this.clients.keys());
+    this.simulation.onDeathRespawn = (char, event) => {
+      // Only player characters enter character choice (dummies respawn instantly)
+      if (!(char as any).isAwaitingCharacterSelect) return;
+      const charId = char.playerId || (char as any).serverCharId || char.id;
+      this.broadcastCharacterPresence(charId, "choosing", event);
+    };
     this.loadInitialWorldConfig();
   }
 
@@ -135,6 +165,13 @@ export class UniversalRoomManager {
           console.log(`🌐 [UniversalRoom] Loaded persistent world config (v${config.version}) from ${p}`);
           this.currentWorldConfig = config;
           this.simulation.initializeFromConfig(config);
+          if (this.simulation.characters.has("player-1")) {
+            const p1 = this.simulation.characters.get("player-1");
+            p1?.cleanupBeforeRemoval();
+            this.simulation.characters.delete("player-1");
+            this.simulation.removePlayerFromLeaderboard("player-1");
+            this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
+          }
           return;
         }
       }
@@ -147,6 +184,13 @@ export class UniversalRoomManager {
       this.simulation.initializeFromConfig(this.currentWorldConfig);
     } else {
       this.simulation.initializeDefaultScenario();
+    }
+    if (this.simulation.characters.has("player-1")) {
+      const p1 = this.simulation.characters.get("player-1");
+      p1?.cleanupBeforeRemoval();
+      this.simulation.characters.delete("player-1");
+      this.simulation.removePlayerFromLeaderboard("player-1");
+      this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
     }
   }
 
@@ -221,7 +265,7 @@ export class UniversalRoomManager {
    */
   public static attach(httpServer: Server): UniversalRoomManager {
     const manager = UniversalRoomManager.getInstance();
-    const wss = new WebSocketServer({ noServer: true });
+    const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 
     httpServer.on("upgrade", (req: IncomingMessage, socket, head) => {
       try {
@@ -298,7 +342,7 @@ export class UniversalRoomManager {
       const inFlightPingMs =
         client.pendingServerPingSentAt !== null ? Math.max(0, now - client.pendingServerPingSentAt) : 0;
       const measuredPingMs = client.smoothedPingMs || client.lastPingMs || 0;
-      const effectivePingMs = Math.max(measuredPingMs, inFlightPingMs > 300 ? inFlightPingMs : 0);
+      const effectivePingMs = Math.max(measuredPingMs, inFlightPingMs > Math.max(300, cfg.warnPingMs) ? inFlightPingMs : 0);
       const bufferedBytes = client.ws.bufferedAmount || 0;
 
       // 1. Absolute silence timeout (tab crashed / phone locked / WiFi dropped)
@@ -313,7 +357,7 @@ export class UniversalRoomManager {
       }
 
       // 2. Assess quality tier & critical kick grace countdown
-      const criticalSilenceThreshold = Math.min(Math.max(cfg.warnSilenceMs + 250, cfg.kickSilenceMs - 500), cfg.warnSilenceMs * 1.8);
+      const criticalSilenceThreshold = Math.min(Math.max(cfg.warnSilenceMs + 1000, cfg.kickSilenceMs - 1500), cfg.warnSilenceMs * 2.2);
       const isCritical =
         effectivePingMs >= cfg.kickPingMs ||
         bufferedBytes >= cfg.kickBackpressureBytes ||
@@ -385,7 +429,7 @@ export class UniversalRoomManager {
               kickInMs,
             })
           );
-        } catch (_) {}
+        } catch (_) { }
       }
 
       // 4. Issue authoritative server RTT probe (server clock -> client echo -> server clock)
@@ -394,6 +438,15 @@ export class UniversalRoomManager {
         (client.pendingServerPingId === null || inFlightPingMs > 2000)
       ) {
         const pingId = ++this.serverPingSeq;
+        if (!client.pendingServerPings) {
+          client.pendingServerPings = new Map();
+        }
+        client.pendingServerPings.set(pingId, now);
+        while (client.pendingServerPings.size > 5) {
+          const oldestId = client.pendingServerPings.keys().next().value;
+          if (oldestId !== undefined) client.pendingServerPings.delete(oldestId);
+          else break;
+        }
         client.pendingServerPingId = pingId;
         client.pendingServerPingSentAt = now;
         try {
@@ -405,6 +458,7 @@ export class UniversalRoomManager {
             })
           );
           if (typeof (client.ws as any).ping === "function") {
+            client.lastProtocolPingSentAt = now;
             (client.ws as any).ping();
           }
         } catch (_) {
@@ -444,7 +498,7 @@ export class UniversalRoomManager {
             pingMs,
           })
         );
-      } catch (_) {}
+      } catch (_) { }
     }
 
     // Evict characters immediately so no other player sees a lingering attacker
@@ -454,14 +508,14 @@ export class UniversalRoomManager {
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
         ws.close(4001, reason.slice(0, 120));
       }
-    } catch (_) {}
+    } catch (_) { }
 
     setTimeout(() => {
       try {
         if (ws.readyState !== WebSocket.CLOSED) {
           ws.terminate();
         }
-      } catch (_) {}
+      } catch (_) { }
     }, 250);
   }
 
@@ -488,13 +542,34 @@ export class UniversalRoomManager {
       // Broadcast authoritative state at 60Hz to all connected clients
       this.broadcastSnapshot();
       this.retransmitPendingGrappleEvents();
+      this.retransmitPendingPresenceEvents();
     }
   }
 
   private broadcastSnapshot(): void {
     if (this.clients.size === 0) return;
 
-    const worldSnapshot = this.simulation.getAuthoritativeWorldSnapshot();
+    const cfg = this.connectionHealthConfig;
+    const lastProcessedInputTick: { [playerId: string]: number } = {};
+    for (const [pId] of this.simulation.characters) {
+      const stats = this.simulation.jitterBuffer.getStats(pId);
+      if (stats && stats.lastConsumedTick !== null) {
+        lastProcessedInputTick[pId] = stats.lastConsumedTick;
+      }
+    }
+
+    const hasGlobalPriorityEvents =
+      this.simulation.getRecentAckedActionIds().length > 0 ||
+      this.simulation.getActiveContestedEvents().length > 0 ||
+      this.simulation.getActiveDeathRespawnEvents().length > 0 ||
+      this.simulation.getActiveObjectDeletionEvents().length > 0 ||
+      this.simulation.getActiveBulletShotEvents().length > 0;
+
+    const lbEntries = this.simulation.getLeaderboard(10);
+    const lbSig = lbEntries
+      .map((e) => `${e.rank}:${e.id}:${e.name}:${e.color}:${e.kills}`)
+      .join("|");
+    const curTick = this.simulation.currentTick;
 
     for (const [clientId, client] of Array.from(this.clients.entries())) {
       if (client.ws.readyState === WebSocket.CLOSING || client.ws.readyState === WebSocket.CLOSED) {
@@ -503,25 +578,59 @@ export class UniversalRoomManager {
       }
       if (client.ws.readyState === WebSocket.OPEN) {
         try {
-          if (client.ws.bufferedAmount > this.connectionHealthConfig.snapshotBackpressureLimitBytes) {
-            client.snapshotSkipCount += 1;
-            if (client.snapshotSkipCount % 2 !== 0) {
-              continue;
+          const bufferedBytes = client.ws.bufferedAmount || 0;
+          const hasPriorityEvents =
+            hasGlobalPriorityEvents || this.simulation.getActiveGrappleEvents(clientId).length > 0;
+
+          if (client.isMobile) {
+            const mobileLimit = cfg.mobileSnapshotBackpressureLimitBytes ?? (32 * 1024);
+            client.snapshotTickCounter = (client.snapshotTickCounter ?? 0) + 1;
+            if (!hasPriorityEvents) {
+              if (bufferedBytes > mobileLimit * 2) {
+                continue;
+              }
+              const stride = bufferedBytes > mobileLimit || (client.smoothedPingMs || 0) >= 250 ? 3 : 2;
+              if (client.snapshotTickCounter % stride !== 0) {
+                continue;
+              }
             }
           } else {
-            client.snapshotSkipCount = 0;
+            if (bufferedBytes > cfg.snapshotBackpressureLimitBytes) {
+              client.snapshotSkipCount += 1;
+              if (client.snapshotSkipCount % 2 !== 0) {
+                continue;
+              }
+            } else {
+              client.snapshotSkipCount = 0;
+            }
+            if (!hasPriorityEvents && (client.smoothedPingMs || 0) >= 260) {
+              client.snapshotTickCounter = (client.snapshotTickCounter ?? 0) + 1;
+              if (client.snapshotTickCounter % 2 !== 0) {
+                continue;
+              }
+            }
           }
+
           const snapshot = this.simulation.getGhostSnapshot(client.lastPingMs || 0, clientId);
-          (snapshot as any).lastProcessedInputTick = worldSnapshot.lastProcessedInputTick;
+          (snapshot as any).lastProcessedInputTick = lastProcessedInputTick;
           const clockSync = this.simulation.getLatestClockSync(clientId);
           if (clockSync) {
             snapshot.clockSync = clockSync;
           }
 
+          const shouldSendLeaderboard =
+            client.lastLeaderboardSig !== lbSig ||
+            curTick - (client.lastLeaderboardSentTick ?? -Infinity) >= 60;
+          if (shouldSendLeaderboard) {
+            client.lastLeaderboardSig = lbSig;
+            client.lastLeaderboardSentTick = curTick;
+          } else {
+            delete snapshot.leaderboard;
+          }
+
           const payload = JSON.stringify({
             type: "pc_server_snapshot",
             snapshot,
-            worldSnapshot,
             playerCount: this.simulation.characters.size,
           });
           client.ws.send(payload);
@@ -559,7 +668,7 @@ export class UniversalRoomManager {
           if (targetClient && targetClient.ws.readyState === WebSocket.OPEN) {
             try {
               targetClient.ws.send(JSON.stringify({ type: "grapple_state_event", event: record.event }));
-            } catch (_) {}
+            } catch (_) { }
           }
           record.lastPushMs = now;
         }
@@ -575,8 +684,84 @@ export class UniversalRoomManager {
           if (!record.acks.has(clientId) && client.ws.readyState === WebSocket.OPEN) {
             try {
               client.ws.send(payload);
-            } catch (_) {}
+            } catch (_) { }
           }
+        }
+        record.lastPushMs = now;
+      }
+    }
+  }
+
+  /**
+   * Immediately pushes a priority character presence transition to every connected client,
+   * bypassing snapshot cadence & backpressure skipping. Retransmitted every 50ms until ACKed.
+   */
+  public broadcastCharacterPresence(
+    charId: string,
+    state: "choosing" | "spawned",
+    deathEvent?: DeathRespawnEvent
+  ): void {
+    const sChar = this.simulation.characters.get(charId);
+    const seq = ++this.presenceSeq;
+    const event: CharacterPresenceEvent = {
+      eventId: `presence_${state}_${seq}_${this.simulation.currentTick}`,
+      seq,
+      charId,
+      state,
+      spawnEpoch: sChar ? ((sChar as any).spawnEpoch ?? 1) : 0,
+      tick: this.simulation.currentTick,
+      deathEvent,
+    };
+    const now = performance.now();
+    this.pendingPresenceEvents.set(event.eventId, { event, acks: new Set<string>(), createdMs: now, lastPushMs: now });
+    for (const [clientId, client] of this.clients.entries()) {
+      this.sendPresenceTo(clientId, client, event);
+    }
+  }
+
+  private sendPresenceTo(clientId: string, client: ConnectedRoomClient, event: CharacterPresenceEvent): void {
+    if (client.ws.readyState !== WebSocket.OPEN) return;
+    let payloadEvent = event;
+    if (event.state === "spawned") {
+      const sChar = this.simulation.characters.get(event.charId);
+      if (!sChar || sChar.isDying || (sChar as any).isAwaitingCharacterSelect) return;
+      // Reuse the exact sanitized per-recipient character serializer (private energy stripped for non-owners)
+      const snap = ServerTelemetryBroadcaster.createGhostSnapshot(
+        this.simulation.currentTick,
+        this.simulation.allCharacters,
+        this.simulation.characters,
+        [],
+        this.simulation.arena,
+        new Map(),
+        [],
+        [],
+        client.lastPingMs || 0,
+        clientId
+      );
+      const charState = snap.characters?.find((c) => c.id === event.charId);
+      if (charState) payloadEvent = { ...event, character: charState };
+    }
+    try {
+      client.ws.send(JSON.stringify({ type: "character_presence", event: payloadEvent }));
+    } catch (_) { }
+  }
+
+  private retransmitPendingPresenceEvents(): void {
+    if (this.pendingPresenceEvents.size === 0) return;
+    const now = performance.now();
+    for (const [id, record] of this.pendingPresenceEvents.entries()) {
+      if (now - record.createdMs > 3000) {
+        this.pendingPresenceEvents.delete(id);
+        continue;
+      }
+      const waiting = Array.from(this.clients.entries()).filter(([cId]) => !record.acks.has(cId));
+      if (waiting.length === 0) {
+        this.pendingPresenceEvents.delete(id);
+        continue;
+      }
+      if (now - record.lastPushMs >= 50) {
+        for (const [cId, client] of waiting) {
+          this.sendPresenceTo(cId, client, record.event);
         }
         record.lastPushMs = now;
       }
@@ -810,7 +995,106 @@ export class UniversalRoomManager {
     this.simulation.arena.entities = [];
     this.accumulator = 0;
     this.needsMapReload = true;
+    this.roomMapInitializedForSession = false;
+    this.currentMapId = DEFAULT_MAP_ID;
     console.log("🌐 [UniversalRoom] Online map memory trashed cleanly.");
+  }
+
+  public getRoomHostClient(): ConnectedRoomClient | null {
+    let oldest: ConnectedRoomClient | null = null;
+    let oldestOrder = Infinity;
+    for (const c of this.clients.values()) {
+      if (c.connectedOrder < oldestOrder) {
+        oldestOrder = c.connectedOrder;
+        oldest = c;
+      }
+    }
+    return oldest;
+  }
+
+  public getRoomHostInfo(): { hostClientId: string | null; hostName: string | null } {
+    const host = this.getRoomHostClient();
+    if (!host) return { hostClientId: null, hostName: null };
+    const primary = host.characters.get("keyboard") || host.characters.values().next().value;
+    const hostName = primary?.name || `Player ${primary?.playerNumber ?? 1}`;
+    return { hostClientId: host.id, hostName };
+  }
+
+  public applyRoomMap(mapId: string, broadcast: boolean): boolean {
+    if (!isValidMapId(mapId)) return false;
+    const mapDef = getMapDefinition(mapId);
+    this.currentMapId = mapDef.id;
+    const relocated = ServerWorldInitializer.loadMap(this.simulation, mapDef, {
+      preservePlayers: true,
+    });
+
+    const relocatedPayload: Array<{
+      serverCharId: string;
+      localPlayerId?: string;
+      clientId?: string;
+      x: number;
+      y: number;
+      z: number;
+      spawnEpoch?: number;
+    }> = [];
+
+    for (const loc of relocated) {
+      let matchedLocalId: string | undefined;
+      let matchedClientId: string | undefined;
+      let matchedEpoch: number | undefined;
+      for (const c of this.clients.values()) {
+        for (const entry of c.characters.values()) {
+          if (entry.serverCharId === loc.serverCharId) {
+            entry.spawnPos = { x: loc.x, y: loc.y, z: loc.z };
+            entry.spawnEpoch = (entry.spawnEpoch ?? 1) + 1;
+            matchedLocalId = entry.localPlayerId;
+            matchedClientId = c.id;
+            matchedEpoch = entry.spawnEpoch;
+            break;
+          }
+        }
+        if (matchedClientId) break;
+      }
+      relocatedPayload.push({
+        serverCharId: loc.serverCharId,
+        localPlayerId: matchedLocalId,
+        clientId: matchedClientId,
+        x: loc.x,
+        y: loc.y,
+        z: loc.z,
+        spawnEpoch: matchedEpoch,
+      });
+    }
+
+    this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
+    console.log(`🗺️ [UniversalRoom] Loaded map "${mapDef.id}" (${mapDef.width}×${mapDef.height})`);
+
+    if (broadcast) {
+      const hostInfo = this.getRoomHostInfo();
+      const payload = JSON.stringify({
+        type: "map_changed",
+        mapId: this.currentMapId,
+        hostClientId: hostInfo.hostClientId,
+        hostName: hostInfo.hostName,
+        arena: {
+          width: this.simulation.arena.width,
+          height: this.simulation.arena.height,
+          wallHeight: this.simulation.arena.wallHeight,
+          tileGrid: this.simulation.arena.tileGrid,
+          mapId: this.currentMapId,
+        },
+        relocatedPlayers: relocatedPayload,
+        worldSnapshot: this.simulation.getAuthoritativeWorldSnapshot(),
+      });
+      for (const other of this.clients.values()) {
+        if (other.ws.readyState === WebSocket.OPEN) {
+          try {
+            other.ws.send(payload);
+          } catch (_) { }
+        }
+      }
+    }
+    return true;
   }
 
   /**
@@ -877,7 +1161,9 @@ export class UniversalRoomManager {
     // The server assigns starting 2D coordinates (x, y) and vertical elevation (z)
     // based on available open clearing spawn locations, or explicit spawn position if provided:
     const defaultSpawn = HealthModule.getRandomSpawnPosition({
-      existingEntities: Array.from(this.simulation.characters.values()),
+      existingEntities: Array.from(this.simulation.characters.values()).filter(
+        (c) => !c.isDying && !(c as any).isAwaitingCharacterSelect
+      ),
     });
     const spawnX = defaultSpawn.x;
     const spawnY = defaultSpawn.y;
@@ -913,7 +1199,7 @@ export class UniversalRoomManager {
       ...this.simulation.objects,
     ];
     for (const ent of otherEntities) {
-      if (ent.isHeld) continue;
+      if (ent.isHeld || (ent as any).isDying || (ent as any).isAwaitingCharacterSelect) continue;
       const minDistance = character.colliderRadius + ent.colliderRadius;
       const ox = ent.position.x - character.position.x;
       const oy = ent.position.y - character.position.y;
@@ -1000,7 +1286,14 @@ export class UniversalRoomManager {
     this.broadcastSnapshot();
   }
 
-  public handleConnection(ws: WebSocket, _req: IncomingMessage): void {
+  public handleConnection(ws: WebSocket, req: IncomingMessage): void {
+    // Tune underlying TCP socket for low-latency gaming frames
+    const rawSock = ((req as any)?.socket || (ws as any)?._socket) as any;
+    try {
+      rawSock?.setNoDelay?.(true);
+      rawSock?.setKeepAlive?.(true, 15000);
+    } catch (_) {}
+
     // If room was empty or needs reload, reload fresh map immediately
     if (this.needsMapReload || this.clients.size === 0) {
       this.reloadMap();
@@ -1009,6 +1302,7 @@ export class UniversalRoomManager {
     const clientId = `client_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const client: ConnectedRoomClient = {
       id: clientId,
+      connectedOrder: this.nextClientConnectedOrder++,
       ws,
       characters: new Map(),
       lastPingMs: 0,
@@ -1020,8 +1314,31 @@ export class UniversalRoomManager {
       pendingServerPingId: null,
       pendingServerPingSentAt: null,
       snapshotSkipCount: 0,
+      isMobile: false,
+      snapshotTickCounter: 0,
+      lastLeaderboardSig: undefined,
+      lastLeaderboardSentTick: undefined,
+      pendingServerPings: new Map(),
+      lastProtocolPingSentAt: null,
     };
     this.clients.set(clientId, client);
+
+    ws.on("pong", () => {
+      if (!this.clients.has(clientId)) return;
+      const now = Date.now();
+      client.lastSeen = now;
+      if (client.lastProtocolPingSentAt !== null && client.lastProtocolPingSentAt !== undefined) {
+        const transportRtt = Math.max(1, Math.min(30000, Math.round(now - client.lastProtocolPingSentAt)));
+        client.lastProtocolPingSentAt = null;
+        if (client.smoothedPingMs === 0) {
+          client.lastPingMs = transportRtt;
+          client.smoothedPingMs = transportRtt;
+        } else if (transportRtt < client.smoothedPingMs * 0.7) {
+          client.smoothedPingMs = Math.round(client.smoothedPingMs * 0.65 + transportRtt * 0.35);
+          client.lastPingMs = Math.min(client.lastPingMs, client.smoothedPingMs);
+        }
+      }
+    });
 
     console.log(`🌐 [UniversalRoom] Client connected: ${clientId} (Total clients in room: ${this.clients.size})`);
 
@@ -1043,63 +1360,114 @@ export class UniversalRoomManager {
         }
 
         if (data.type === "join_room") {
-          // If the client provided a list of local players already active on their machine
-          if (Array.isArray(data.localPlayers) && data.localPlayers.length > 0) {
-            const requestedLocalIds = new Set(data.localPlayers.map((lp: any) => lp.localPlayerId).filter(Boolean));
-            // Prune any characters that were created as temporary default but not requested by this client
+          if (data.clientProfile && typeof data.clientProfile === "object") {
+            client.isMobile = Boolean(data.clientProfile.isMobile);
+          }
+          // First player joining an empty/fresh online room sets the room map to their local map
+          if (!this.roomMapInitializedForSession) {
+            if (typeof data.preferredMapId === "string" && isValidMapId(data.preferredMapId)) {
+              this.applyRoomMap(data.preferredMapId, false);
+            }
+            this.roomMapInitializedForSession = true;
+          }
+          const newlySpawnedCharIds: string[] = [];
+          // Only register local players that explicitly picked a creature (hasPickedCharacter === true + prefabId).
+          // Any empty list OR legacy/cached client sending an unpicked placeholder ({ localPlayerId: "keyboard" }
+          // without prefabId / hasPickedCharacter) must NOT spawn a character or enter the leaderboard until add_player.
+          const validLocalPlayers = Array.isArray(data.localPlayers)
+            ? data.localPlayers.filter(
+                (lp: any) =>
+                  Boolean(
+                    lp &&
+                    lp.localPlayerId &&
+                    lp.hasPickedCharacter === true &&
+                    typeof lp.prefabId === "string" &&
+                    lp.prefabId.length > 0
+                  )
+              )
+            : [];
+
+          if (validLocalPlayers.length > 0) {
+            const requestedLocalIds = new Set(validLocalPlayers.map((lp: any) => lp.localPlayerId));
             for (const localId of Array.from(client.characters.keys())) {
               if (!requestedLocalIds.has(localId)) {
                 this.unregisterCharacter(client, localId);
               }
             }
-            for (const lp of data.localPlayers) {
-              if (lp.localPlayerId) {
-                const requestedName = lp.name || (lp.localPlayerId === "keyboard" ? data.name : undefined);
-                const reg = this.registerCharacter(client, lp.localPlayerId, requestedName, lp.spawnPos, lp.prefabId);
-                if (lp.localPlayerId !== "keyboard") {
-                  reg.isDefaultPlaceholder = false;
-                }
-              }
+            for (const lp of validLocalPlayers) {
+              const isNew = !client.characters.has(lp.localPlayerId);
+              const requestedName = lp.name || (lp.localPlayerId === "keyboard" ? data.name : undefined);
+              const reg = this.registerCharacter(client, lp.localPlayerId, requestedName, lp.spawnPos, lp.prefabId);
+              reg.isDefaultPlaceholder = false;
+              if (isNew) newlySpawnedCharIds.push(reg.serverCharId);
             }
-          } else {
-            // Default: ensure "keyboard" is registered as a replaceable placeholder until steered
-            if (!client.characters.has("keyboard")) {
-              const placeholderEntry = this.registerCharacter(client, "keyboard", data.name, data.spawnPos, data.prefabId);
-              placeholderEntry.isDefaultPlaceholder = true;
-            } else if (data.name && typeof data.name === "string" && data.name.trim().length > 0) {
-              const entry = client.characters.get("keyboard")!;
-              if (!this.isReservedOrArchetypeName(data.name)) {
-                entry.name = data.name.trim();
-                const sChar = this.simulation.characters.get(entry.serverCharId);
-                if (sChar) {
-                  sChar.name = entry.name;
-                  sChar.hasCustomName = true;
-                }
-              }
+          } else if (client.characters.size > 0) {
+            // Re-joining without any picked character: remove any stale characters for this client
+            for (const localId of Array.from(client.characters.keys())) {
+              this.unregisterCharacter(client, localId);
             }
           }
 
           const primary = client.characters.get("keyboard") || client.characters.values().next().value;
-          const playerNumber = primary ? primary.playerNumber : 1;
-          const name = primary ? primary.name : "Player 1";
-          const color = primary ? primary.color : PLAYER_COLORS[0];
+          const previewNumber = primary ? primary.playerNumber : this.allocatePlayerNumber();
+          const playerNumber = previewNumber;
+          const name = primary
+            ? primary.name
+            : (typeof data.name === "string" && !this.isReservedOrArchetypeName(data.name)
+              ? data.name.trim()
+              : `Player ${previewNumber}`);
+          const color = primary ? primary.color : PLAYER_COLORS[(previewNumber - 1) % PLAYER_COLORS.length];
 
+          const hostInfo = this.getRoomHostInfo();
           ws.send(JSON.stringify({
             type: "room_joined",
             clientId,
             playerNumber,
             name,
             color,
+            mapId: this.currentMapId,
+            hostClientId: hostInfo.hostClientId,
+            hostName: hostInfo.hostName,
             registeredPlayers: Array.from(client.characters.values()),
             arena: {
               width: this.simulation.arena.width,
               height: this.simulation.arena.height,
               wallHeight: this.simulation.arena.wallHeight,
               tileGrid: this.simulation.arena.tileGrid,
+              mapId: this.currentMapId,
             },
             worldSnapshot: this.simulation.getAuthoritativeWorldSnapshot(),
           }));
           this.simulation.emitActiveGrapplesForClient(clientId);
+          for (const charId of newlySpawnedCharIds) {
+            this.broadcastCharacterPresence(charId, "spawned");
+          }
+          return;
+        }
+
+        if (data.type === "change_map") {
+          const host = this.getRoomHostClient();
+          if (!host || host.id !== clientId) {
+            const hostInfo = this.getRoomHostInfo();
+            ws.send(JSON.stringify({
+              type: "map_change_denied",
+              reason: "Only the oldest connected player (room host) can change the map.",
+              hostClientId: hostInfo.hostClientId,
+              hostName: hostInfo.hostName,
+            }));
+            return;
+          }
+          if (typeof data.mapId === "string" && isValidMapId(data.mapId)) {
+            this.applyRoomMap(data.mapId, true);
+          }
+          return;
+        }
+
+        if (data.type === "character_presence_ack") {
+          const ids: string[] = Array.isArray(data.eventIds) ? data.eventIds : (data.eventId ? [data.eventId] : []);
+          for (const id of ids) {
+            this.pendingPresenceEvents.get(id)?.acks.add(clientId);
+          }
           return;
         }
 
@@ -1134,12 +1502,19 @@ export class UniversalRoomManager {
             spawnPos: entry.spawnPos,
             spawnEpoch: entry.spawnEpoch ?? 1,
           }));
+          // Priority: tell every client the new character exists right now (not on next snapshot)
+          this.broadcastCharacterPresence(entry.serverCharId, "spawned");
           return;
         }
 
         if (data.type === "switch_character") {
           const localPlayerId = data.localPlayerId || "keyboard";
-          const charEntry = client.characters.get(localPlayerId);
+          let charEntry = client.characters.get(localPlayerId);
+          if (!charEntry && data.prefabId) {
+            // Reconnected while choosing (no server character yet): create it now that a creature is picked
+            charEntry = this.registerCharacter(client, localPlayerId, data.name, undefined, data.prefabId);
+            charEntry.isDefaultPlaceholder = false;
+          }
           if (charEntry) {
             const newPrefabId = data.prefabId || "prefab_player";
             charEntry.prefabId = newPrefabId;
@@ -1213,8 +1588,10 @@ export class UniversalRoomManager {
                     spawnPos: confirmedPos,
                     spawnEpoch: nextEpoch,
                   }));
-                } catch (_) {}
+                } catch (_) { }
               }
+              // Priority: reveal the freshly spawned creature to every client immediately
+              this.broadcastCharacterPresence(charEntry.serverCharId, "spawned");
             }
             this.simulation.syncGrappleTransitions();
             this.broadcastSnapshot();
@@ -1238,12 +1615,9 @@ export class UniversalRoomManager {
           const localPlayerId = data.localPlayerId || "keyboard";
           let charEntry = client.characters.get(localPlayerId);
           if (!charEntry) {
-            if (client.characters.size === 0) {
-              charEntry = this.registerCharacter(client, localPlayerId, data.character?.name, undefined, data.character?.prefabId);
-            } else {
-              // Ignore packets for unmapped/unregistered local players on this client to prevent ghost characters
-              return;
-            }
+            // Never auto-create characters from raw input: a client without a registered character
+            // is still choosing its creature and must stay absent from the world until add_player.
+            return;
           }
           const serverCharId = charEntry.serverCharId;
 
@@ -1350,7 +1724,11 @@ export class UniversalRoomManager {
             if (sChar) {
               data.character.name = sChar.name;
               data.character.color = sChar.color;
-              if (data.character.isUsingItem !== undefined) {
+              if (
+                data.character.isUsingItem !== undefined &&
+                !(sChar as any)._serverEatingActive &&
+                performance.now() - ((sChar as any)._lastPriorityEatMs ?? 0) >= 250
+              ) {
                 sChar.isUsingItem = Boolean(data.character.isUsingItem);
               }
               if (data.character.lastVisualPunchTime !== undefined && sChar.meleeModule) {
@@ -1400,6 +1778,134 @@ export class UniversalRoomManager {
           return;
         }
 
+        if (data.type === "eat_state") {
+          const localPlayerId = data.localPlayerId || "keyboard";
+          const charEntry = client.characters.get(localPlayerId);
+          const serverCharId = charEntry ? charEntry.serverCharId : (data.serverCharId || clientId);
+          const sChar = this.simulation.characters.get(serverCharId);
+          if (sChar && !sChar.isDying) {
+            (sChar as any)._lastPriorityEatMs = performance.now();
+            if (Boolean(data.isEating)) {
+              sChar.isUsingItem = true;
+              (sChar as any)._serverEatingActive = true;
+              (sChar as any)._eatStarvedTicks = 0;
+              if ((sChar as any)._serverEatSessionObjId !== data.targetObjectId) {
+                (sChar as any)._serverEatSessionObjId = data.targetObjectId ?? null;
+                (sChar as any)._serverEatSessionConsumedJ = 0;
+              }
+            } else {
+              sChar.isUsingItem = false;
+              (sChar as any)._serverEatingActive = false;
+              (sChar as any)._eatStarvedTicks = 999;
+              const targetId = typeof data.targetObjectId === "string" ? data.targetObjectId : null;
+              const heldCandidate = sChar.heldObject || sChar.grappledTarget || sChar.telekineticTarget || null;
+              let targetObj: GameObject | null = null;
+              if (heldCandidate && (!targetId || heldCandidate.id === targetId)) {
+                targetObj = heldCandidate;
+              } else if (targetId) {
+                const found = this.simulation.objects.find((o) => o.id === targetId) || null;
+                if (
+                  found &&
+                  (found.heldBy === sChar ||
+                    (found as any).grappledBy === sChar ||
+                    (found as any).telekinesedBy === sChar ||
+                    (sChar as any)._serverEatSessionObjId === targetId)
+                ) {
+                  targetObj = found;
+                }
+              }
+              if (
+                targetObj?.consumableModule &&
+                !targetObj.consumableModule.unlimited &&
+                typeof data.remainingEnergyJoules === "number" &&
+                Number.isFinite(data.remainingEnergyJoules)
+              ) {
+                const serverRem = targetObj.consumableModule.getRemainingEnergy(targetObj.properties);
+                const clientRem = data.remainingEnergyJoules;
+                if (clientRem > serverRem + 0.05) {
+                  const sessionConsumed = Number((sChar as any)._serverEatSessionConsumedJ ?? 0);
+                  const maxRollback =
+                    sessionConsumed > 0
+                      ? sessionConsumed
+                      : Math.max(150, targetObj.consumableModule.getConsumeRate(targetObj.properties) * 1.0);
+                  targetObj.consumableModule.reconcileServerOvershoot(
+                    clientRem,
+                    sChar,
+                    targetObj,
+                    targetObj.properties,
+                    maxRollback
+                  );
+                  EnergyGrowthCapability.tick(sChar);
+                } else if (clientRem < serverRem - 0.05 && clientRem > 0.001) {
+                  targetObj.consumableModule.applyServerSyncDelta(
+                    clientRem,
+                    sChar,
+                    targetObj,
+                    targetObj.properties
+                  );
+                  EnergyGrowthCapability.tick(sChar);
+                }
+              }
+              (sChar as any)._serverEatSessionConsumedJ = 0;
+            }
+          }
+          return;
+        }
+
+        if (data.type === "vomit_deposit_state") {
+          const localPlayerId = data.localPlayerId || "keyboard";
+          const charEntry = client.characters.get(localPlayerId);
+          const serverCharId = charEntry ? charEntry.serverCharId : (data.serverCharId || clientId);
+          const sChar = this.simulation.characters.get(serverCharId);
+          if (sChar && !sChar.isDying) {
+            (sChar as any)._lastPriorityVomitDepositMs = performance.now();
+            if (Boolean(data.isDepositing)) {
+              (sChar as any)._serverVomitDepositActive = true;
+              (sChar as any)._vomitDepositStarvedTicks = 0;
+              if (typeof data.rateWatts === "number" && Number.isFinite(data.rateWatts)) {
+                sChar.vomitDepositRateWatts = Math.max(100, Math.min(20000, data.rateWatts));
+              }
+              if (data.targetCapEnergy !== undefined) {
+                sChar.vomitDepositTargetCapEnergy =
+                  typeof data.targetCapEnergy === "number" && Number.isFinite(data.targetCapEnergy) && data.targetCapEnergy > 0
+                    ? data.targetCapEnergy
+                    : null;
+              }
+            } else {
+              (sChar as any)._serverVomitDepositActive = false;
+              sChar.isVomitDepositing = false;
+              (sChar as any)._vomitDepositStarvedTicks = 999;
+              const globId = typeof data.globId === "string" ? data.globId : null;
+              let barfBall: GameObject | null = null;
+              if (sChar.heldObject && (!globId || sChar.heldObject.id === globId)) {
+                barfBall = sChar.heldObject;
+              } else if (sChar.grappledTarget && (!globId || sChar.grappledTarget.id === globId)) {
+                barfBall = sChar.grappledTarget;
+              } else if (globId) {
+                barfBall =
+                  this.simulation.objects.find(
+                    (o) => o.id === globId && (o.heldBy === sChar || (o as any).grappledBy === sChar)
+                  ) || null;
+              }
+              if (
+                barfBall &&
+                barfBall.id.startsWith("vomit_glob_") &&
+                typeof data.ballEnergyJoules === "number" &&
+                Number.isFinite(data.ballEnergyJoules)
+              ) {
+                VomitCapability.reconcileServerBarfBallEnergy(
+                  sChar,
+                  barfBall,
+                  data.ballEnergyJoules,
+                  this.simulation.arena
+                );
+                EnergyGrowthCapability.tick(sChar);
+              }
+            }
+          }
+          return;
+        }
+
         if (data.type === "grab_request" && data.targetObjectId) {
           const localPlayerId = data.localPlayerId || "keyboard";
           const charEntry = client.characters.get(localPlayerId);
@@ -1437,7 +1943,7 @@ export class UniversalRoomManager {
                 type: "reliable_action_ack",
                 actionIds: ackedIds,
               }));
-            } catch (_) {}
+            } catch (_) { }
           }
           return;
         }
@@ -1494,17 +2000,42 @@ export class UniversalRoomManager {
         }
 
         if (data.type === "server_pong") {
-          if (
+          const pingId = typeof data.pingId === "number" ? data.pingId : null;
+          let sentAt: number | undefined;
+          if (pingId !== null && client.pendingServerPings?.has(pingId)) {
+            sentAt = client.pendingServerPings.get(pingId);
+          } else if (
             typeof data.serverSentAt === "number" &&
             Number.isFinite(data.serverSentAt) &&
             (client.pendingServerPingId === null || data.pingId === client.pendingServerPingId)
           ) {
-            const rtt = Math.max(1, Math.min(30000, Math.round(Date.now() - data.serverSentAt)));
+            sentAt = data.serverSentAt;
+          }
+
+          if (sentAt !== undefined && Number.isFinite(sentAt)) {
+            const rtt = Math.max(1, Math.min(30000, Math.round(Date.now() - sentAt)));
             client.lastPingMs = rtt;
-            client.smoothedPingMs =
-              client.smoothedPingMs > 0 ? Math.round(client.smoothedPingMs * 0.6 + rtt * 0.4) : rtt;
-            client.pendingServerPingId = null;
-            client.pendingServerPingSentAt = null;
+            if (client.smoothedPingMs > 0) {
+              const alpha = rtt < client.smoothedPingMs ? 0.5 : 0.25;
+              client.smoothedPingMs = Math.round(client.smoothedPingMs * (1 - alpha) + rtt * alpha);
+            } else {
+              client.smoothedPingMs = rtt;
+            }
+            if (pingId !== null && client.pendingServerPings) {
+              for (const id of Array.from(client.pendingServerPings.keys())) {
+                if (id <= pingId) {
+                  client.pendingServerPings.delete(id);
+                }
+              }
+            }
+            if (
+              pingId === client.pendingServerPingId ||
+              !client.pendingServerPings ||
+              client.pendingServerPings.size === 0
+            ) {
+              client.pendingServerPingId = null;
+              client.pendingServerPingSentAt = null;
+            }
           }
           return;
         }
@@ -1533,6 +2064,7 @@ export class UniversalRoomManager {
     const client = this.clients.get(clientId);
     if (!client) return;
 
+    const prevHostId = this.getRoomHostClient()?.id ?? null;
     const removedCharIds: string[] = [];
 
     // Clean up all characters registered by this client (plus any matching clientId prefix in simulation.characters)
@@ -1596,6 +2128,24 @@ export class UniversalRoomManager {
       }
       // Broadcast an immediate snapshot reflecting the character deletion without waiting for next tick
       this.broadcastSnapshot();
+
+      // If the oldest connected player (room host) changed, notify remaining clients
+      const nextHostInfo = this.getRoomHostInfo();
+      if (prevHostId === clientId || nextHostInfo.hostClientId !== prevHostId) {
+        const hostPayload = JSON.stringify({
+          type: "room_host_changed",
+          hostClientId: nextHostInfo.hostClientId,
+          hostName: nextHostInfo.hostName,
+          mapId: this.currentMapId,
+        });
+        for (const other of this.clients.values()) {
+          if (other.ws.readyState === WebSocket.OPEN) {
+            try {
+              other.ws.send(hostPayload);
+            } catch (_) { }
+          }
+        }
+      }
     }
   }
 }

@@ -80,6 +80,43 @@ export class LocomotionModulesInspector {
         });
         brakeResEl.appendChild(c.element);
       }
+      const rollBounceEl = container.querySelector("#prop-socket-roll-bounce");
+      if (rollBounceEl) {
+        const c = new PropertyControl({
+          property: char.rollMovementModule.rollBounceProp,
+          owner: char,
+          label: "Rolling Bounciness (0-1)",
+          step: 0.05,
+          onUserChange: (val: number) => {
+            if (char.bounceModule && !char.rollMovementModule?.isBraking && char.locomotionMode === "roll") {
+              const clamped = Math.max(0, Math.min(1, val));
+              char.bounceModule.bounceModProp.set(clamped, char.properties);
+              char.properties?.set("bounceMod", clamped);
+            }
+          },
+        });
+        rollBounceEl.appendChild(c.element);
+      }
+      const brakeBounceEl = container.querySelector("#prop-socket-roll-brake-bounce");
+      if (brakeBounceEl) {
+        const c = new PropertyControl({
+          property: char.rollMovementModule.brakeBounceProp,
+          owner: char,
+          label: "Braking Bounciness (0-1)",
+          step: 0.05,
+          onUserChange: (val: number) => {
+            if (
+              char.bounceModule &&
+              (char.rollMovementModule?.isBraking || char.locomotionStanceModule?.isRollDisabledByWalkStance)
+            ) {
+              const clamped = Math.max(0, Math.min(1, val));
+              char.bounceModule.bounceModProp.set(clamped, char.properties);
+              char.properties?.set("bounceMod", clamped);
+            }
+          },
+        });
+        brakeBounceEl.appendChild(c.element);
+      }
       const antiDriftEl = container.querySelector("#prop-socket-roll-anti-drift-resistance");
       if (antiDriftEl) {
         const c = new PropertyControl({
@@ -481,6 +518,18 @@ export class LocomotionModulesInspector {
       bindToggleSave("check-stance-walk-while-rolling", char, "locomotionStanceModule.canWalkWhileRolling", "Allow Walking While Rolling", (v) => {
         if (char.locomotionStanceModule) char.locomotionStanceModule.canWalkWhileRolling = v;
       });
+
+      const autoWalkNoEnergyChk = container.querySelector("#check-stance-auto-walk-no-energy") as HTMLInputElement | null;
+      if (autoWalkNoEnergyChk) {
+        autoWalkNoEnergyChk.addEventListener("change", () => {
+          if (char.locomotionStanceModule) {
+            char.locomotionStanceModule.autoWalkWhenOutOfRollEnergy = autoWalkNoEnergyChk.checked;
+          }
+        });
+      }
+      bindToggleSave("check-stance-auto-walk-no-energy", char, "locomotionStanceModule.autoWalkWhenOutOfRollEnergy", "Auto-Walk When Out of Roll Energy", (v) => {
+        if (char.locomotionStanceModule) char.locomotionStanceModule.autoWalkWhenOutOfRollEnergy = v;
+      });
     }
 
     // Flight & Hover Module
@@ -501,6 +550,7 @@ export class LocomotionModulesInspector {
       attachFlightSocket("#prop-socket-flight-max-alt", fm.maxFlightAltitudeProp, "Max Flight Altitude (u)", 0.5);
       attachFlightSocket("#prop-socket-flight-anchor-range", fm.groundAnchorRangeProp, "Ground Anchor Range (u)", 0.5);
       attachFlightSocket("#prop-socket-flight-stability", fm.stabilityProp, "Telekinetic Stability (0-1)", 0.05);
+      attachFlightSocket("#prop-socket-flight-min-energy", fm.minEnergyProp, "Min Energy Cutoff (J)", 50.0);
 
       const checkFlightEnergy = container.querySelector("#check-flight-consumes-energy") as HTMLInputElement | null;
       checkFlightEnergy?.addEventListener("change", () => {
@@ -516,6 +566,45 @@ export class LocomotionModulesInspector {
       });
       bindToggleSave("check-flight-partial-power", char, "flightModule.allowPartialPower", "Flight Partial Power", (v) => {
         if (char.flightModule) char.flightModule.allowPartialPower = v;
+      });
+
+      // Self-Throw Dash controls inside FlightModule
+      attachFlightSocket("#prop-socket-flight-dash-horiz", fm.dashHorizontalSpeedProp, "Dash Forward Speed (u/s)", 1.0);
+      attachFlightSocket("#prop-socket-flight-dash-upward", fm.dashUpwardSpeedProp, "Dash Upward Velocity (u/s)", 1.0);
+      attachFlightSocket("#prop-socket-flight-dash-max-power", fm.dashMaxPowerProp, "Dash Max Energy Budget (J)", 50.0);
+      attachFlightSocket("#prop-socket-flight-dash-cooldown", fm.dashCooldownSecProp, "Dash Cooldown (s)", 0.05);
+      attachFlightSocket("#prop-socket-flight-dash-min-energy", fm.dashMinEnergyProp, "Dash Min Energy Cutoff (J)", 50.0);
+
+      const checkDashEnabled = container.querySelector("#check-flight-dash-enabled") as HTMLInputElement | null;
+      checkDashEnabled?.addEventListener("change", () => {
+        if (char.flightModule) char.flightModule.dashEnabled = checkDashEnabled.checked;
+      });
+      bindToggleSave("check-flight-dash-enabled", char, "flightModule.dashEnabled", "Self-Throw Dash Enabled", (v) => {
+        if (char.flightModule) char.flightModule.dashEnabled = v;
+      });
+
+      const checkDashEnergy = container.querySelector("#check-flight-dash-consumes-energy") as HTMLInputElement | null;
+      checkDashEnergy?.addEventListener("change", () => {
+        if (char.flightModule) char.flightModule.dashConsumesEnergy = checkDashEnergy.checked;
+      });
+      bindToggleSave("check-flight-dash-consumes-energy", char, "flightModule.dashConsumesEnergy", "Dash Consumes Energy", (v) => {
+        if (char.flightModule) char.flightModule.dashConsumesEnergy = v;
+      });
+
+      const checkDashPartial = container.querySelector("#check-flight-dash-partial-power") as HTMLInputElement | null;
+      checkDashPartial?.addEventListener("change", () => {
+        if (char.flightModule) char.flightModule.dashAllowPartialPower = checkDashPartial.checked;
+      });
+      bindToggleSave("check-flight-dash-partial-power", char, "flightModule.dashAllowPartialPower", "Dash Partial Power", (v) => {
+        if (char.flightModule) char.flightModule.dashAllowPartialPower = v;
+      });
+
+      const checkDashAnchor = container.querySelector("#check-flight-dash-anchor") as HTMLInputElement | null;
+      checkDashAnchor?.addEventListener("change", () => {
+        if (char.flightModule) char.flightModule.dashRequireGroundAnchor = checkDashAnchor.checked;
+      });
+      bindToggleSave("check-flight-dash-anchor", char, "flightModule.dashRequireGroundAnchor", "Dash Require Ground Anchor", (v) => {
+        if (char.flightModule) char.flightModule.dashRequireGroundAnchor = v;
       });
     }
   }

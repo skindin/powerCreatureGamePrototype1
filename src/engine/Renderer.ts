@@ -10,6 +10,10 @@ import { EntityPass } from "./rendering/EntityPass.js";
 import { HudOverlayPass } from "./rendering/HudOverlayPass.js";
 import { prefabManager } from "./prefab/PrefabManager.js";
 import { BulletManager } from "./bullet/BulletManager.js";
+import { RollMovementCapability } from "../character/capabilities/RollMovementCapability.js";
+import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
+import { ThrowCapability } from "../character/capabilities/ThrowCapability.js";
+import type { TouchCharacterRingIndicator } from "../input/touch/TouchControlsRuntime.js";
 import type { CanvasViewport } from "../ui/InputManager.js";
 
 export type VerticalVisualMode = "bigger" | "hover" | "both";
@@ -17,6 +21,10 @@ export type VerticalVisualMode = "bigger" | "hover" | "both";
 export interface ViewSettings {
   verticalVisuals: VerticalVisualMode;
   visualAltitudeScale: number;
+  cameraLookAheadEnabled: boolean;
+  cameraLookAheadStrength: number;
+  cameraLookAheadLerpSpeed: number;
+  hudOpacity?: number;
 }
 
 export interface ActiveAimCursor {
@@ -78,6 +86,7 @@ export class Renderer {
   private trajectoryRenderer: TrajectoryRenderer;
   private laserRenderer: LaserRenderer;
   public cameraSmoothedPositions: Map<string, { x: number; y: number }> = new Map();
+  private cameraLookAheadOffsets: Map<string, { x: number; y: number; vx: number; vy: number; lastTimeMs: number }> = new Map();
   public isEditCameraActive: boolean = false;
   public editCameraPos: { x: number; y: number } | null = null;
   private lastComputedCameraCenter: { x: number; y: number } = { x: 0, y: 0 };
@@ -85,6 +94,10 @@ export class Renderer {
   public viewSettings: ViewSettings = {
     verticalVisuals: "hover",
     visualAltitudeScale: 0.5,
+    cameraLookAheadEnabled: true,
+    cameraLookAheadStrength: 0.5,
+    cameraLookAheadLerpSpeed: 0.14,
+    hudOpacity: 0.70,
   };
   public showCollisionDebug = false;
   public showGhostClones = true;
@@ -103,6 +116,16 @@ export class Renderer {
   } | null;
 
 
+  public static readonly SPLIT_2P_VIEW_UNITS_W = 15;
+  public static readonly SPLIT_QUAD_VIEW_UNITS_W = 18;
+
+  public static computeSplitScreenPpu(vpW: number, isQuadrant: boolean): number {
+    const targetUnitsW = isQuadrant
+      ? Renderer.SPLIT_QUAD_VIEW_UNITS_W
+      : Renderer.SPLIT_2P_VIEW_UNITS_W;
+    return Math.max(12, vpW / targetUnitsW);
+  }
+
   constructor(ctx: CanvasRenderingContext2D) {
     this.ctx = ctx;
     this.trajectoryRenderer = new TrajectoryRenderer(ctx);
@@ -115,6 +138,19 @@ export class Renderer {
 
   public setVisualAltitudeScale(scale: number): void {
     this.viewSettings.visualAltitudeScale = Math.max(0, Math.min(1, scale));
+  }
+
+  public setCameraLookAhead(enabled: boolean, strength?: number, lerpSpeed?: number): void {
+    this.viewSettings.cameraLookAheadEnabled = Boolean(enabled);
+    if (typeof strength === "number" && Number.isFinite(strength)) {
+      this.viewSettings.cameraLookAheadStrength = Math.max(0, Math.min(1, strength));
+    }
+    if (typeof lerpSpeed === "number" && Number.isFinite(lerpSpeed)) {
+      this.viewSettings.cameraLookAheadLerpSpeed = Math.max(0.01, Math.min(1, lerpSpeed));
+    }
+    if (!this.viewSettings.cameraLookAheadEnabled) {
+      this.cameraLookAheadOffsets.clear();
+    }
   }
 
   public getHoverScale(): number {
@@ -190,14 +226,118 @@ export class Renderer {
     const halfViewW = viewWorldW / 2;
     const halfViewH = viewWorldH / 2;
 
+    const camKey = char?.playerId || "single-cam";
     let targetCamX = arena.width / 2;
     let targetCamY = arena.height / 2;
+    let charVisX = targetCamX;
+    let charVisY = targetCamY;
+    let maxSafeOffsetX = halfViewW;
+    let maxSafeOffsetY = halfViewH;
+
     if (this.isEditCameraActive && this.editCameraPos) {
       targetCamX = this.editCameraPos.x;
       targetCamY = this.editCameraPos.y;
     } else if (char) {
-      targetCamX = char.position.x;
-      targetCamY = char.position.y;
+      const hoverScale = this.getHoverScale();
+      const charRadius = Math.max(0.35, char.colliderRadius || 0.44);
+      charVisX = char.position.x;
+      charVisY = char.position.y - (char.position.z || 0) * hoverScale;
+
+      // Safe viewport margin so the character (+ altitude & name/HUD bars) always stays clearly visible on screen
+      const safeMarginX = Math.min(halfViewW * 0.35, Math.max(1.3, charRadius * 2.0 + 0.6));
+      const safeMarginY = Math.min(halfViewH * 0.35, Math.max(1.6, charRadius * 2.2 + 0.8));
+      maxSafeOffsetX = Math.max(0, halfViewW - safeMarginX);
+      maxSafeOffsetY = Math.max(0, halfViewH - safeMarginY);
+
+      let smoothLead = this.cameraLookAheadOffsets.get(camKey);
+      const nowCamMs = performance.now();
+      if (!smoothLead) {
+        smoothLead = { x: 0, y: 0, vx: 0, vy: 0, lastTimeMs: nowCamMs };
+      }
+
+      let desiredLeadX = 0;
+      let desiredLeadY = 0;
+      if (this.viewSettings.cameraLookAheadEnabled && this.viewSettings.cameraLookAheadStrength > 0.001) {
+        const strength = Math.max(0, Math.min(1, this.viewSettings.cameraLookAheadStrength));
+        const vx = char.velocity ? char.velocity.x : 0;
+        const vy = char.velocity ? char.velocity.y : 0;
+        const speed = Math.hypot(vx, vy);
+
+        // Speed-scaled look-ahead: subtle at walk, moderate at sprint, strong at high roll speeds,
+        // softly saturating via tanh against the full safe visibility bounds so the character stays on-screen.
+        const leadTime = 0.04 + strength * 0.36; // 0.22s at 50%, 0.40s at 100%
+        const speedGain = 0.65 + 0.35 * Math.min(2.2, speed / 12);
+        const rawLeadX = vx * leadTime * speedGain;
+        const rawLeadY = vy * leadTime * speedGain;
+
+        if (maxSafeOffsetX > 0.01 && maxSafeOffsetY > 0.01) {
+          const nx = rawLeadX / maxSafeOffsetX;
+          const ny = rawLeadY / maxSafeOffsetY;
+          const normMag = Math.hypot(nx, ny);
+          if (normMag > 1e-4) {
+            const satMag = Math.tanh(normMag);
+            const scale = satMag / normMag;
+            desiredLeadX = rawLeadX * scale;
+            desiredLeadY = rawLeadY * scale;
+          }
+        }
+      }
+
+      if (advanceSmoother) {
+        const dtSec = Math.max(1 / 240, Math.min(0.05, (nowCamMs - smoothLead.lastTimeMs) / 1000 || 1 / 60));
+        smoothLead.lastTimeMs = nowCamMs;
+
+        const lerpSlider = Math.max(0.01, Math.min(1.0, this.viewSettings.cameraLookAheadLerpSpeed));
+        if (lerpSlider >= 0.995) {
+          smoothLead.x = desiredLeadX;
+          smoothLead.y = desiredLeadY;
+          smoothLead.vx = 0;
+          smoothLead.vy = 0;
+        } else {
+          // Exponentially mapped smoothTime (s=0.02 -> ~1.84s slow glide, s=0.14 -> ~1.1s, s=0.50 -> ~0.25s, s=0.80 -> ~0.07s)
+          // Critically damped spring (2nd-order SmoothDamp) on the relative offset ONLY:
+          // camera stays 1:1 anchored to char.position while the look-ahead offset glides smoothly with zero sharp direction kinks.
+          const smoothTime = 2.0 * Math.pow(0.015, lerpSlider);
+          const omega = 2.0 / smoothTime;
+          const x = omega * dtSec;
+          const exp = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x);
+
+          const dx = smoothLead.x - desiredLeadX;
+          const dy = smoothLead.y - desiredLeadY;
+          const tempX = (smoothLead.vx + omega * dx) * dtSec;
+          const tempY = (smoothLead.vy + omega * dy) * dtSec;
+
+          smoothLead.vx = (smoothLead.vx - omega * tempX) * exp;
+          smoothLead.vy = (smoothLead.vy - omega * tempY) * exp;
+          smoothLead.x = desiredLeadX + (dx + tempX) * exp;
+          smoothLead.y = desiredLeadY + (dy + tempY) * exp;
+
+          // Keep relative offset inside safe visibility bounds even during abrupt velocity reversals
+          if (maxSafeOffsetX > 0.01 && maxSafeOffsetY > 0.01) {
+            const cnx = smoothLead.x / maxSafeOffsetX;
+            const cny = smoothLead.y / maxSafeOffsetY;
+            const cMag = Math.hypot(cnx, cny);
+            if (cMag > 1.0) {
+              smoothLead.x /= cMag;
+              smoothLead.y /= cMag;
+            }
+          }
+
+          if (
+            Math.hypot(smoothLead.x - desiredLeadX, smoothLead.y - desiredLeadY) < 0.001 &&
+            Math.hypot(smoothLead.vx, smoothLead.vy) < 0.005
+          ) {
+            smoothLead.x = desiredLeadX;
+            smoothLead.y = desiredLeadY;
+            smoothLead.vx = 0;
+            smoothLead.vy = 0;
+          }
+        }
+      }
+      this.cameraLookAheadOffsets.set(camKey, smoothLead);
+
+      targetCamX = char.position.x + smoothLead.x;
+      targetCamY = char.position.y + smoothLead.y;
     }
 
     const clampedCamX = arena.width > viewWorldW
@@ -207,15 +347,25 @@ export class Renderer {
       ? Math.max(halfViewH, Math.min(arena.height - halfViewH, targetCamY))
       : arena.height / 2;
 
-    const camKey = char?.playerId || "single-cam";
     let currentCam = this.cameraSmoothedPositions.get(camKey);
+    const useLookAheadDirectTrack = Boolean(
+      char &&
+      !(this.isEditCameraActive && this.editCameraPos) &&
+      this.viewSettings.cameraLookAheadEnabled &&
+      this.viewSettings.cameraLookAheadStrength > 0.001
+    );
     if (this.isEditCameraActive && this.editCameraPos) {
       currentCam = { x: clampedCamX, y: clampedCamY };
     } else if (!currentCam || Math.hypot(clampedCamX - currentCam.x, clampedCamY - currentCam.y) > 12) {
       currentCam = { x: clampedCamX, y: clampedCamY };
     } else if (advanceSmoother) {
       const dist = Math.hypot(clampedCamX - currentCam.x, clampedCamY - currentCam.y);
-      if (dist < 0.002) {
+      if (useLookAheadDirectTrack && dist < 2.5) {
+        // When velocity look-ahead is active, smoothLead already handles camera glide;
+        // tracking directly avoids exponential trailing lag (-0.059 * v) that otherwise cancels high-speed lead.
+        currentCam.x = clampedCamX;
+        currentCam.y = clampedCamY;
+      } else if (dist < 0.002) {
         currentCam.x = clampedCamX;
         currentCam.y = clampedCamY;
       } else {
@@ -223,6 +373,25 @@ export class Renderer {
         currentCam.y += (clampedCamY - currentCam.y) * 0.22;
       }
     }
+
+    // Safety clamp: never let look-ahead or smoother lag push the tracked character outside the visible frame
+    if (char && !(this.isEditCameraActive && this.editCameraPos)) {
+      if (arena.width > viewWorldW && maxSafeOffsetX > 0) {
+        const minCamX = Math.max(halfViewW, charVisX - maxSafeOffsetX);
+        const maxCamX = Math.min(arena.width - halfViewW, charVisX + maxSafeOffsetX);
+        if (minCamX <= maxCamX) {
+          currentCam.x = Math.max(minCamX, Math.min(maxCamX, currentCam.x));
+        }
+      }
+      if (arena.height > viewWorldH && maxSafeOffsetY > 0) {
+        const minCamY = Math.max(halfViewH, charVisY - maxSafeOffsetY);
+        const maxCamY = Math.min(arena.height - halfViewH, charVisY + maxSafeOffsetY);
+        if (minCamY <= maxCamY) {
+          currentCam.y = Math.max(minCamY, Math.min(maxCamY, currentCam.y));
+        }
+      }
+    }
+
     this.cameraSmoothedPositions.set(camKey, currentCam);
     this.lastComputedCameraCenter = { x: currentCam.x, y: currentCam.y };
 
@@ -299,6 +468,10 @@ export class Renderer {
 
     ctx.restore();
 
+    if (hero?.rollTriggerGauge?.active && !hero.isDying && !(hero as any).isAwaitingCharacterSelect) {
+      this.drawRollTriggerGauge(hero, vp);
+    }
+
     return vp;
   }
 
@@ -341,7 +514,7 @@ export class Renderer {
       // --- 2 Players: Left and Right Halves ---
       const vpW = canvasW / 2;
       const vpH = canvasH;
-      const ppu = 44; // Pixels per unit for 2-player split
+      const ppu = Renderer.computeSplitScreenPpu(vpW, false);
 
       for (let i = 0; i < 2; i++) {
         const pv = playerViews[i];
@@ -385,6 +558,9 @@ export class Renderer {
 
         // 2. Viewport Header Overlay
         this.drawViewportHeader(ctx, vp, pv, ghostSnapshot);
+        if (pv.character.rollTriggerGauge?.active && !pv.character.isDying && !(pv.character as any).isAwaitingCharacterSelect) {
+          this.drawRollTriggerGauge(pv.character, vp);
+        }
       }
 
       // Vertical Divider Line
@@ -422,7 +598,7 @@ export class Renderer {
       // --- 3–4 Players: 4 Quadrants (2x2 Grid) ---
       const vpW = canvasW / 2;
       const vpH = canvasH / 2;
-      const ppu = 38; // Pixels per unit for quadrant view
+      const ppu = Renderer.computeSplitScreenPpu(vpW, true);
 
       const quadOffsets = [
         { x: 0, y: 0 },         // Q0: Top-Left (P1)
@@ -475,6 +651,9 @@ export class Renderer {
 
           // 2. Viewport Header
           this.drawViewportHeader(ctx, vp, pv, ghostSnapshot);
+          if (pv.character.rollTriggerGauge?.active && !pv.character.isDying && !(pv.character as any).isAwaitingCharacterSelect) {
+            this.drawRollTriggerGauge(pv.character, vp);
+          }
 
         } else if (i === 3 && playerViews.length === 3) {
           // Q3: 3-Player mode - overview minimap & waiting banner
@@ -622,7 +801,7 @@ export class Renderer {
 
     // Moving player dots on minimap
     for (const char of allCharacters) {
-      if (char.isDying) continue;
+      if (char.isDying || (char as any).isAwaitingCharacterSelect) continue;
       const dotX = mapX + char.position.x * mapScale;
       const dotY = mapY + char.position.y * mapScale;
       const col = char.playerColor || char.color || "#ffffff";
@@ -686,6 +865,10 @@ export class Renderer {
     if (holder) {
       return holder.calculateHeldObjectPosition(arena);
     }
+    const tkVisualHolder = TelekinesisCapability.getVisualHeldByTkCaster(obj, arena, characters);
+    if (tkVisualHolder) {
+      return ThrowCapability.calculateHeldObjectPosition(tkVisualHolder, arena, obj);
+    }
     return { x: obj.position.x, y: obj.position.y, z: obj.position.z };
   }
 
@@ -713,7 +896,7 @@ export class Renderer {
   ): void {
     const ctx = this.ctx;
     const character = localHeroCharacter || characters[0] || null;
-    const visibleCharacters = characters.filter((c) => !c.isDying);
+    const visibleCharacters = characters.filter((c) => !c.isDying && !(c as any).isAwaitingCharacterSelect);
 
     // Helper to evaluate if a character is remote from the perspective of THIS view:
     // In split-screen mode: isolated to localHeroCharacter (other players hidden from this viewport's local HUD)
@@ -792,9 +975,15 @@ export class Renderer {
       }
 
       allRenderables.sort((a, b) => {
-        // Objects held by a character render ON TOP of that character at all times (antisymmetric)!
-        const aHeldByB = (a.isHeld && a.heldBy === b) || visibleCharacters.some((c) => c === b && c.heldObject === a);
-        const bHeldByA = (b.isHeld && b.heldBy === a) || visibleCharacters.some((c) => c === a && c.heldObject === b);
+        // Objects held by a character (or visually held via overlapping telekinesis) render ON TOP of that character at all times (antisymmetric)!
+        const aHeldByB =
+          (a.isHeld && a.heldBy === b) ||
+          visibleCharacters.some((c) => c === b && c.heldObject === a) ||
+          (b instanceof Character && TelekinesisCapability.isTargetVisuallyHeldByCaster(b, a, arena));
+        const bHeldByA =
+          (b.isHeld && b.heldBy === a) ||
+          visibleCharacters.some((c) => c === a && c.heldObject === b) ||
+          (a instanceof Character && TelekinesisCapability.isTargetVisuallyHeldByCaster(a, b, arena));
         if (aHeldByB && !bHeldByA) return 1;
         if (bHeldByA && !aHeldByB) return -1;
 
@@ -819,7 +1008,8 @@ export class Renderer {
           entity.isHeld ||
           entity.heldBy !== null ||
           ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-          visibleCharacters.some((c) => c.heldObject === entity)
+          visibleCharacters.some((c) => c.heldObject === entity) ||
+          TelekinesisCapability.getVisualHeldByTkCaster(entity, arena, visibleCharacters) !== null
         );
         if (isHeld) continue;
 
@@ -861,13 +1051,19 @@ export class Renderer {
         }
       }
 
-      // 3d. Ground-Level Melee Punch Strike Effects (Rendered BEFORE ground entities so characters and objects render above the punch visual)
+      // 3d. Ground-Level Melee Punch & Ground Slam Strike Effects (Rendered BEFORE ground entities so characters and objects render above the visual)
       for (const char of visibleCharacters) {
         if (char.meleeModule) {
           const isElevated = char.position.z >= arena.wallHeight - 0.05;
           if (!isElevated) {
             this.drawMeleeEffect(char, ppu, arena);
           }
+        }
+        if (char.slamModule) {
+          this.drawSlamEffect(char, ppu, arena, false);
+        }
+        if (char.flightModule) {
+          this.drawFlightDashEffect(char, ppu, arena, false);
         }
       }
 
@@ -894,13 +1090,14 @@ export class Renderer {
       const activeAimTargets: { x: number; y: number; z?: number }[] = [];
       for (const char of visibleCharacters) {
         if (isRemoteForThisView(char)) continue;
+        const isAiBot = char.controllerType === "ai" || char.role === "local_ai" || char.role === "remote_ai";
 
         const isHoldingGun = Boolean(
           char.heldObject?.gunModule &&
           char.heldObject.gunModule.enabled &&
           !(char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing)
         );
-        if (char.activeTrajectory?.landPoint && !isHoldingGun) {
+        if (!isAiBot && char.activeTrajectory?.landPoint && !isHoldingGun) {
           activeAimTargets.push({
             x: char.activeTrajectory.landPoint.x,
             y: char.activeTrajectory.landPoint.y,
@@ -921,7 +1118,7 @@ export class Renderer {
 
       if (Array.isArray(activeAimCursorsOrIsGamepad)) {
         for (const cursor of activeAimCursorsOrIsGamepad) {
-          if (cursor.character && (isRemoteForThisView(cursor.character) || cursor.character.isDying)) continue;
+          if (cursor.character && (isRemoteForThisView(cursor.character) || cursor.character.isDying || (cursor.character as any).isAwaitingCharacterSelect)) continue;
           activeAimTargets.push({ x: cursor.x, y: cursor.y, z: 0 });
         }
       }
@@ -942,7 +1139,8 @@ export class Renderer {
           entity.isHeld ||
           entity.heldBy !== null ||
           ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-          visibleCharacters.some((c) => c.heldObject === entity)
+          visibleCharacters.some((c) => c.heldObject === entity) ||
+          TelekinesisCapability.getVisualHeldByTkCaster(entity, arena, visibleCharacters) !== null
         );
         if (isHeld) continue;
 
@@ -962,13 +1160,19 @@ export class Renderer {
         }
       }
 
-      // 6c. Elevated Melee Punch Strike Effects (Rendered AFTER wall tops, but BEFORE elevated entities)
+      // 6c. Elevated Melee Punch & Ground Slam Strike Effects (Rendered AFTER wall tops, but BEFORE elevated entities)
       for (const char of visibleCharacters) {
         if (char.meleeModule) {
           const isElevated = char.position.z >= arena.wallHeight - 0.05;
           if (isElevated) {
             this.drawMeleeEffect(char, ppu, arena);
           }
+        }
+        if (char.slamModule) {
+          this.drawSlamEffect(char, ppu, arena, true);
+        }
+        if (char.flightModule) {
+          this.drawFlightDashEffect(char, ppu, arena, true);
         }
       }
 
@@ -1022,7 +1226,8 @@ export class Renderer {
           entity.isHeld ||
           entity.heldBy !== null ||
           ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-          visibleCharacters.some((c) => c.heldObject === entity)
+          visibleCharacters.some((c) => c.heldObject === entity) ||
+          TelekinesisCapability.getVisualHeldByTkCaster(entity, arena, visibleCharacters) !== null
         );
         if (isHeld) continue;
 
@@ -1039,7 +1244,8 @@ export class Renderer {
             entity.isHeld ||
             entity.heldBy !== null ||
             ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-            visibleCharacters.some((c) => c.heldObject === entity)
+            visibleCharacters.some((c) => c.heldObject === entity) ||
+            TelekinesisCapability.getVisualHeldByTkCaster(entity, arena, visibleCharacters) !== null
           );
           if (isHeld) continue;
 
@@ -1056,6 +1262,8 @@ export class Renderer {
       for (const char of visibleCharacters) {
         // Do NOT show throw trajectory and destination marker to a remote client / other screen
         if (isRemoteForThisView(char)) continue;
+        const isAiBot = char.controllerType === "ai" || char.role === "local_ai" || char.role === "remote_ai";
+        if (isAiBot) continue;
 
         const isLaserMode = Boolean(
           char.isLaserAiming ||
@@ -1071,6 +1279,8 @@ export class Renderer {
           char.isAimingWallClear ||
           char.isHoldingThrowRelease ||
           char.isTriggerPullThrowing ||
+          char.isPowerThrowCharging ||
+          char.isAimingTrajectory ||
           char.isVomitAiming ||
           (char as any).isChargingVomit ||
           (char as any).isHoldingVomitRelease
@@ -1083,13 +1293,104 @@ export class Renderer {
           const cursorTarget = cursor ? { x: cursor.x, y: cursor.y } : null;
           this.trajectoryRenderer.drawTrajectory(char.activeTrajectory, ppu, arena, this.viewSettings, cursorTarget, char);
         }
+        // Always draw gun ballistic trajectory when holding a gun and not aiming some other ability
+        if (!isEditMode && !char.isDying && !(char as any).isAwaitingCharacterSelect) {
+          const activeGunObj =
+            (char.heldObject?.gunModule && char.heldObject.gunModule.enabled ? char.heldObject : null) ||
+            (char.telekineticTarget?.gunModule &&
+              char.telekineticTarget.gunModule.enabled &&
+              !(char as any).isTkRawAimLocked &&
+              (char.isTelekineticObjectControl || (char as any).isHoldingTkGunFire)
+              ? char.telekineticTarget
+              : null);
+          const isAimingOtherAbility = Boolean(
+            isLaserMode ||
+            isThrowOverride ||
+            char.flightModule?.isAimingDash ||
+            char.isChargingShove
+          );
+          const isCancelZoneNow = char.isThrowCancelZone || Boolean((char as any).isVomitCancelZone);
+          const canShootGunNow = (char as any).canShootInCurrentStage !== false;
+          if (
+            activeGunObj?.gunModule &&
+            !isAimingOtherAbility &&
+            canShootGunNow &&
+            !(activeGunObj === char.telekineticTarget && isCancelZoneNow)
+          ) {
+            const isRemoteGun = activeGunObj === char.telekineticTarget;
+            const gunEmitter = isRemoteGun ? activeGunObj : char;
+            const gunEmitterZ = gunEmitter.position.z ?? 0;
+            const gunHoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
+              ? (arena.visualAltitudeScale ?? 0.5)
+              : 0;
+            const cursor = Array.isArray(activeAimCursorsOrIsGamepad)
+              ? activeAimCursorsOrIsGamepad.find((c) => c.character === char)
+              : null;
+            const useCursorForGunTraj = Boolean(
+              cursor && (char as any)._lastControlDevice !== "touch"
+            );
+            let gunTrajAim: { x: number; y: number };
+            if (useCursorForGunTraj && cursor) {
+              gunTrajAim = { x: cursor.x, y: cursor.y };
+            } else {
+              const aimAngle = isRemoteGun
+                ? (typeof (char as any)._activeGunAimAngle === "number"
+                  ? (char as any)._activeGunAimAngle
+                  : ((activeGunObj as any).facingAngle ?? char.facingAngle ?? 0))
+                : (typeof (char as any)._lockedGunAimAngle === "number"
+                  ? (char as any)._lockedGunAimAngle
+                  : (typeof (char as any)._activeGunAimAngle === "number"
+                    ? (char as any)._activeGunAimAngle
+                    : (char.facingAngle ?? 0)));
+              const projDist = Math.max(arena.width, arena.height, 25);
+              gunTrajAim = {
+                x: gunEmitter.position.x + Math.cos(aimAngle) * projDist,
+                y: gunEmitter.position.y + Math.sin(aimAngle) * projDist - gunEmitterZ * gunHoverScale,
+              };
+            }
+            const gunTraj = BulletManager.getInstance().calculateBulletTrajectory(
+              char,
+              activeGunObj.gunModule,
+              gunTrajAim,
+              arena,
+              activeGunObj
+            );
+            this.trajectoryRenderer.drawGunTrajectory(
+              gunTraj,
+              ppu,
+              this.viewSettings,
+              activeGunObj.gunModule.bulletColor || (cursor?.color ?? char.playerColor)
+            );
+          }
+        }
+        if (char.flightModule?.isAimingDash && char.activeDashPreview) {
+          this.drawFlightDashAimPreview(char, ppu, arena);
+        }
+        if (
+          char.showRollTrajectory &&
+          char.locomotionMode === "roll" &&
+          char.rollMovementModule &&
+          !char.isDying &&
+          !(char as any).isAwaitingCharacterSelect
+        ) {
+          this.drawRollTrajectory(char, ppu, arena, visibleCharacters, objects);
+        }
+        if (
+          !isRemoteForThisView(char) &&
+          !char.isDying &&
+          !(char as any).isAwaitingCharacterSelect &&
+          Array.isArray((char as any)._touchCharacterRings) &&
+          (char as any)._touchCharacterRings.length > 0
+        ) {
+          this.drawTouchCharacterRings(char);
+        }
       }
 
       // Second: render aim cursors (only for unhidden cursors belonging to the local client)
       if (Array.isArray(activeAimCursorsOrIsGamepad)) {
         for (const cursor of activeAimCursorsOrIsGamepad) {
           const cChar = cursor.character;
-          if (isRemoteForThisView(cChar) || cChar.isDying) continue;
+          if (isRemoteForThisView(cChar) || cChar.isDying || (cChar as any).isAwaitingCharacterSelect) continue;
 
           const cursorX = cursor.x * ppu;
           const cursorY = cursor.y * ppu;
@@ -1103,6 +1404,8 @@ export class Renderer {
             cChar.isAimingWallClear ||
             cChar.isHoldingThrowRelease ||
             cChar.isTriggerPullThrowing ||
+            cChar.isPowerThrowCharging ||
+            cChar.isAimingTrajectory ||
             cChar.isVomitAiming ||
             (cChar as any).isChargingVomit ||
             (cChar as any).isHoldingVomitRelease
@@ -1114,43 +1417,31 @@ export class Renderer {
             (cChar.laserModule && (cChar.laserModule.isAiming || cChar.laserModule.isFiring))
           );
 
-          // Draw gun ballistic bullet arc from hypothetical facing muzzle to predicted ground/wall/entity hit
-          if (isCursorHoldingGun && !isCursorThrowOverride && !isCursorLaserMode) {
-            const activeGunObj =
-              (cChar.heldObject?.gunModule && cChar.heldObject.gunModule.enabled ? cChar.heldObject : null) ||
-              (cChar.telekineticTarget?.gunModule && cChar.telekineticTarget.gunModule.enabled && cChar.isTelekineticObjectControl
-                ? cChar.telekineticTarget
-                : null);
-            const isCancelZoneNow = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
-            if (activeGunObj?.gunModule && !(activeGunObj === cChar.telekineticTarget && isCancelZoneNow)) {
-              const gunTraj = BulletManager.getInstance().calculateBulletTrajectory(
-                cChar,
-                activeGunObj.gunModule,
-                { x: cursor.x, y: cursor.y },
-                arena,
-                activeGunObj
-              );
-              this.trajectoryRenderer.drawGunTrajectory(
-                gunTraj,
-                ppu,
-                this.viewSettings,
-                activeGunObj.gunModule.bulletColor || cursor.color
-              );
-            }
-          }
+          const cursorAimMode = cursor.aimMode ?? ((cChar as any).effectiveAimInputMode === "rawVector" && cursor.isGamepad ? "rawVector" : "cursor");
 
-          // Draw precision aim reticle if character is not throwing an object (when holding gun, show clean reticle)
-          if (!cChar.activeTrajectory || (isCursorHoldingGun && !isCursorThrowOverride)) {
+          // Draw precision aim reticle if character is not throwing an object (when holding gun, show clean reticle;
+          // when using Cursor Mode with directional Power Throw / Shove, keep the cursor visible since the endpoint is far downrange)
+          const isDirectionalCursorPreview = Boolean(
+            (cChar.activeTrajectory as any)?.isPowerThrow &&
+            cursorAimMode === "cursor"
+          );
+          if (!cChar.activeTrajectory || isDirectionalCursorPreview || (isCursorHoldingGun && !isCursorThrowOverride)) {
             const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
             const reticleColor = isCancelZone ? "#ef4444" : cursor.color;
-            const cursorAimMode = cursor.aimMode ?? ((cChar as any).effectiveAimInputMode === "rawVector" && cursor.isGamepad ? "rawVector" : "cursor");
             if (cursorAimMode === "rawVector") {
               const originEnt = (
-                cChar.telekineticTarget &&
-                cChar.isTelekineticObjectControl &&
+                cChar.grappledTarget &&
                 !cChar.heldObject &&
-                !cChar.grappledTarget
-              ) ? cChar.telekineticTarget : cChar;
+                !isCursorLaserMode &&
+                !cChar.isVomitAiming
+              )
+                ? cChar.grappledTarget
+                : (
+                  cChar.telekineticTarget &&
+                  cChar.isTelekineticObjectControl &&
+                  !cChar.heldObject &&
+                  !cChar.grappledTarget
+                ) ? cChar.telekineticTarget : cChar;
               const hoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
                 ? this.viewSettings.visualAltitudeScale : 0;
               const originScreenX = originEnt.position.x * ppu;
@@ -1177,7 +1468,7 @@ export class Renderer {
       } else {
         // Legacy singleplayer fallback
         const isUsingGamepad = activeAimCursorsOrIsGamepad;
-        if (character && !character.isDying && !isRemoteForThisView(character)) {
+        if (character && !character.isDying && !(character as any).isAwaitingCharacterSelect && !isRemoteForThisView(character)) {
           const activeAimCursor = character.aimTarget || (isUsingGamepad ? legacyGamepadAimPos : null);
           const isCharLaserMode = Boolean(
             character.isLaserAiming ||
@@ -1193,11 +1484,14 @@ export class Renderer {
             character.isAimingWallClear ||
             character.isHoldingThrowRelease ||
             character.isTriggerPullThrowing ||
+            character.isPowerThrowCharging ||
+            character.isAimingTrajectory ||
             character.isVomitAiming ||
             (character as any).isChargingVomit ||
             (character as any).isHoldingVomitRelease
           );
-          if (character.activeTrajectory && !isCharLaserMode && (!isCharHoldingGun || isCharThrowOverride)) {
+          const isCharAiBot = character.controllerType === "ai" || character.role === "local_ai" || character.role === "remote_ai";
+          if (!isCharAiBot && character.activeTrajectory && !isCharLaserMode && (!isCharHoldingGun || isCharThrowOverride)) {
             this.trajectoryRenderer.drawTrajectory(character.activeTrajectory, ppu, arena, this.viewSettings, activeAimCursor, character);
           } else if (isUsingGamepad && activeAimCursor) {
             this.trajectoryRenderer.drawAimReticle(activeAimCursor.x * ppu, activeAimCursor.y * ppu, character.playerColor);
@@ -2231,6 +2525,899 @@ export class Renderer {
     ctx.closePath();
     ctx.fill();
 
+    ctx.restore();
+  }
+
+  /**
+   * Renders the radial ground-slam shockwave circle (styled like the melee punch effect,
+   * fading smoothly from opaque center out to transparent rim) plus a subtle airborne armed ring.
+   */
+  public drawSlamEffect(char: Character, ppu: number, arena: Arena, isElevatedPass = false, now = performance.now()): void {
+    const sm = char.slamModule;
+    if (!sm) return;
+
+    const blueRgba = (a: number): string => `rgba(56, 189, 248, ${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+
+    const hoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
+      ? this.viewSettings.visualAltitudeScale
+      : 0;
+    const ctx = this.ctx;
+    const elevatedThreshold = arena.wallHeight - 0.05;
+
+    // 1. Subtle airborne armed ring under the character while holding slam in mid-air
+    const charIsElevated = char.position.z >= elevatedThreshold;
+    if (charIsElevated === isElevatedPass && char.isSlamArmed && !char.isRestingOnSurface) {
+      const cx = char.position.x * ppu;
+      const cy = (char.position.y - char.position.z * hoverScale) * ppu;
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.025);
+      const ringR = Math.max(8, (char.colliderRadius || 0.4) * ppu * (1.28 + pulse * 0.14));
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+      ctx.strokeStyle = blueRgba(0.35 + pulse * 0.25);
+      ctx.lineWidth = 2.0;
+      ctx.shadowColor = blueRgba(0.4);
+      ctx.shadowBlur = Math.max(2, 5 * (ppu / 32));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Expanding blue shockwave circle outline
+    const slamTime = sm.lastVisualSlamTime;
+    if (!slamTime || slamTime <= 0) return;
+
+    const pos = sm.lastVisualSlamPos || char.position;
+    const slamIsElevated = (pos.z ?? 0) >= elevatedThreshold;
+    if (slamIsElevated !== isElevatedPass) return;
+
+    const elapsed = now - slamTime;
+    const duration = 320;
+    if (elapsed < 0 || elapsed > duration) return;
+
+    const progress = Math.max(0, Math.min(1.0, elapsed / duration));
+    const easeOut = 1.0 - Math.pow(1.0 - progress, 2.2);
+    const alpha = Math.max(0, Math.min(1.0, 1.0 - Math.pow(progress, 1.8)));
+
+    const slamRadius = Math.max(0.4, sm.lastVisualSlamRadius || 2.0);
+    const originX = pos.x * ppu;
+    const originY = (pos.y - (pos.z ?? 0) * hoverScale) * ppu;
+    const startRadiusPx = Math.max(4, (char.colliderRadius || 0.35) * ppu * 0.65);
+    const maxRadiusPx = slamRadius * ppu;
+    const radiusPx = startRadiusPx + (maxRadiusPx - startRadiusPx) * easeOut;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(originX, originY, radiusPx, 0, Math.PI * 2);
+    ctx.strokeStyle = blueRgba(alpha * 0.9);
+    ctx.lineWidth = Math.max(1.5, (4.2 * (1.0 - progress * 0.45)) * Math.max(0.75, ppu / 32));
+    ctx.shadowColor = blueRgba(alpha * 0.65);
+    ctx.shadowBlur = Math.max(3, 8 * (ppu / 32));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * Renders the Self-Throw Dash aim trajectory preview while the player holds the dash aim button.
+   * Hidden cleanly when the player cannot afford the dash (exhausted / low energy / below minEnergy / unanchored).
+   */
+  public drawFlightDashAimPreview(char: Character, ppu: number, arena: Arena): void {
+    const preview = char.activeDashPreview;
+    if (!preview) return;
+
+    const ctx = this.ctx;
+    const useHover = this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both";
+    const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
+    const useBigger = this.viewSettings.verticalVisuals === "bigger" || this.viewSettings.verticalVisuals === "both";
+
+    // In cancel zone (stick centered / cursor close to self): show subtle neutral cancel ring only, no trajectory arc
+    if (preview.plan.isCancelZone) {
+      const charScale = useBigger ? Renderer.getAltitudeScale(char.position.z, arena.wallHeight) : 1.0;
+      const charSx = char.position.x * ppu;
+      const charSy = (char.position.y - char.position.z * hoverScale) * ppu;
+      const cancelR = (char.colliderRadius || 0.36) * ppu * charScale + 5;
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(charSx, charSy, cancelR, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    if (!preview.plan.canExecute || preview.points.length < 2) return;
+
+    ctx.save();
+
+    // 1. Subtle ground-shadow track so 3D elevation is immediately legible
+    ctx.beginPath();
+    for (let i = 0; i < preview.points.length; i++) {
+      const pt = preview.points[i];
+      const gx = pt.x * ppu;
+      const gy = pt.y * ppu;
+      if (i === 0) ctx.moveTo(gx, gy);
+      else ctx.lineTo(gx, gy);
+    }
+    ctx.strokeStyle = "rgba(168, 85, 247, 0.22)";
+    ctx.lineWidth = Math.max(1.2, 2.0 * (ppu / 32));
+    ctx.setLineDash([4, 6]);
+    ctx.stroke();
+
+    // 2. Elevated dotted ballistic arc
+    ctx.beginPath();
+    for (let i = 0; i < preview.points.length; i++) {
+      const pt = preview.points[i];
+      const sx = pt.x * ppu;
+      const sy = (pt.y - pt.z * hoverScale) * ppu;
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.strokeStyle = "rgba(192, 132, 252, 0.9)";
+    ctx.lineWidth = Math.max(2.0, 3.0 * (ppu / 32));
+    ctx.lineCap = "round";
+    ctx.setLineDash([5, 6]);
+    ctx.shadowColor = "rgba(168, 85, 247, 0.65)";
+    ctx.shadowBlur = Math.max(3, 6 * (ppu / 32));
+    ctx.stroke();
+
+    // 3. Destination / catch marker circle
+    ctx.setLineDash([]);
+    const endScale = useBigger ? Renderer.getAltitudeScale(preview.endZ, arena.wallHeight) : 1.0;
+    const charR = (char.hasCollider ? char.colliderRadius : (char.colliderModule?.radius ?? 0.36)) * ppu * endScale;
+    const endSx = preview.endX * ppu;
+    const endSy = (preview.endY - preview.endZ * hoverScale) * ppu;
+
+    ctx.beginPath();
+    ctx.arc(endSx, endSy, Math.max(5, charR), 0, Math.PI * 2);
+    ctx.fillStyle = preview.hitWall ? "rgba(244, 63, 94, 0.16)" : "rgba(192, 132, 252, 0.18)";
+    ctx.fill();
+    ctx.strokeStyle = preview.hitWall ? "rgba(244, 63, 94, 0.85)" : "rgba(216, 180, 254, 0.95)";
+    ctx.lineWidth = Math.max(1.5, 2.2 * (ppu / 32));
+    ctx.stroke();
+
+    // Subtle vertical drop stem from elevated catch point to ground shadow
+    if (preview.endZ > 0.15 && hoverScale > 0.001) {
+      ctx.beginPath();
+      ctx.moveTo(endSx, endSy);
+      ctx.lineTo(preview.endX * ppu, preview.endY * ppu);
+      ctx.strokeStyle = "rgba(192, 132, 252, 0.35)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([2, 3]);
+      ctx.stroke();
+    }
+
+    // 4. Tight charging aura ring around character
+    const charScale = useBigger ? Renderer.getAltitudeScale(char.position.z, arena.wallHeight) : 1.0;
+    const charSx = char.position.x * ppu;
+    const charSy = (char.position.y - char.position.z * hoverScale) * ppu;
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.015);
+    const auraR = (char.colliderRadius || 0.36) * ppu * charScale + 4 + pulse * 2.5;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(charSx, charSy, auraR, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(216, 180, 254, ${(0.55 + pulse * 0.35).toFixed(2)})`;
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * Renders a zero-shadowBlur swept-circle roll trajectory preview for Speed Ball,
+   * stopping at the first wall, arena boundary, object, or character.
+   */
+  public drawRollTrajectory(
+    char: Character,
+    ppu: number,
+    arena: Arena,
+    characters: Character[],
+    objects: GameObject[]
+  ): void {
+    const preview = RollMovementCapability.computeRollTrajectoryPreview(char, arena, [
+      ...characters,
+      ...objects,
+    ]);
+    if (!preview) return;
+
+    const ctx = this.ctx;
+    const useHover = this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both";
+    const useBigger = this.viewSettings.verticalVisuals === "bigger" || this.viewSettings.verticalVisuals === "both";
+    const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
+    const endZ = preview.endZ ?? preview.z;
+    const altScale = useBigger ? Renderer.getAltitudeScale(endZ, arena.wallHeight) : 1.0;
+
+    const rollMod = char.rollMovementModule;
+    const isMaxAccel = Boolean(rollMod?.isRolling && rollMod?.isSprinting);
+    const isBaseAccel = Boolean(rollMod?.isRolling && !rollMod?.isSprinting);
+    const mainColor = isMaxAccel
+      ? "rgba(245, 158, 11, 0.55)"
+      : isBaseAccel
+        ? "rgba(56, 189, 248, 0.50)"
+        : "rgba(255, 255, 255, 0.35)";
+    const fillColor = isMaxAccel
+      ? "rgba(245, 158, 11, 0.10)"
+      : isBaseAccel
+        ? "rgba(56, 189, 248, 0.08)"
+        : "rgba(255, 255, 255, 0.05)";
+    const shadowColor = isMaxAccel
+      ? "rgba(245, 158, 11, 0.16)"
+      : isBaseAccel
+        ? "rgba(56, 189, 248, 0.14)"
+        : "rgba(255, 255, 255, 0.10)";
+    const dotColor = isMaxAccel
+      ? "rgba(251, 191, 36, 0.70)"
+      : isBaseAccel
+        ? "rgba(56, 189, 248, 0.65)"
+        : "rgba(255, 255, 255, 0.45)";
+
+    // Build trimmed polyline starting at the ball's leading edge (trim ballRadius from start)
+    const rawPts = preview.points && preview.points.length >= 2
+      ? preview.points
+      : [
+        { x: preview.startX, y: preview.startY, z: preview.z },
+        { x: preview.endX, y: preview.endY, z: endZ },
+      ];
+    const pts: Array<{ x: number; y: number; z: number }> = [];
+    if (preview.distance > preview.ballRadius) {
+      let remaining = preview.ballRadius;
+      let started = false;
+      for (let i = 0; i < rawPts.length - 1; i++) {
+        const a = rawPts[i];
+        const b = rawPts[i + 1];
+        if (!started) {
+          const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+          if (segLen >= remaining && segLen > 1e-6) {
+            const t = remaining / segLen;
+            pts.push({
+              x: a.x + (b.x - a.x) * t,
+              y: a.y + (b.y - a.y) * t,
+              z: a.z + (b.z - a.z) * t,
+            });
+            pts.push(b);
+            started = true;
+          } else {
+            remaining -= segLen;
+          }
+        } else {
+          pts.push(b);
+        }
+      }
+      if (pts.length < 2) {
+        pts.length = 0;
+        pts.push(...rawPts);
+      }
+    } else {
+      pts.push(...rawPts);
+    }
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // 1. Subtle ground-plane dashed shadow strictly under elevated / airborne segments
+    if (hoverScale > 0.001) {
+      let inElevatedRun = false;
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (p.z > 0.08) {
+          if (!inElevatedRun) {
+            ctx.moveTo(p.x * ppu, p.y * ppu);
+            inElevatedRun = true;
+          } else {
+            ctx.lineTo(p.x * ppu, p.y * ppu);
+          }
+        } else if (inElevatedRun) {
+          ctx.lineTo(p.x * ppu, p.y * ppu);
+          inElevatedRun = false;
+        }
+      }
+      ctx.strokeStyle = shadowColor;
+      ctx.lineWidth = Math.max(1.2, 1.8 * (ppu / 32));
+      ctx.setLineDash([4, 6]);
+      ctx.stroke();
+    }
+
+    // 2. Main 3D trajectory guide curve (follows wall top, parabolic drop, and ground roll)
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x * ppu, (pts[0].y - pts[0].z * hoverScale) * ppu);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i].x * ppu, (pts[i].y - pts[i].z * hoverScale) * ppu);
+    }
+    ctx.strokeStyle = mainColor;
+    ctx.lineWidth = Math.max(1.8, 2.4 * (ppu / 32));
+    ctx.setLineDash([6, 6]);
+    ctx.stroke();
+
+    // 3. Ghost stop circle at predicted impact position
+    const sx1 = preview.endX * ppu;
+    const sy1 = (preview.endY - endZ * hoverScale) * ppu;
+    ctx.setLineDash([]);
+    const ghostR = Math.max(4, preview.ballRadius * ppu * altScale);
+    ctx.beginPath();
+    ctx.arc(sx1, sy1, ghostR, 0, Math.PI * 2);
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+    ctx.strokeStyle = mainColor;
+    ctx.lineWidth = Math.max(1.4, 2.0 * (ppu / 32));
+    ctx.stroke();
+
+    // 4. Small bright contact dot on the exact wall/entity contact point
+    if (preview.hitType !== "none") {
+      const cx = preview.contactX * ppu;
+      const cy = (preview.contactY - endZ * hoverScale) * ppu;
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(2.5, 3.2 * (ppu / 32)), 0, Math.PI * 2);
+      ctx.fillStyle = dotColor;
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Renders a sleek, fixed vertical trigger-pull throttle bar centered in the
+   * player's viewport when using stickDirectionDriveButton ("Stick Aims Direction
+   * + Trigger Accelerates"): fills upward from 0% to 100% with a clear threshold
+   * tick/label and a sliding horizontal pull marker.
+   */
+  public drawRollTriggerGauge(char: Character, vp: CanvasViewport): void {
+    const g = char.rollTriggerGauge;
+    if (!g || !g.active || g.pullValue <= 0.01) return;
+
+    const ctx = this.ctx;
+    const cx = vp.x + vp.width / 2;
+    const cy = vp.y + vp.height / 2;
+    const minDim = Math.min(vp.width, vp.height);
+    const barH = Math.max(130, Math.min(220, minDim * 0.30));
+    const barW = 10;
+    const x = cx - barW / 2;
+    const yTop = cy - barH / 2;
+    const yBottom = cy + barH / 2;
+    const radius = barW / 2;
+
+    const yAt = (t: number) => yBottom - Math.max(0, Math.min(1, t)) * barH;
+
+    const pullT = Math.max(0, Math.min(1, g.pullValue));
+    const threshT = Math.max(0, Math.min(1, g.threshold));
+    const isInHigh = g.highAccelEnabled && pullT > threshT;
+    const isInBase = pullT > g.deadzone && !isInHigh;
+
+    const rollMod = char.rollMovementModule;
+    const sprintDepleted = Boolean(
+      rollMod?.sprintConsumesEnergy &&
+      char.energyPool?.enabled &&
+      !char.energyPool.infiniteEnergy &&
+      (char.energyPool.isExhausted ||
+        char.energyPool.getCurrentStamina(char.properties) <= 0.0001 ||
+        char.energyPool.getCurrentEnergy(char.properties) <= 0.0001)
+    );
+
+    const activeColor = isInHigh
+      ? (sprintDepleted ? "rgba(248, 113, 113, 0.92)" : "#fbbf24")
+      : isInBase
+        ? "#38bdf8"
+        : "rgba(226, 232, 240, 0.88)";
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(vp.x, vp.y, vp.width, vp.height);
+    ctx.clip();
+
+    const hudOpacity =
+      typeof this.viewSettings.hudOpacity === "number" && Number.isFinite(this.viewSettings.hudOpacity)
+        ? Math.max(0.1, Math.min(1.0, this.viewSettings.hudOpacity))
+        : 0.7;
+    ctx.globalAlpha = hudOpacity;
+
+    // 1. Outer rounded pill housing
+    ctx.beginPath();
+    ctx.roundRect(x, yTop, barW, barH, radius);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.65)";
+    ctx.fill();
+
+    // Clipped interior zones + upward fill
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, yTop, barW, barH, radius);
+    ctx.clip();
+
+    if (g.highAccelEnabled) {
+      const yTh = yAt(threshT);
+      ctx.fillStyle = "rgba(251, 191, 36, 0.12)";
+      ctx.fillRect(x, yTop, barW, yTh - yTop);
+    }
+
+    // Subtle deadzone floor line
+    const yDz = yAt(g.deadzone);
+    ctx.beginPath();
+    ctx.moveTo(x, yDz);
+    ctx.lineTo(x + barW, yDz);
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Active upward fill
+    if (pullT > 0.005) {
+      const baseEndT = g.highAccelEnabled ? Math.min(pullT, threshT) : pullT;
+      if (baseEndT > 0.002) {
+        const yBaseTop = yAt(baseEndT);
+        const baseGrad = ctx.createLinearGradient(0, yBaseTop, 0, yBottom);
+        baseGrad.addColorStop(0, "#38bdf8");
+        baseGrad.addColorStop(1, "#0284c7");
+        ctx.fillStyle = baseGrad;
+        ctx.fillRect(x, yBaseTop, barW, yBottom - yBaseTop);
+      }
+      if (g.highAccelEnabled && pullT > threshT) {
+        const yTh = yAt(threshT);
+        const yPullTop = yAt(pullT);
+        if (sprintDepleted) {
+          ctx.fillStyle = "rgba(248, 113, 113, 0.85)";
+        } else {
+          const highGrad = ctx.createLinearGradient(0, yPullTop, 0, yTh);
+          highGrad.addColorStop(0, "#fde047");
+          highGrad.addColorStop(1, "#f59e0b");
+          ctx.fillStyle = highGrad;
+        }
+        ctx.fillRect(x, yPullTop, barW, yTh - yPullTop);
+      }
+    }
+    ctx.restore();
+
+    // Stroke housing border colored by active zone
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, yTop, barW, barH, radius);
+    if (isInHigh && !sprintDepleted) {
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.88)";
+      ctx.shadowColor = "rgba(251, 191, 36, 0.55)";
+      ctx.shadowBlur = 10;
+    } else if (isInBase) {
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.82)";
+    } else {
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
+    }
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Threshold tick mark + percentage micro-label
+    if (g.highAccelEnabled) {
+      const yTh = yAt(threshT);
+      const tickHalfW = barW / 2 + 8;
+      ctx.lineCap = "round";
+
+      ctx.beginPath();
+      ctx.moveTo(cx - tickHalfW, yTh);
+      ctx.lineTo(cx + tickHalfW, yTh);
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.9)";
+      ctx.lineWidth = 4.2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(cx - tickHalfW, yTh);
+      ctx.lineTo(cx + tickHalfW, yTh);
+      ctx.strokeStyle = pullT > threshT ? "#fde047" : "rgba(248, 250, 252, 0.9)";
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+    }
+
+    // 3. Current trigger pull marker (horizontal pill bar)
+    const yPull = yAt(pullT);
+    const markerW = barW + 18;
+    const markerH = 4.5;
+    const markerX = cx - markerW / 2;
+    const markerY = yPull - markerH / 2;
+
+    ctx.save();
+    if (isInHigh && !sprintDepleted) {
+      ctx.shadowColor = "rgba(251, 191, 36, 0.8)";
+      ctx.shadowBlur = 8;
+    }
+    ctx.beginPath();
+    ctx.roundRect(markerX, markerY, markerW, markerH, 2.25);
+    ctx.fillStyle = activeColor;
+    ctx.fill();
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.92)";
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  /**
+   * Renders a burst of Telepath's psychokinetic powers erupting from the character
+   * in the opposite direction of their self-throw dash (local & remote).
+   */
+  public drawFlightDashEffect(char: Character, ppu: number, arena: Arena, isElevatedPass = false, now = performance.now()): void {
+    const fm = char.flightModule;
+    if (!fm || !fm.dashEnabled) return;
+
+    const dashTime = fm.lastVisualDashTime;
+    if (!dashTime || dashTime <= 0) return;
+
+    const elevatedThreshold = Math.max(0.5, arena.wallHeight - 0.15);
+    const pos = fm.lastVisualDashPos || char.position;
+    const dashIsElevated = (pos.z ?? 0) >= elevatedThreshold;
+    if (dashIsElevated !== isElevatedPass) return;
+
+    const elapsed = now - dashTime;
+    const duration = 420;
+    if (elapsed < 0 || elapsed > duration) return;
+
+    const ctx = this.ctx;
+    const useHover = this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both";
+    const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
+
+    const progress = Math.max(0, Math.min(1.0, elapsed / duration));
+    const easeOut = 1.0 - Math.pow(1.0 - progress, 2.5);
+    const fadeIn = Math.min(1.0, elapsed / 30);
+    const fadeOut = Math.pow(1.0 - progress, 1.85);
+    const alpha = fadeIn * fadeOut;
+    if (alpha <= 0.008) return;
+
+    const ox = pos.x * ppu;
+    const oy = (pos.y - (pos.z ?? 0) * hoverScale) * ppu;
+    const dirX = fm.lastVisualDashDir?.x ?? 1;
+    const dirY = fm.lastVisualDashDir?.y ?? 0;
+    // Emit strictly in the opposite direction of the dash (Newton's 3rd-law telekinetic push-off)
+    const backAngle = Math.atan2(-dirY, -dirX);
+    const baseR = Math.max(6, (char.colliderRadius || 0.36) * ppu);
+    const speedNorm = Math.max(0.45, Math.min(1.35, (fm.lastVisualDashSpeed || 16) / 16));
+    const maxBurstDist = baseR * (2.6 + 2.4 * speedNorm);
+    const nowSec = now * 0.001;
+    // Deterministic per-dash seed so particles travel smoothly across frames
+    const dashSeed = ((dashTime * 0.0137) % 100) + (pos.x * 3.17 + pos.y * 7.31);
+    const colors = ["#c084fc", "#a855f7", "#e879f9", "#e9d5ff"];
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.shadowColor = "rgba(192, 132, 252, 0.85)";
+    ctx.shadowBlur = Math.max(2, 10 * (ppu / 32) * alpha);
+
+    // 1. Short ignition flare right at the rear edge of takeoff
+    if (elapsed < 160) {
+      const ignT = 1.0 - elapsed / 160;
+      const ignAlpha = ignT * ignT;
+      const flareX = ox + Math.cos(backAngle) * baseR * 0.45;
+      const flareY = oy + Math.sin(backAngle) * baseR * 0.45;
+      const flareR = baseR * (0.45 + (1 - ignT) * 0.65);
+      ctx.beginPath();
+      const flareSteps = 20;
+      for (let i = 0; i <= flareSteps; i++) {
+        const a = (i / flareSteps) * Math.PI * 2;
+        const wob = Math.sin(a * 4 + nowSec * 16 + dashSeed) * baseR * 0.14 * ignT;
+        const px = flareX + Math.cos(a) * (flareR + wob);
+        const py = flareY + Math.sin(a) * (flareR + wob);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = `rgba(216, 180, 254, ${(ignAlpha * 0.28).toFixed(3)})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(232, 121, 249, ${(ignAlpha * 0.75).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.2, 2.2 * (ppu / 32));
+      ctx.stroke();
+    }
+
+    // 2. Dual wavy psychokinetic shockwave ribbons blasting opposite the dash direction
+    const drawBackWavyArc = (
+      distPx: number,
+      halfArcRad: number,
+      strokeColor: string,
+      lineWidth: number,
+      ampPx: number,
+      phaseOffset: number,
+      alphaScale: number
+    ) => {
+      if (distPx < 3 || alpha * alphaScale <= 0.008) return;
+      const steps = 24;
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha * alphaScale));
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = Math.max(0.8, lineWidth);
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const frac = i / steps;
+        const ang = backAngle - halfArcRad + frac * (halfArcRad * 2);
+        const endTaper = Math.sin(frac * Math.PI);
+        const ripple =
+          Math.sin(frac * Math.PI * 5 + nowSec * 15 + dashSeed * 11 + phaseOffset) * ampPx +
+          Math.cos(frac * Math.PI * 9 - nowSec * 11 + phaseOffset) * (ampPx * 0.45);
+        const r = Math.max(2, distPx + ripple * endTaper);
+        const px = ox + Math.cos(ang) * r;
+        const py = oy + Math.sin(ang) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    };
+
+    const frontDist = baseR * 0.5 + maxBurstDist * 0.72 * easeOut;
+    const trailDist = baseR * 0.35 + maxBurstDist * 0.44 * Math.pow(easeOut, 0.85);
+    const widthScale = Math.max(0.75, ppu / 32) * (0.55 + 0.45 * alpha);
+    const ampScale = (2.6 * (ppu / 32)) * (0.5 + 0.5 * (1 - progress * 0.6));
+
+    // Outer primary violet ribbon + bright lavender core
+    drawBackWavyArc(frontDist, 0.92, "#a855f7", 3.6 * widthScale, ampScale, 0.0, 0.75);
+    drawBackWavyArc(frontDist, 0.86, "#e9d5ff", 1.7 * widthScale, ampScale * 0.75, 0.4, 0.9);
+    // Secondary trailing fuchsia wave
+    drawBackWavyArc(trailDist, 0.72, "#e879f9", 2.4 * widthScale, ampScale * 0.85, 2.1, 0.6);
+
+    // 3. Fan burst of glowing telepathy particles erupting backward from the character
+    const particleCount = Math.round(14 + 6 * speedNorm);
+    const maxSpreadRad = 0.88; // ~100 deg cone opposite dash direction
+    for (let i = 0; i < particleCount; i++) {
+      // Deterministic pseudo-random values per particle index
+      const h1 = Math.sin(dashSeed * 12.9898 + i * 78.233) * 43758.5453;
+      const r1 = h1 - Math.floor(h1);
+      const h2 = Math.sin(dashSeed * 39.346 + i * 11.135) * 24634.6345;
+      const r2 = h2 - Math.floor(h2);
+      const h3 = Math.sin(dashSeed * 93.989 + i * 67.345) * 19531.231;
+      const r3 = h3 - Math.floor(h3);
+
+      // Slight center-weighted angular spread so the jet core is denser
+      const spreadFrac = (r1 - 0.5) * 2;
+      const angOffset = Math.sign(spreadFrac) * Math.pow(Math.abs(spreadFrac), 1.25) * maxSpreadRad;
+      const pAng = backAngle + angOffset;
+      const pSpeedScale = 0.42 + r2 * 0.82;
+      const pLife = Math.min(1, progress * (0.9 + r3 * 0.55));
+      if (pLife >= 1) continue;
+
+      const pEase = 1.0 - Math.pow(1.0 - pLife, 2.2);
+      const dist = baseR * 0.4 + maxBurstDist * pSpeedScale * pEase;
+      // Subtle perpendicular telepathic drift wave
+      const wobble = Math.sin(pLife * Math.PI * 3.0 + i * 1.9) * baseR * 0.22 * pEase;
+      const perpX = -Math.sin(pAng);
+      const perpY = Math.cos(pAng);
+
+      const px = ox + Math.cos(pAng) * dist + perpX * wobble;
+      const py = oy + Math.sin(pAng) * dist + perpY * wobble;
+
+      const pAlpha = fadeIn * Math.pow(1.0 - pLife, 1.55) * (0.65 + 0.35 * r3);
+      const pRadius = Math.max(1.1, (1.6 + r3 * 2.1) * (ppu / 32) * (1.0 - pLife * 0.55));
+      const color = colors[i % colors.length];
+
+      // Tiny glowing tail streak behind faster particles
+      if (pSpeedScale > 0.65 && pLife < 0.75) {
+        const tailLen = pRadius * (2.6 + pSpeedScale * 2.0) * (1 - pLife);
+        ctx.globalAlpha = Math.max(0, Math.min(1, pAlpha * 0.5));
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(0.8, pRadius * 0.85);
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px - Math.cos(pAng) * tailLen, py - Math.sin(pAng) * tailLen);
+        ctx.stroke();
+      }
+
+      ctx.globalAlpha = Math.max(0, Math.min(1, pAlpha));
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(px, py, pRadius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  private drawTouchCharacterRings(char: Character): void {
+    const indicators = (char as any)._touchCharacterRings as TouchCharacterRingIndicator[] | undefined;
+    if (!indicators || indicators.length === 0) return;
+
+    const ctx = this.ctx;
+
+    ctx.save();
+    // Anchor rings to screen center rather than following the player in world space
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // Stack all active stick ring visualizers on top of each other at screen center;
+    // draw left/movement sticks underneath right/action sticks, and dash any circle overlapping an earlier stick.
+    const cx = ctx.canvas.width * 0.5;
+    const cy = ctx.canvas.height * 0.5;
+    const minDim = Math.min(ctx.canvas.width, ctx.canvas.height);
+    const orderedIndicators = [...indicators].sort((a, b) => {
+      const aRank = a.slot === "left" ? 0 : 1;
+      const bRank = b.slot === "left" ? 0 : 1;
+      return aRank - bRank;
+    });
+    const isMultiStick = orderedIndicators.length > 1;
+    const angularDist = (a: number, b: number): number => {
+      let d = Math.abs(a - b) % (Math.PI * 2);
+      if (d > Math.PI) d = Math.PI * 2 - d;
+      return d;
+    };
+    const drawnArcs: Array<{ radius: number; isFull: boolean; angle: number; halfSpan: number }> = [];
+    const overlapsPreviousStick = (
+      radiusPx: number,
+      isFull: boolean,
+      angle: number,
+      halfSpan: number
+    ): boolean =>
+      drawnArcs.some(
+        (prev) =>
+          Math.abs(prev.radius - radiusPx) < 5 &&
+          (isFull || prev.isFull || angularDist(prev.angle, angle) < prev.halfSpan + halfSpan)
+      );
+
+    for (const ind of orderedIndicators) {
+      const R = Math.max(24, ind.screenRadiusFraction * minDim);
+      const useArc = isMultiStick && ind.rawMag >= 0.03;
+      const cursorAngle = Math.atan2(ind.rawY, ind.rawX);
+      const arcHalfSpan = Math.PI * 0.28; // ~100° arc centered on cursor direction
+      const startAng = useArc ? cursorAngle - arcHalfSpan : 0;
+      const endAng = useArc ? cursorAngle + arcHalfSpan : Math.PI * 2;
+      const baseAccent = ind.inCancelZone ? "#ef4444" : (ind.color || "#38bdf8");
+      const activeEdgeRing = ind.rings.find((r) => r.edgeOnly && r.active);
+      const edgeAccent = ind.inCancelZone ? "#ef4444" : (activeEdgeRing?.color || baseAccent);
+      const guideColor = ind.inCancelZone
+        ? "#ef4444"
+        : (ind.isEdgeActive ? edgeAccent : (ind.cursorColor || baseAccent));
+      const thisStickArcs: Array<{ radius: number; isFull: boolean; angle: number; halfSpan: number }> = [];
+
+      // Collect deduplicated interior ring boundaries (no interior fills).
+      // Prefer the outer-side ring's color (inner edge of the zone you're entering), keeping cancel red.
+      const boundaries: Array<{ frac: number; color: string; isCancel: boolean; isActive: boolean }> = [];
+      const addBoundary = (
+        frac: number,
+        color: string,
+        isCancel: boolean,
+        isActive: boolean,
+        isInnerEdge: boolean
+      ) => {
+        if (frac <= 0.01 || frac >= 0.99) return;
+        const existing = boundaries.find((b) => Math.abs(b.frac - frac) < 0.015);
+        if (existing) {
+          if (isCancel) {
+            existing.isCancel = true;
+            existing.color = "#ef4444";
+          } else if (isInnerEdge && !existing.isCancel) {
+            existing.color = color;
+          }
+          if (isActive) {
+            existing.isActive = true;
+          }
+          return;
+        }
+        boundaries.push({ frac, color, isCancel, isActive });
+      };
+
+      ctx.save();
+      for (const ring of ind.rings) {
+        if (ring.edgeOnly) continue;
+        const rColor = ring.color || baseAccent;
+        addBoundary(Math.max(0, Math.min(1, ring.inner)), rColor, false, ring.active, true);
+        addBoundary(Math.max(0, Math.min(1, ring.outer)), rColor, false, ring.active, false);
+      }
+
+      if (ind.enableDragCancel || ind.centerDeadzone > 0.08) {
+        const dzColor = ind.enableDragCancel ? "#ef4444" : baseAccent;
+        addBoundary(ind.centerDeadzone, dzColor, ind.enableDragCancel, false, false);
+      }
+
+      // Draw crisp hollow ring/arc stroke for every interior boundary (dotted only if overlapping another stick's arc)
+      for (const b of boundaries) {
+        const bR = b.frac * R;
+        const isOverlap = overlapsPreviousStick(bR, !useArc, cursorAngle, arcHalfSpan);
+        thisStickArcs.push({ radius: bR, isFull: !useArc, angle: cursorAngle, halfSpan: arcHalfSpan });
+        ctx.save();
+        ctx.lineCap = "round";
+        if (!isOverlap) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, bR, startAng, endAng);
+          ctx.strokeStyle = "rgba(15, 23, 42, 0.22)";
+          ctx.lineWidth = 2.8;
+          ctx.stroke();
+        }
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, bR, startAng, endAng);
+        if (isOverlap) {
+          ctx.setLineDash([6, 6]);
+        }
+        if (b.isCancel && ind.inCancelZone) {
+          ctx.strokeStyle = "#ef4444";
+          ctx.lineWidth = isOverlap ? 2.4 : 2.2;
+          ctx.globalAlpha = isOverlap ? 0.72 : 0.58;
+        } else if (b.isCancel) {
+          ctx.strokeStyle = "#ef4444";
+          ctx.lineWidth = isOverlap ? 2.2 : 1.8;
+          ctx.globalAlpha = isOverlap ? 0.58 : 0.42;
+        } else if (b.isActive) {
+          ctx.strokeStyle = b.color || baseAccent;
+          ctx.lineWidth = isOverlap ? 2.4 : 2.2;
+          ctx.globalAlpha = isOverlap ? 0.72 : 0.62;
+        } else {
+          ctx.strokeStyle = b.color || baseAccent;
+          ctx.lineWidth = isOverlap ? 2.2 : 1.8;
+          ctx.globalAlpha = isOverlap ? 0.58 : 0.42;
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Main outer boundary ring/arc (dotted on top only if overlapping an earlier stick's arc)
+      const highlightOuter = ind.isEdgeActive;
+      const isOuterOverlap = overlapsPreviousStick(R, !useArc, cursorAngle, arcHalfSpan);
+      thisStickArcs.push({ radius: R, isFull: !useArc, angle: cursorAngle, halfSpan: arcHalfSpan });
+      ctx.lineCap = "round";
+      if (!isOuterOverlap) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, startAng, endAng);
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.25)";
+        ctx.lineWidth = highlightOuter ? 5 : 3.5;
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, startAng, endAng);
+      if (isOuterOverlap) {
+        ctx.setLineDash([8, 8]);
+      }
+      ctx.strokeStyle = highlightOuter ? edgeAccent : baseAccent;
+      ctx.lineWidth = isOuterOverlap
+        ? (highlightOuter ? 3.5 : 2.6)
+        : (highlightOuter ? (activeEdgeRing ? 3.5 : 3) : 2);
+      ctx.globalAlpha = isOuterOverlap
+        ? (highlightOuter ? 0.78 : 0.58)
+        : (highlightOuter ? 0.65 : 0.38);
+      if (highlightOuter) {
+        ctx.shadowBlur = 6;
+        ctx.shadowColor = edgeAccent;
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      drawnArcs.push(...thisStickArcs);
+
+      // Guide line & live stick cursor dot (thicker and more opaque for clear thumb-offset reading)
+      const dotX = cx + ind.rawX * R;
+      const dotY = cy + ind.rawY * R;
+
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(dotX, dotY);
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.28)";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(dotX, dotY);
+      ctx.strokeStyle = guideColor;
+      ctx.globalAlpha = ind.isEdgeActive || ind.inCancelZone ? 0.75 : 0.58;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      const badgeColor = ind.inCancelZone
+        ? "#ef4444"
+        : (ind.isEdgeActive ? edgeAccent : (ind.cursorColor || baseAccent));
+      // Action emoji cursor badge
+      ctx.beginPath();
+      ctx.arc(dotX, dotY, 12.5, 0, Math.PI * 2);
+      ctx.fillStyle = ind.inCancelZone ? "rgba(127, 29, 29, 0.85)" : "rgba(15, 23, 42, 0.78)";
+      ctx.strokeStyle = badgeColor;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = ind.isEdgeActive || ind.inCancelZone ? 0.88 : 0.78;
+      if (ind.isEdgeActive) {
+        ctx.shadowBlur = 6;
+        ctx.shadowColor = edgeAccent;
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.shadowBlur = 0;
+      ctx.font = "13px 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = ind.inCancelZone ? "#ef4444" : "#f8fafc";
+      ctx.globalAlpha = 0.95;
+      ctx.fillText(ind.inCancelZone ? "❌" : (ind.cursorIcon || "•"), dotX, dotY + 0.5);
+      ctx.restore();
+    }
     ctx.restore();
   }
 }

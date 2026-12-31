@@ -72,6 +72,23 @@ export interface GhostEntityState {
   telepunchOriginX?: number;
   telepunchOriginY?: number;
   telepunchOriginZ?: number;
+  // Ground Slam visual sync fields
+  lastSlamTime?: number;
+  slamOriginX?: number;
+  slamOriginY?: number;
+  slamOriginZ?: number;
+  slamRadius?: number;
+  isSlamArmed?: boolean;
+  // Self-Throw / Telekinetic Dash visual sync fields
+  lastDashTime?: number;
+  dashOriginX?: number;
+  dashOriginY?: number;
+  dashOriginZ?: number;
+  dashDirX?: number;
+  dashDirY?: number;
+  dashSpeed?: number;
+  // Emergency Telepathy cutoff visual sync (public boolean, never exposes exact Joules)
+  isTkLowPower?: boolean;
   isUnderKnockback?: boolean;
   // Laser Blast ability sync fields
   isLaserAiming?: boolean;
@@ -84,6 +101,7 @@ export interface GhostEntityState {
   locomotionMode?: "walk" | "roll" | "fly";
   isBraking?: boolean;
   isDying?: boolean;
+  isAwaitingCharacterSelect?: boolean;
   spawnEpoch?: number;
   isActivelyFlying?: boolean;
   flightEnabled?: boolean;
@@ -94,6 +112,7 @@ export interface GhostEntityState {
   telekineticTargetId?: string | null;
   telekinesedBy?: string | null;
   tkIsGroundedHold?: boolean;
+  tkIsMovementDisabled?: boolean;
   tkTargetHoldZ?: number | null;
   tkAimX?: number;
   tkAimY?: number;
@@ -139,6 +158,7 @@ export interface DeathRespawnEvent {
   respawnY: number;
   respawnZ: number;
   maxHp: number;
+  spawnEpoch?: number;
 }
 
 export interface GrappleStateEvent {
@@ -148,6 +168,17 @@ export interface GrappleStateEvent {
   grapplerId: string;
   targetId: string;
   tick: number;
+}
+
+export interface CharacterPresenceEvent {
+  eventId: string;
+  seq: number;
+  charId: string;
+  state: "choosing" | "spawned";
+  spawnEpoch: number;
+  tick: number;
+  deathEvent?: DeathRespawnEvent;
+  character?: GhostEntityState;
 }
 
 export interface LeaderboardEntry {

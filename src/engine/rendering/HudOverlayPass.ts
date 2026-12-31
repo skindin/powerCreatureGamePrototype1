@@ -46,8 +46,14 @@ export class HudOverlayPass {
 
     if (char.playerId) {
       let badgeText: string;
+      const isAiBot =
+        char.controllerType === "ai" ||
+        char.role === "local_ai" ||
+        char.role === "remote_ai";
       if (char.isDummy) {
         badgeText = char.name && char.name.trim().length > 0 ? char.name.trim() : "Sparring Dummy";
+      } else if (isAiBot) {
+        badgeText = char.name && char.name.trim().length > 0 ? char.name.trim() : "🤖 Bot";
       } else {
         const displayName = resolvePlayerDisplayName(char.name, char.playerNumber || 1, prefabManager);
         const charIcon = resolveCharacterIcon(char, prefabManager);

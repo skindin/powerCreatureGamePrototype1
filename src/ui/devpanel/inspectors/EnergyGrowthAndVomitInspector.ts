@@ -4,6 +4,7 @@ import {
   type GrowthCurveMode,
 } from "../../../character/EnergyGrowthModule.js";
 import { EnergyGrowthCapability } from "../../../character/capabilities/EnergyGrowthCapability.js";
+import { BARF_BALL_PREFAB_ID, prefabManager } from "../../../engine/prefab/PrefabManager.js";
 import { PropertyControl } from "../../PropertyControl.js";
 import type { DevPanel } from "../../DevPanel.js";
 
@@ -47,35 +48,41 @@ export class EnergyGrowthAndVomitInspector {
       return found ? `${found.moduleLabel || found.category} → ${found.label}` : key;
     };
 
+    const baseOutOfRange =
+      1.0 < eg.minScaleMultiplier - 0.0001 || 1.0 > eg.maxScaleMultiplier + 0.0001;
+
     root.innerHTML = `
       <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 6px;">
         <!-- Master Scale Multipliers (Min / Starting / Max) -->
         <div style="background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 5px; padding: 8px;">
           <div style="font-size: 0.72rem; font-weight: 700; color: #38bdf8; text-transform: uppercase; margin-bottom: 4px;">
-            Master Scale Multipliers (1.0x = Module Card Values)
+            Master Mass / Volume Multipliers (M — 1.0x = Base)
           </div>
           <div style="font-size: 0.68rem; color: #94a3b8; margin-bottom: 6px; line-height: 1.3;">
-            Module cards show live values scaled at <strong style="color:#e2e8f0;">${eg.currentMassScale.toFixed(2)}x</strong>; saving any property persists its <strong style="color:#22c55e;">1.0x base</strong> value to the prefab.
+            Stored energy scales Mass/Volume (M) linearly; Width/Size scales as M^(1/3). Live: <strong id="label-eg-subtitle-mult" style="color:#e2e8f0;">${eg.currentMassScale.toFixed(2)}x Mass (${eg.currentRadiusScale.toFixed(2)}x Width)</strong>; saving any property persists its <strong style="color:#22c55e;">1.0x base</strong>.
           </div>
           <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;">
             <div>
               <label style="font-size: 0.68rem; color: #94a3b8; display: block; margin-bottom: 2px;">Min (0 J)</label>
-              <input type="number" id="input-eg-min-mult" step="0.05" min="0.05" max="10" value="${eg.minScaleMultiplier}" style="width: 100%; padding: 3px 5px; font-size: 0.78rem; background: #0f172a; color: #f8fafc; border: 1px solid rgba(148,163,184,0.3); border-radius: 4px;" />
+              <input type="number" id="input-eg-min-mult" step="0.05" min="0.05" max="100" value="${eg.minScaleMultiplier}" style="width: 100%; padding: 3px 5px; font-size: 0.78rem; background: #0f172a; color: #f8fafc; border: 1px solid rgba(148,163,184,0.3); border-radius: 4px;" />
+              <div id="hint-eg-min-width" style="font-size: 0.64rem; color: #94a3b8; font-family: monospace; margin-top: 2px;">= ${Math.cbrt(Math.max(0.05, eg.minScaleMultiplier)).toFixed(2)}x width</div>
             </div>
             <div>
               <label style="font-size: 0.68rem; color: #22c55e; display: block; margin-bottom: 2px;">Starting</label>
-              <input type="number" id="input-eg-start-mult" step="0.05" min="0.05" max="10" value="${eg.startingScaleMultiplier}" style="width: 100%; padding: 3px 5px; font-size: 0.78rem; background: #0f172a; color: #22c55e; font-weight: 700; border: 1px solid rgba(34,197,94,0.4); border-radius: 4px;" />
+              <input type="number" id="input-eg-start-mult" step="0.05" min="0.05" max="100" value="${eg.startingScaleMultiplier}" style="width: 100%; padding: 3px 5px; font-size: 0.78rem; background: #0f172a; color: #22c55e; font-weight: 700; border: 1px solid rgba(34,197,94,0.4); border-radius: 4px;" />
+              <div id="hint-eg-start-width" style="font-size: 0.64rem; color: #86efac; font-family: monospace; margin-top: 2px;">= ${Math.cbrt(Math.max(0.05, eg.startingScaleMultiplier)).toFixed(2)}x width</div>
             </div>
             <div>
               <label style="font-size: 0.68rem; color: #eab308; display: block; margin-bottom: 2px;">Max (Full J)</label>
-              <input type="number" id="input-eg-max-mult" step="0.05" min="0.1" max="20" value="${eg.maxScaleMultiplier}" style="width: 100%; padding: 3px 5px; font-size: 0.78rem; background: #0f172a; color: #eab308; border: 1px solid rgba(234,179,8,0.4); border-radius: 4px;" />
+              <input type="number" id="input-eg-max-mult" step="0.05" min="0.1" max="100" value="${eg.maxScaleMultiplier}" style="width: 100%; padding: 3px 5px; font-size: 0.78rem; background: #0f172a; color: #eab308; border: 1px solid rgba(234,179,8,0.4); border-radius: 4px;" />
+              <div id="hint-eg-max-width" style="font-size: 0.64rem; color: #fde047; font-family: monospace; margin-top: 2px;">= ${Math.cbrt(Math.max(0.05, eg.maxScaleMultiplier)).toFixed(2)}x width</div>
             </div>
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px;">
             <button type="button" id="btn-eg-apply-start" class="btn-secondary-action" style="padding: 4px 6px; font-size: 0.70rem; color: #22c55e; border-color: rgba(34, 197, 94, 0.35);">
               ↺ Set Starting (${eg.startingScaleMultiplier}x)
             </button>
-            <button type="button" id="btn-eg-preview-base" class="btn-secondary-action" style="padding: 4px 6px; font-size: 0.70rem; color: #38bdf8; border-color: rgba(56, 189, 248, 0.35);" title="Jump current energy so character is at exact 1.0x unscaled base stats">
+            <button type="button" id="btn-eg-preview-base" class="btn-secondary-action" ${baseOutOfRange ? "disabled" : ""} style="padding: 4px 6px; font-size: 0.70rem; color: #38bdf8; border-color: rgba(56, 189, 248, 0.35);" title="${baseOutOfRange ? "1.0x Base is outside current [Min, Max] range" : "Jump current energy so character is at exact 1.0x unscaled base stats"}">
               ⚖️ Preview 1.0x Base
             </button>
           </div>
@@ -188,6 +195,7 @@ export class EnergyGrowthAndVomitInspector {
 
     const applyLiveGrowth = () => {
       EnergyGrowthCapability.tick(char);
+      EnergyGrowthAndVomitInspector.updateLiveTelemetry(char);
       panel.markDirty("player", char);
     };
 
@@ -395,20 +403,34 @@ export class EnergyGrowthAndVomitInspector {
     const vm = char.vomitModule;
     if (!vm) return;
 
+    const barfPrefab = prefabManager.get(BARF_BALL_PREFAB_ID);
+    const currentGlobColor = barfPrefab?.archetype.color ?? vm.globColor;
+
     root.innerHTML = `
       <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 6px;">
         <div id="prop-socket-vomit-energy"></div>
+        <div id="prop-socket-vomit-max-ball-energy"></div>
+        <div id="prop-socket-vomit-max-ball-radius"></div>
+        <div id="prop-socket-vomit-max-launch-energy"></div>
+        <div class="toggle-row" style="margin: 2px 0 4px 0; display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+          <label for="check-vomit-launch-energy" style="font-size: 0.76rem; color: #cbd5e1; cursor: pointer;">Launch Consumes Energy</label>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <input type="checkbox" id="check-vomit-launch-energy" ${vm.launchConsumesEnergy ? "checked" : ""} />
+            <button type="button" class="prop-save-btn" id="btn-save-vomit-launch-energy" title="Save Launch Consumes Energy to project">💾</button>
+          </div>
+        </div>
         <div id="prop-socket-vomit-floor"></div>
-        <div id="prop-socket-vomit-speed"></div>
-        <div id="prop-socket-vomit-vert-speed"></div>
         <div id="prop-socket-vomit-cooldown"></div>
         <div id="prop-socket-vomit-recoil"></div>
         <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 4px;">
-          <span style="font-size: 0.76rem; color: #cbd5e1;">Glob Color</span>
-          <input type="color" id="input-vomit-color" value="${vm.globColor}" style="width: 44px; height: 22px; background: transparent; border: none; cursor: pointer;" />
+          <span style="font-size: 0.76rem; color: #cbd5e1;">Barf Blob Color</span>
+          <input type="color" id="input-vomit-color" value="${currentGlobColor}" style="width: 44px; height: 22px; background: transparent; border: none; cursor: pointer;" />
         </div>
-        <button type="button" id="btn-test-vomit" class="btn-secondary-action" style="margin-top: 6px; padding: 5px 8px; font-size: 0.75rem; color: #84cc16; border-color: rgba(132, 204, 22, 0.4);">
-          🤮 Eject Vomit Glob Now
+        <div style="font-size: 0.71rem; color: #94a3b8; line-height: 1.3; margin-top: 2px;">
+          Base appearance, physics &amp; consume speed (W) are editable on the 🤮 Barf Ball prefab in Scene Prefabs.
+        </div>
+        <button type="button" id="btn-test-vomit" class="btn-secondary-action" style="margin-top: 4px; padding: 5px 8px; font-size: 0.75rem; color: #84cc16; border-color: rgba(132, 204, 22, 0.4);">
+          🤮 Eject Barf Ball Now
         </button>
       </div>
     `;
@@ -426,16 +448,35 @@ export class EnergyGrowthAndVomitInspector {
       }
     };
 
-    bindProp("#prop-socket-vomit-energy", vm.energyPerGlobProp, "Energy Per Glob (J)", 100);
+    bindProp("#prop-socket-vomit-energy", vm.energyPerGlobProp, "Min / Base Barf Ball Energy (J)", 100);
+    bindProp("#prop-socket-vomit-max-ball-energy", vm.maxBallEnergyProp, "Max Barf Ball Energy Cap (J)", 250);
+    bindProp("#prop-socket-vomit-max-ball-radius", vm.maxBallRadiusProp, "Max Barf Ball Radius (u)", 0.05);
+    bindProp("#prop-socket-vomit-max-launch-energy", vm.maxLaunchEnergyProp, "Max Launch Velocity Energy Cap (J)", 100);
     bindProp("#prop-socket-vomit-floor", vm.minRemainingEnergyFloorProp, "Min Remaining Energy Floor (J)", 100);
-    bindProp("#prop-socket-vomit-speed", vm.launchSpeedProp, "Launch Speed (u/s)", 0.5);
-    bindProp("#prop-socket-vomit-vert-speed", vm.launchVerticalSpeedProp, "Vertical Launch Speed (u/s)", 0.5);
     bindProp("#prop-socket-vomit-cooldown", vm.cooldownSecondsProp, "Cooldown (s)", 0.05);
     bindProp("#prop-socket-vomit-recoil", vm.recoilMultiplierProp, "Recoil Multiplier (×)", 0.1);
+
+    const checkLaunchEnergy = root.querySelector("#check-vomit-launch-energy") as HTMLInputElement | null;
+    checkLaunchEnergy?.addEventListener("change", () => {
+      vm.launchConsumesEnergy = checkLaunchEnergy.checked;
+      panel.markDirty("player", char);
+    });
+    const btnSaveLaunchEnergy = root.querySelector("#btn-save-vomit-launch-energy") as HTMLButtonElement | null;
+    btnSaveLaunchEnergy?.addEventListener("click", (evt) => {
+      evt.stopPropagation();
+      const val = Boolean(checkLaunchEnergy?.checked);
+      vm.launchConsumesEnergy = val;
+      panel.saveIndividualToggle(char, "vomitModule.launchConsumesEnergy", val, "Vomit Launch Consumes Energy", btnSaveLaunchEnergy);
+    });
 
     const colorInput = root.querySelector("#input-vomit-color") as HTMLInputElement | null;
     colorInput?.addEventListener("change", () => {
       vm.globColor = colorInput.value;
+      const liveBarfPrefab = prefabManager.get(BARF_BALL_PREFAB_ID);
+      if (liveBarfPrefab) {
+        liveBarfPrefab.setProperty("color", colorInput.value, (panel as any).objects || []);
+        panel.renderScenePrefabs();
+      }
       panel.markDirty("player", char);
     });
 
@@ -447,11 +488,36 @@ export class EnergyGrowthAndVomitInspector {
   }
 
   public static updateLiveTelemetry(char: Character): void {
-    if (!char.energyGrowthModule) return;
+    const eg = char.energyGrowthModule;
+    if (!eg) return;
     const label = document.getElementById("label-energy-growth-live");
     if (label) {
-      const eg = char.energyGrowthModule;
-      label.textContent = `${eg.currentMassScale.toFixed(2)}x Mass / ${eg.currentRadiusScale.toFixed(2)}x Size`;
+      label.textContent = `${eg.currentMassScale.toFixed(2)}x Mass / ${eg.currentRadiusScale.toFixed(2)}x Width`;
+    }
+    const subtitle = document.getElementById("label-eg-subtitle-mult");
+    if (subtitle) {
+      subtitle.textContent = `${eg.currentMassScale.toFixed(2)}x Mass (${eg.currentRadiusScale.toFixed(2)}x Width)`;
+    }
+    const hintMin = document.getElementById("hint-eg-min-width");
+    if (hintMin) {
+      hintMin.textContent = `= ${Math.cbrt(Math.max(0.05, eg.minScaleMultiplier)).toFixed(2)}x width`;
+    }
+    const hintStart = document.getElementById("hint-eg-start-width");
+    if (hintStart) {
+      hintStart.textContent = `= ${Math.cbrt(Math.max(0.05, eg.startingScaleMultiplier)).toFixed(2)}x width`;
+    }
+    const hintMax = document.getElementById("hint-eg-max-width");
+    if (hintMax) {
+      hintMax.textContent = `= ${Math.cbrt(Math.max(0.05, eg.maxScaleMultiplier)).toFixed(2)}x width`;
+    }
+    const btnPreviewBase = document.getElementById("btn-eg-preview-base") as HTMLButtonElement | null;
+    if (btnPreviewBase) {
+      const baseOutOfRange =
+        1.0 < eg.minScaleMultiplier - 0.0001 || 1.0 > eg.maxScaleMultiplier + 0.0001;
+      btnPreviewBase.disabled = baseOutOfRange;
+      btnPreviewBase.title = baseOutOfRange
+        ? "1.0x Base is outside current [Min, Max] range"
+        : "Jump current energy so character is at exact 1.0x unscaled base stats";
     }
   }
 }

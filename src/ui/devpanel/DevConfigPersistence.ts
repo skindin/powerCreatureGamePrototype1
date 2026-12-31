@@ -15,6 +15,7 @@ import {
   type WorldConfig,
   type WorldConfigDelta,
   type SerializedPrefabConfig,
+  type SerializedViewSettingsConfig,
   serializeGameObject,
   deserializeGameObject,
   serializePrefab,
@@ -24,8 +25,10 @@ import {
 import { PlayerDeltaBuilder } from "./PlayerDeltaBuilder.js";
 import { EntityModuleLifecycle } from "./EntityModuleLifecycle.js";
 import type { DevPanel } from "../DevPanel.js";
-import type { ControlSchema } from "../../input/schema/ControlSchemaTypes.js";
+import type { ControlSchema, GamepadStickLerpSettings } from "../../input/schema/ControlSchemaTypes.js";
+import { GAMEPAD_STICK_LERP_WORLD_SIG_KEY, setGlobalGamepadStickLerp } from "../../input/GamepadStickLerpStore.js";
 import { ControlBlockInheritance } from "../../input/schema/ControlBlockInheritance.js";
+import { bumpControlSchemaRevision } from "../../input/schema/ControlLegendBuilder.js";
 
 /**
  * Isolated DevPanel persistence service for saving individual properties,
@@ -87,14 +90,20 @@ export class DevConfigPersistence {
     const isChar = owner instanceof Character || (owner as any).isCharacter;
     if (isChar) {
       const char = owner as Character;
+      const isNonPrefabTempChar =
+        !char.prefabId &&
+        (Boolean((char as any).isDummy) ||
+          Boolean((char as any).isRemote) ||
+          char.id.startsWith("remote_") ||
+          char.id.startsWith("dummy_"));
+      if (isNonPrefabTempChar) {
+        return;
+      }
       const targetPrefabId = char.prefabId || "prefab_player";
       const playerPrefab = prefabManager.get(targetPrefabId);
       const allChars = getAllCharacters ? getAllCharacters() : [char];
       let valueForPrefab = value;
       if (playerPrefab) {
-        if (!char.energyGrowthModule) {
-          EntityModuleLifecycle.syncAllModules(char, playerPrefab.archetype);
-        }
         if (playerPrefab.archetype instanceof Character) {
           if (
             canonicalPath === "energyPool.currentEnergy" &&
@@ -259,12 +268,18 @@ export class DevConfigPersistence {
       const isChar = owner instanceof Character || (owner as any).isCharacter;
       if (isChar) {
         const char = owner as Character;
+        const isNonPrefabTempChar =
+          !char.prefabId &&
+          (Boolean((char as any).isDummy) ||
+            Boolean((char as any).isRemote) ||
+            char.id.startsWith("remote_") ||
+            char.id.startsWith("dummy_"));
+        if (isNonPrefabTempChar) {
+          return;
+        }
         const targetPrefabId = char.prefabId || "prefab_player";
         const playerPrefab = prefabManager.get(targetPrefabId);
         if (playerPrefab) {
-          if (!char.energyGrowthModule) {
-            EntityModuleLifecycle.syncAllModules(char, playerPrefab.archetype);
-          }
           playerPrefab.setProperty(keyPath, value, getAllCharacters ? getAllCharacters() : [char]);
         }
 
@@ -591,6 +606,7 @@ export class DevConfigPersistence {
         prefabId: s.prefabId,
         intervalMinutes: s.intervalMinutes,
         maxCount: s.maxCount,
+        prefillOnStart: s.prefillOnStart,
         enabled: s.enabled,
         designatedSpawnPoints: s.designatedSpawnPoints,
       })) as any,
@@ -616,7 +632,8 @@ export class DevConfigPersistence {
     panel: DevPanel | null,
     char: Character,
     schema: ControlSchema,
-    extraPrefabIds?: Iterable<string>
+    extraPrefabIds?: Iterable<string>,
+    explicitTargetPrefabId?: string
   ): Promise<void> {
     if ((panel as any)?.isOnlineLocked) {
       panel?.showSaveToast("🔒 DevTools save disabled in online mode", true);
@@ -625,11 +642,16 @@ export class DevConfigPersistence {
 
     // 1. Flush any overrides onto inherited parent modules and strip child blocks to inheritance stubs
     const schemaToSave: ControlSchema = JSON.parse(JSON.stringify(schema));
-    const targetPrefabId = char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
+    if (schemaToSave.gamepad && "stickLerp" in schemaToSave.gamepad) {
+      delete (schemaToSave.gamepad as any).stickLerp;
+    }
+    const targetPrefabId = explicitTargetPrefabId || char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
     const flushedParentIds = ControlBlockInheritance.flushAndStripInheritedBlocks(schemaToSave, targetPrefabId);
 
-    // Assign cleaned schema to live character instance immediately
-    char.controlSchema = JSON.parse(JSON.stringify(schemaToSave));
+    // Assign cleaned schema to live character instance ONLY if it still belongs to targetPrefabId
+    if (!targetPrefabId || char.prefabId === targetPrefabId) {
+      char.controlSchema = JSON.parse(JSON.stringify(schemaToSave));
+    }
 
     const sections: ("prefabs" | "player" | "objects")[] = [];
     const clientVersion = (panel as any)?.currentConfigVersion ?? 1;
@@ -715,10 +737,18 @@ export class DevConfigPersistence {
     });
 
     if (!resp.ok) {
-      throw new Error(`Server returned status ${resp.status}`);
+      let detail = `Server returned status ${resp.status}`;
+      try {
+        const errBody = await resp.json();
+        if (errBody?.error) detail = `${detail}: ${errBody.error}`;
+      } catch {
+        // ignore non-JSON error body
+      }
+      throw new Error(detail);
     }
 
     const res = await resp.json();
+    bumpControlSchemaRevision();
     if (panel) {
       (panel as any).currentConfigVersion = res.version ?? (clientVersion + 1);
       panel.updateDirtyBadge?.();
@@ -755,6 +785,7 @@ export class DevConfigPersistence {
         prefabId: s.prefabId,
         intervalMinutes: s.intervalMinutes,
         maxCount: s.maxCount,
+        prefillOnStart: s.prefillOnStart,
         designatedSpawnPoints: s.designatedSpawnPoints ? [...s.designatedSpawnPoints] : [],
       })),
     };
@@ -972,6 +1003,10 @@ export class DevConfigPersistence {
       }
     }
 
+    if (config?.viewSettings) {
+      window.dispatchEvent(new CustomEvent("pcg-apply-view-settings", { detail: config.viewSettings }));
+    }
+
     if (config?.prefabs && Array.isArray(config.prefabs)) {
       prefabManager.loadFromConfig(config.prefabs);
     }
@@ -1112,6 +1147,89 @@ export class DevConfigPersistence {
     panel.showSaveToast(autoPlay ? "🔁 Game restarted & running" : "↺ Game reset to saved scene (Stopped)");
   }
 
+  public static async persistViewSettingsDelta(
+    panel: DevPanel | null | undefined,
+    viewSettings: SerializedViewSettingsConfig
+  ): Promise<{ ok: boolean; error?: string }> {
+    const delta: WorldConfigDelta = {
+      clientVersion: panel ? ((panel as any).currentConfigVersion ?? 1) : 1,
+      sections: ["viewSettings"],
+      viewSettings,
+    };
+    try {
+      const resp = await fetch("/api/dev/save-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(delta),
+      });
+      if (!resp.ok) {
+        let msg = `Server returned ${resp.status}`;
+        try {
+          const errBody = await resp.json();
+          if (errBody?.error) msg = errBody.error;
+        } catch {}
+        return { ok: false, error: msg };
+      }
+      const res = await resp.json();
+      if (panel) {
+        if (res.version) {
+          (panel as any).currentConfigVersion = res.version;
+        }
+        panel.showSaveToast?.("💾 View Settings saved to worldConfig.json (ready to Push Data)");
+        (panel as any).pollGitStatus?.();
+      }
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
+  public static async persistGamepadStickLerpDelta(
+    panel: DevPanel | null | undefined,
+    gamepadStickLerp: GamepadStickLerpSettings
+  ): Promise<{ ok: boolean; error?: string }> {
+    const normalized = setGlobalGamepadStickLerp(gamepadStickLerp, { saveToLocalStorage: true });
+    if ((panel as any)?.isOnlineLocked) {
+      return { ok: true };
+    }
+    const delta: WorldConfigDelta = {
+      clientVersion: panel ? ((panel as any).currentConfigVersion ?? 1) : 1,
+      sections: ["gamepadStickLerp"],
+      gamepadStickLerp: normalized,
+    };
+    try {
+      const resp = await fetch("/api/dev/save-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(delta),
+      });
+      if (!resp.ok) {
+        let msg = `Server returned ${resp.status}`;
+        try {
+          const errBody = await resp.json();
+          if (errBody?.error) msg = errBody.error;
+        } catch {}
+        return { ok: false, error: msg };
+      }
+      const res = await resp.json();
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem(GAMEPAD_STICK_LERP_WORLD_SIG_KEY, JSON.stringify(normalized));
+        }
+      } catch {}
+      if (panel) {
+        if (res.version) {
+          (panel as any).currentConfigVersion = res.version;
+        }
+        panel.showSaveToast?.("💾 Global Stick Smoothing saved to worldConfig.json");
+        (panel as any).pollGitStatus?.();
+      }
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
   public static async pushDataToGit(panel: DevPanel): Promise<void> {
     if ((panel as any).isOnlineLocked) {
       panel.showSaveToast("🔒 Git operations disabled in online mode", true);
@@ -1137,6 +1255,43 @@ export class DevConfigPersistence {
       console.error("Failed to push data to git:", err);
       panel.showSaveToast(`❌ Failed to push: ${err.message || String(err)}`, true);
       alert("Failed to push data to GitHub:\n" + (err.message || String(err)));
+    }
+  }
+
+  public static async discardSavedData(panel: DevPanel): Promise<void> {
+    if ((panel as any).isOnlineLocked) {
+      panel.showSaveToast("🔒 Git operations disabled in online mode", true);
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "Discard all saved, unpushed data in worldConfig.json and revert to the last pushed version?\n\nThis cannot be undone."
+    );
+    if (!confirmed) return;
+
+    try {
+      panel.showSaveToast("⏳ Discarding saved unpushed data...");
+      const resp = await fetch("/api/dev/git-discard-data", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+
+      if (!resp.ok) {
+        const errText = await resp.text();
+        throw new Error(errText || `Server responded with status ${resp.status}`);
+      }
+
+      const res = await resp.json();
+      if (res.version !== undefined) {
+        (panel as any).currentConfigVersion = res.version;
+      }
+      await DevConfigPersistence.reloadFromDisk(panel);
+      panel.showSaveToast("🗑️ Discarded saved unpushed data & reloaded!");
+    } catch (err: any) {
+      console.error("Failed to discard saved data:", err);
+      panel.showSaveToast(`❌ Failed to discard: ${err.message || String(err)}`, true);
+      alert("Failed to discard saved unpushed data:\n" + (err.message || String(err)));
     }
   }
 
@@ -1179,6 +1334,16 @@ export class DevConfigPersistence {
         }
       }
 
+      if (config.viewSettings) {
+        window.dispatchEvent(new CustomEvent("pcg-apply-view-settings", { detail: config.viewSettings }));
+      }
+      if (config.gamepadStickLerp) {
+        setGlobalGamepadStickLerp(config.gamepadStickLerp, {
+          saveToLocalStorage: true,
+          worldSig: JSON.stringify(config.gamepadStickLerp),
+        });
+      }
+
       if (Array.isArray(config.objects)) {
         (panel as any).onClearObjects();
         for (const ser of config.objects) {
@@ -1200,6 +1365,7 @@ export class DevConfigPersistence {
           }
         }
         panel.renderScenePrefabs();
+        bumpControlSchemaRevision();
       }
 
       if (config.spawners && Array.isArray(config.spawners)) {

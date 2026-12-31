@@ -39,6 +39,7 @@ export class TelepunchInspector {
     bindProp("#prop-socket-telepunch-max-power", tp.maxPowerProp, "Max Wave Power (Watts)", 25, 0);
     bindProp("#prop-socket-telepunch-frequency", tp.frequencyProp, "Wave Frequency (Hz)", 0.25, 0.1);
     bindProp("#prop-socket-telepunch-damage-mult", tp.damageMultiplierProp, "Damage Shock Multiplier (x)", 0.05, 0, 3);
+    bindProp("#prop-socket-telepunch-kickback-mult", tp.kickbackMultiplierProp, "Kickback Multiplier (x)", 0.05, 0, 3);
 
     const layerSelect = container.querySelector("#select-telepunch-layer-span") as HTMLSelectElement | null;
     if (layerSelect) {
@@ -64,6 +65,18 @@ export class TelepunchInspector {
     bindToggleSave("check-telepunch-deflect-bullets", char, "telepunchModule.deflectBullets", "Deflect Incoming Bullets", (v) => {
       tp.deflectBullets = v;
     });
+    const checkEnergy = container.querySelector("#check-telepunch-consumes-energy") as HTMLInputElement | null;
+    const fieldPartial = container.querySelector("#field-telepunch-partial-power") as HTMLElement | null;
+    checkEnergy?.addEventListener("change", () => {
+      tp.consumesEnergy = checkEnergy.checked;
+      if (fieldPartial) fieldPartial.style.display = checkEnergy.checked ? "block" : "none";
+      panel.markDirty("player", char);
+    });
+    bindToggleSave("check-telepunch-consumes-energy", char, "telepunchModule.consumesEnergy", "Telepunch Consumes Energy", (v) => {
+      tp.consumesEnergy = v;
+      if (fieldPartial) fieldPartial.style.display = v ? "block" : "none";
+    });
+
     bindToggleSave("check-telepunch-partial-power", char, "telepunchModule.allowPartialPower", "Telepunch Partial Power", (v) => {
       tp.allowPartialPower = v;
     });

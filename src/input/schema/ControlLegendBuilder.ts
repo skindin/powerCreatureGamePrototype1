@@ -1,28 +1,45 @@
 import type { Character } from "../../character/Character.js";
-import type {
-  BlockInputSlot,
-  ControlBlock,
-  ControlBlockBase,
-  CursorControlBlock,
-  FacingControlBlock,
-  FlightControlBlock,
-  GrappleControlBlock,
-  ItemInteractionControlBlock,
-  JumpControlBlock,
-  LaserControlBlock,
-  LocomotionStanceControlBlock,
-  MeleeControlBlock,
-  RollMovementControlBlock,
-  TelekinesisControlBlock,
-  TelepunchControlBlock,
-  ThrowControlBlock,
-  VomitControlBlock,
-  WalkSprintControlBlock,
+import {
+  getStanceDisabledBlockTypes,
+  getSlotStageId,
+  resolveStageScrollerSettings,
+  hasExplicitStageDefinitions,
+  resolveStageDefinitions,
+  getControlSchemaRevision,
+  bumpControlSchemaRevision,
+  subscribeControlSchemaRevision,
+  type ResolvedStageScrollerSettings,
+  type StageDefinition,
+  type BlockInputSlot,
+  type ControlBlock,
+  type ControlBlockBase,
+  type CursorControlBlock,
+  type FacingControlBlock,
+  type FlightControlBlock,
+  type GrappleControlBlock,
+  type ItemInteractionControlBlock,
+  type JumpControlBlock,
+  type LaserControlBlock,
+  type LocomotionStanceControlBlock,
+  type MeleeControlBlock,
+  type RollMovementControlBlock,
+  type TelekinesisControlBlock,
+  type TelepunchControlBlock,
+  type SlamControlBlock,
+  type ThrowControlBlock,
+  type VomitControlBlock,
+  type WalkSprintControlBlock,
 } from "./ControlSchemaTypes.js";
 import { ControlBlockInheritance, type BlockDeviceChannel } from "./ControlBlockInheritance.js";
 import { DefaultControlBlocks, DefaultGamepadControlBlocks } from "./presets/DefaultControlSchemas.js";
 
 export type MoveKeysSlot = NonNullable<WalkSprintControlBlock["moveKeys"]>;
+
+export {
+  getControlSchemaRevision,
+  bumpControlSchemaRevision,
+  subscribeControlSchemaRevision,
+};
 
 export interface ControlLegendItem {
   id: string;
@@ -32,6 +49,14 @@ export interface ControlLegendItem {
   keys: string[];
   action: string;
   device: BlockDeviceChannel;
+  stageKey?: string;
+  stageActive?: boolean;
+  stageMode?: "switch" | "toggle" | "oneShot";
+  stageLabel?: string;
+  stageGroup?: string;
+  stageIndex?: number;
+  stageKeyIsVirtual?: boolean;
+  moveKeyCodes?: { up?: string; down?: string; left?: string; right?: string };
 }
 
 /**
@@ -82,6 +107,10 @@ export function formatLegendKeyToken(code: string): string {
     MouseLeft: "LMB",
     MouseRight: "RMB",
     MouseMiddle: "MMB",
+    MouseBack: "M4",
+    MouseForward: "M5",
+    MouseButton3: "M4",
+    MouseButton4: "M5",
     MouseWheel: "Scroll",
     MouseMove: "Mouse",
     MouseDragY: "Mouse ↕",
@@ -95,6 +124,19 @@ export function formatLegendKeyToken(code: string): string {
     Enter: "Enter",
     Escape: "Esc",
     Tab: "Tab",
+    Backspace: "Bksp",
+    CapsLock: "Caps",
+    Backquote: "`",
+    Minus: "-",
+    Equal: "=",
+    BracketLeft: "[",
+    BracketRight: "]",
+    Backslash: "\\",
+    Semicolon: ";",
+    Quote: "'",
+    Comma: ",",
+    Period: ".",
+    Slash: "/",
     ArrowUp: "↑",
     ArrowDown: "↓",
     ArrowLeft: "←",
@@ -119,8 +161,16 @@ export function formatLegendKeyToken(code: string): string {
     GamepadRightStick: "R-Stick",
   };
   if (map[code]) return map[code];
+  if (code.startsWith("Touch:")) {
+    const parts = code.split(":");
+    const wid = (parts[1] || "touch").replace(/_/g, " ");
+    const kind = parts[2] || "press";
+    const ringId = parts[3] ? `:${parts[3].replace(/^ring_/, "")}` : "";
+    return `${wid} (${kind}${ringId})`;
+  }
   if (code.startsWith("Key")) return code.slice(3);
   if (code.startsWith("Digit")) return code.slice(5);
+  if (code.startsWith("Numpad")) return `Num${code.slice(6)}`;
   return code;
 }
 
@@ -175,13 +225,12 @@ export function isBlockRelevantToCharacter(
       );
     case "locomotionStance":
       return Boolean(char.locomotionStanceModule?.enabled);
+    case "stanceAbilityGate":
+      return false;
     case "jump":
       return Boolean(char.jumpModule?.enabled);
     case "flight":
-      return Boolean(
-        char.flightModule &&
-        (char.flightModule.enabled || char.locomotionStanceModule?.enabled)
-      );
+      return Boolean(char.flightModule);
     case "telekinesis":
       return Boolean(char.telekinesisModule?.enabled);
     case "grapple":
@@ -190,6 +239,8 @@ export function isBlockRelevantToCharacter(
       return Boolean(char.meleeModule?.enabled);
     case "telepunch":
       return Boolean(char.telepunchModule?.enabled);
+    case "slam":
+      return Boolean(char.slamModule?.enabled);
     case "vomit":
       return Boolean(char.vomitModule?.enabled);
     case "laser":
@@ -210,7 +261,9 @@ export function isBlockRelevantToCharacter(
     case "facing":
       return true;
     case "cursor":
-      return device === "gamepad";
+      return device === "gamepad" || device === "touch";
+    case "stageScroller":
+      return device === "keyboardMouse";
     default:
       return true;
   }
@@ -218,15 +271,25 @@ export function isBlockRelevantToCharacter(
 
 function getResolvedBlocksForCharacter(char: Character, device: BlockDeviceChannel): ControlBlock[] {
   const rawBlocks =
-    char.controlSchema?.[device]?.blocks && char.controlSchema[device].blocks.length > 0
-      ? char.controlSchema[device].blocks
-      : ((device === "gamepad" ? DefaultGamepadControlBlocks : DefaultControlBlocks) as ControlBlock[]);
+    char.controlSchema?.[device]?.blocks && char.controlSchema[device].blocks!.length > 0
+      ? char.controlSchema[device].blocks!
+      : device === "touch"
+        ? []
+        : ((device === "gamepad" ? DefaultGamepadControlBlocks : DefaultControlBlocks) as ControlBlock[]);
 
   const ownerPrefabId =
     char.prefabId ||
     (char.id && char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
 
   return ControlBlockInheritance.resolveBlocks(rawBlocks, device, ownerPrefabId);
+}
+
+export function getResolvedStageScrollerForCharacter(
+  char: Character,
+  device: BlockDeviceChannel
+): ResolvedStageScrollerSettings {
+  const blocks = getResolvedBlocksForCharacter(char, device);
+  return resolveStageScrollerSettings(blocks, char.controlSchema?.keyboardMouse);
 }
 
 /**
@@ -238,6 +301,10 @@ export function buildDynamicControlLegend(
   device: BlockDeviceChannel
 ): ControlLegendItem[] {
   const blocks = getResolvedBlocksForCharacter(char, device);
+  const disabledByStance = getStanceDisabledBlockTypes(blocks, char.locomotionMode);
+  const stageDefs = resolveStageDefinitions(blocks);
+  const useCentralizedStages = hasExplicitStageDefinitions(blocks);
+  const stageDefByIndex = new Map<number, StageDefinition>(stageDefs.map((d) => [Math.trunc(d.index), d]));
   const items: ControlLegendItem[] = [];
   const seenSignatures = new Set<string>();
 
@@ -245,11 +312,22 @@ export function buildDynamicControlLegend(
     block: ControlBlock,
     varKey: string,
     keys: string[],
-    action: string
+    action: string,
+    extra?: {
+      stageKey?: string;
+      stageActive?: boolean;
+      stageMode?: "switch" | "toggle" | "oneShot";
+      stageLabel?: string;
+      stageGroup?: string;
+      stageIndex?: number;
+      stageKeyIsVirtual?: boolean;
+      moveKeyCodes?: { up?: string; down?: string; left?: string; right?: string };
+    }
   ) => {
     const cleanKeys = keys.map((k) => k.trim()).filter(Boolean);
     if (cleanKeys.length === 0) return;
-    const dedupeKey = `${cleanKeys.join("+").toLowerCase()}::${action.toLowerCase()}`;
+    const stageSig = extra?.stageKey ? `${extra.stageKey.toLowerCase()}->` : "";
+    const dedupeKey = `${stageSig}${cleanKeys.join("+").toLowerCase()}::${action.toLowerCase()}`;
     if (seenSignatures.has(dedupeKey)) return;
     seenSignatures.add(dedupeKey);
     items.push({
@@ -260,6 +338,18 @@ export function buildDynamicControlLegend(
       keys: cleanKeys,
       action,
       device,
+      ...(extra?.stageKey
+        ? {
+            stageKey: extra.stageKey,
+            stageActive: Boolean(extra.stageActive),
+            ...(extra.stageMode ? { stageMode: extra.stageMode } : {}),
+            ...(extra.stageLabel ? { stageLabel: extra.stageLabel } : {}),
+            ...(extra.stageGroup ? { stageGroup: extra.stageGroup } : {}),
+            ...(typeof extra.stageIndex === "number" ? { stageIndex: extra.stageIndex } : {}),
+            ...(extra.stageKeyIsVirtual ? { stageKeyIsVirtual: true } : {}),
+          }
+        : {}),
+      ...(extra?.moveKeyCodes ? { moveKeyCodes: extra.moveKeyCodes } : {}),
     });
   };
 
@@ -270,7 +360,38 @@ export function buildDynamicControlLegend(
     action: string
   ) => {
     if (!isSlotVisibleInLegend(slot)) return;
-    pushItem(block, slotName, formatSlotKeyTokens(slot!), action);
+    let stageKey: string | undefined;
+    let stageActive: boolean | undefined;
+    let stageMode: "switch" | "toggle" | "oneShot" | undefined;
+    let stageLabel: string | undefined;
+    let stageGroup: string | undefined;
+    let stageIndex: number | undefined;
+    let stageKeyIsVirtual: boolean | undefined;
+    const stageId = getSlotStageId(slot);
+    if (stageId) {
+      const hasStageIndex = typeof slot!.stageIndex === "number" && Number.isFinite(slot!.stageIndex);
+      const rawIdx = hasStageIndex ? Math.trunc(slot!.stageIndex!) : undefined;
+      const centralDef = rawIdx !== undefined ? stageDefByIndex.get(rawIdx) : undefined;
+      const group = (useCentralizedStages && centralDef)
+        ? "default"
+        : (slot!.stageGroup && slot!.stageGroup.trim() ? slot!.stageGroup.trim() : "default");
+      const effCode = centralDef ? centralDef.activationCode : slot!.stageCode;
+      const hasStageCode = Boolean(effCode && effCode.trim());
+      stageGroup = group;
+      stageIndex = rawIdx;
+      stageKey = hasStageCode ? formatLegendKeyToken(effCode!.trim()) : `#${stageIndex}`;
+      stageKeyIsVirtual = !hasStageCode && hasStageIndex;
+      stageActive = char.getStage(group) === stageId;
+      stageMode = centralDef ? (centralDef.mode || "switch") : (slot!.stageMode || "switch");
+      stageLabel = centralDef?.label || slot!.stageLabel;
+    }
+    pushItem(
+      block,
+      slotName,
+      formatSlotKeyTokens(slot!),
+      action,
+      stageKey ? { stageKey, stageActive, stageMode, stageLabel, stageGroup, stageIndex, stageKeyIsVirtual } : undefined
+    );
   };
 
   const addMovementVars = (
@@ -325,12 +446,22 @@ export function buildDynamicControlLegend(
     // Default WASD / Directional keys mode
     const moveBadge = formatMoveKeysBadge(block.moveKeys);
     if (isVarVisibleInLegend(block, "moveKeys", Boolean(moveBadge))) {
-      pushItem(block, "moveKeys", [moveBadge!], verb);
+      const mk = block.moveKeys;
+      const moveKeyCodes = mk
+        ? {
+            up: mk.upKey?.trim() ? formatLegendKeyToken(mk.upKey.trim()) : undefined,
+            down: mk.downKey?.trim() ? formatLegendKeyToken(mk.downKey.trim()) : undefined,
+            left: mk.leftKey?.trim() ? formatLegendKeyToken(mk.leftKey.trim()) : undefined,
+            right: mk.rightKey?.trim() ? formatLegendKeyToken(mk.rightKey.trim()) : undefined,
+          }
+        : undefined;
+      pushItem(block, "moveKeys", [moveBadge!], verb, moveKeyCodes ? { moveKeyCodes } : undefined);
     }
   };
 
   for (const block of blocks) {
     if (!block || block.enabled === false) continue;
+    if (disabledByStance.has(block.type)) continue;
     if (!isBlockRelevantToCharacter(block, char, device)) continue;
 
     switch (block.type) {
@@ -340,6 +471,12 @@ export function buildDynamicControlLegend(
         addMovementVars(b, b.mode || "wasd", "Move");
         if (char.walkingModule?.canSprint !== false) {
           pushSlot(b, "sprint", b.sprint, "Sprint");
+          if (b.doubleTapDirectionToSprint && !isSlotSet(b.sprint) && isVarVisibleInLegend(b, "doubleTapSprint", true)) {
+            pushItem(b, "doubleTapSprint", ["2× Move"], "Sprint");
+          }
+        }
+        if (char.rollMovementModule && isSlotSet(b.brake)) {
+          pushSlot(b, "brake", b.brake, "Brake");
         }
         break;
       }
@@ -348,7 +485,11 @@ export function buildDynamicControlLegend(
         const b = block as RollMovementControlBlock;
         const rollMode = b.mode || (device === "gamepad" ? "analogStick" : "wasd");
         addMovementVars(b, rollMode, "Roll");
+        pushSlot(b, "accelerateInMotionTrigger", b.accelerateInMotionTrigger, "Accel (Current Dir)");
         pushSlot(b, "sprint", b.sprint, "Fast Roll");
+        if (b.doubleTapDirectionToSprint && !isSlotSet(b.sprint) && isVarVisibleInLegend(b, "doubleTapSprint", true)) {
+          pushItem(b, "doubleTapSprint", ["2× Move"], "Fast Roll");
+        }
         pushSlot(b, "brake", b.brake, "Brake");
         break;
       }
@@ -394,6 +535,8 @@ export function buildDynamicControlLegend(
         }
         const flyLabel = b.flightActivationMode === "hold" ? "Hold Fly" : "Toggle Fly";
         pushSlot(b, "flightToggleTrigger", b.flightToggleTrigger, flyLabel);
+        pushSlot(b, "dashTrigger", b.dashTrigger, "Dash");
+        pushSlot(b, "dashCancelTrigger", b.dashCancelTrigger, "Cancel Dash");
         break;
       }
 
@@ -406,6 +549,7 @@ export function buildDynamicControlLegend(
             ? (b.floatActivationMode === "hold" ? "Hold Float" : "Float")
             : "TK Height";
         pushSlot(b, "elevationControlTrigger", b.elevationControlTrigger, elevLabel);
+        pushSlot(b, "movementToggleTrigger", b.movementToggleTrigger, "Toggle Move");
         if (elevMode === "manualDrag") {
           if (isVarVisibleInLegend(b, "elevationDrag", true)) {
             const dragKey = device === "gamepad" ? "R-Stick ↕" : "Mouse ↕";
@@ -438,6 +582,12 @@ export function buildDynamicControlLegend(
         break;
       }
 
+      case "slam": {
+        const b = block as SlamControlBlock;
+        pushSlot(b, "slamTrigger", b.slamTrigger, "Ground Slam");
+        break;
+      }
+
       case "throw": {
         const b = block as ThrowControlBlock;
         const mode = b.mode || "chargeAndRelease";
@@ -465,6 +615,7 @@ export function buildDynamicControlLegend(
         }
         pushSlot(b, "cancelTrigger", b.cancelTrigger, "Cancel Throw");
         pushSlot(b, "throwOverrideTrigger", b.throwOverrideTrigger, "Throw Gun");
+        pushSlot(b, "throwStyleToggleTrigger", b.throwStyleToggleTrigger, "Throw Style");
         if (device === "gamepad") {
           const isStickRelease = b.rawVectorReleaseTrigger === "stickRelease";
           if (isVarVisibleInLegend(b, "rawVectorStickRelease", isStickRelease)) {
@@ -477,7 +628,13 @@ export function buildDynamicControlLegend(
       case "vomit": {
         const b = block as VomitControlBlock;
         const mode = b.mode || "holdAndRelease";
-        if (mode === "chargeAndRelease" || mode === "holdAndRelease") {
+        if (mode === "depositInMouth") {
+          const depSlot = isSlotSet(b.depositTrigger)
+            ? b.depositTrigger
+            : (isSlotSet(b.aimTrigger) ? b.aimTrigger : b.chargeTrigger);
+          pushSlot(b, "depositTrigger", depSlot, "Throw Up");
+          pushSlot(b, "autoBarfTrigger", b.autoBarfTrigger, "Auto Barf");
+        } else if (mode === "chargeAndRelease" || mode === "holdAndRelease") {
           pushSlot(b, "chargeTrigger", b.chargeTrigger, "Throw Up");
         } else if (mode === "triggerPullForce") {
           pushSlot(b, "chargeTrigger", b.chargeTrigger, "Throw Up");
@@ -523,14 +680,13 @@ export function buildDynamicControlLegend(
         const b = block as ItemInteractionControlBlock;
         pushSlot(b, "pickup", b.pickup, "Pick Up");
         pushSlot(b, "drop", b.drop, "Drop");
-        pushSlot(b, "swap", b.swap, "Swap");
+        const swapLabel = b.triggerPickupWhenEmptyHanded && !isSlotSet(b.pickup) ? "Pick Up / Swap" : "Swap";
+        pushSlot(b, "swap", b.swap, swapLabel);
         if (char.consumeModule?.enabled) {
-          pushSlot(b, "consume", b.consume, "Eat");
+          const consumeSlot = b.consume?.code ? b.consume : b.pickupAndConsume;
+          pushSlot(b, "consume", consumeSlot, "Eat");
         }
         pushSlot(b, "fireWeapon", b.fireWeapon, "Shoot");
-        if (char.consumeModule?.enabled && b.pickupAndConsumeWhenEmpty !== false) {
-          pushSlot(b, "pickupAndConsume", b.pickupAndConsume, "Grab & Eat");
-        }
         pushSlot(b, "additionalPickup", b.additionalPickup, "Pick Up");
         break;
       }
@@ -564,7 +720,212 @@ export function buildDynamicControlLegend(
     }
   }
 
+  const scrollerCfg = resolveStageScrollerSettings(blocks, char.controlSchema?.keyboardMouse);
+  if (device === "keyboardMouse" && scrollerCfg.enabled && scrollerCfg.scrollCycleMode !== "disabled") {
+    const uniqueIndices = new Set<number>();
+    for (const it of items) {
+      if (typeof it.stageIndex === "number" && Number.isFinite(it.stageIndex)) {
+        uniqueIndices.add(it.stageIndex);
+      }
+    }
+    if (uniqueIndices.size >= 2) {
+      items.push({
+        id: "stage-scroll:wheel",
+        blockId: "stage-scroll",
+        blockType: "facing",
+        varKey: "stageScroll",
+        keys: ["Scroll"],
+        action: "Switch Mode",
+        device,
+      });
+    }
+  }
+
   return items;
+}
+
+export interface StageScrollEntry {
+  index: number;
+  label: string;
+  icon?: string;
+  key?: string;
+  active: boolean;
+}
+
+export interface StageScrollPreview {
+  group: string;
+  scrollUpLabel: string;
+  scrollUpIcon?: string;
+  scrollUpIndex: number;
+  scrollUpKey?: string;
+  currentLabel: string;
+  currentIcon?: string;
+  currentIndex: number;
+  currentKey?: string;
+  scrollDownLabel: string;
+  scrollDownIcon?: string;
+  scrollDownIndex: number;
+  scrollDownKey?: string;
+  totalStages: number;
+  stages: StageScrollEntry[];
+}
+
+/**
+ * Builds vertical scroll-wheel stage switch previews per stage group for `char`,
+ * showing what scrolling up and scrolling down will activate next alongside the current stage.
+ */
+export function buildStageScrollPreviews(
+  char: Character,
+  device: BlockDeviceChannel
+): StageScrollPreview[] {
+  if (device !== "keyboardMouse") return [];
+  const scrollerCfg = getResolvedStageScrollerForCharacter(char, device);
+  const scrollCycleMode = scrollerCfg.scrollCycleMode;
+  if (!scrollerCfg.enabled || scrollCycleMode === "disabled") return [];
+
+  const blocks = getResolvedBlocksForCharacter(char, device);
+  const stageDefs = resolveStageDefinitions(blocks);
+  const stageDefByIndex = new Map<number, StageDefinition>(stageDefs.map((d) => [Math.trunc(d.index), d]));
+  const items = buildDynamicControlLegend(char, device);
+  const byGroup = new Map<string, Map<number, ControlLegendItem[]>>();
+  const scrollNumsByGroup = new Map<string, Set<number>>();
+
+  for (const it of items) {
+    if (typeof it.stageIndex !== "number" || !Number.isFinite(it.stageIndex)) continue;
+    const idx = Math.trunc(it.stageIndex);
+    const def = stageDefByIndex.get(idx);
+    const group = it.stageGroup && it.stageGroup.trim() ? it.stageGroup.trim() : "default";
+    let groupMap = byGroup.get(group);
+    if (!groupMap) {
+      groupMap = new Map<number, ControlLegendItem[]>();
+      byGroup.set(group, groupMap);
+      scrollNumsByGroup.set(group, new Set<number>());
+    }
+    const bucket = groupMap.get(idx) || [];
+    bucket.push(it);
+    groupMap.set(idx, bucket);
+    if (!(def && def.inScrollWheel === false)) {
+      scrollNumsByGroup.get(group)!.add(idx);
+    }
+  }
+
+  const resolveBucketIcon = (it: ControlLegendItem): string | null => {
+    if (it.blockType === "throw") return "⚾";
+    if (it.varKey === "fireWeapon" || /\bshoot\b/i.test(it.action)) return "🔫";
+    if (it.varKey === "consume" || it.varKey === "pickupAndConsume" || /\beat\b/i.test(it.action)) return "🍎";
+    if (it.blockType === "laser") return "☢️";
+    if (it.varKey === "autoBarfTrigger") return "🤮⚾";
+    if (it.blockType === "vomit") return "🤮";
+    if (it.blockType === "melee") return "🥊";
+    if (it.blockType === "slam") return "💥";
+    if (it.blockType === "telepunch" || it.blockType === "telekinesis") return "🔮";
+    if (it.blockType === "grapple") return "🪢";
+    if (it.blockType === "flight") return "🪽";
+    return null;
+  };
+
+  const resolveBucketMeta = (bucket: ControlLegendItem[]): { label: string; icon?: string; key?: string } => {
+    let customLabel = "";
+    let key: string | undefined;
+    const actions: string[] = [];
+    const icons: string[] = [];
+
+    for (const it of bucket) {
+      if (!customLabel && it.stageLabel && it.stageLabel.trim()) {
+        customLabel = it.stageLabel.trim();
+      }
+      if (!key && it.stageKey && !it.stageKeyIsVirtual) {
+        key = it.stageKey;
+      }
+      const act = it.action.trim();
+      if (act && !actions.some((a) => a.toLowerCase() === act.toLowerCase())) {
+        actions.push(act);
+      }
+      const ic = resolveBucketIcon(it);
+      if (ic && !icons.includes(ic)) {
+        icons.push(ic);
+      }
+    }
+
+    const icon = icons.length > 0 ? icons.join("") : undefined;
+
+    if (customLabel) {
+      return { label: customLabel, icon, key };
+    }
+
+    // Deduplicate verbose variants (e.g. skip "Grab & Eat" when "Eat" is already present)
+    const filteredActions = actions.filter((act) => {
+      if (act === "Grab & Eat" && actions.includes("Eat")) return false;
+      return true;
+    });
+    const finalActions = filteredActions.length > 0 ? filteredActions : actions;
+    return {
+      label: finalActions.slice(0, 2).join(" / ") || "Stage",
+      icon,
+      key,
+    };
+  };
+
+  const previews: StageScrollPreview[] = [];
+  for (const [group, groupMap] of byGroup.entries()) {
+    const allNums = Array.from(groupMap.keys()).sort((a, b) => a - b);
+    const scrollNums = Array.from(scrollNumsByGroup.get(group) ?? []).sort((a, b) => a - b);
+    if (scrollNums.length < 2) continue;
+
+    const curStage = char.getStage(group);
+    const matchedActive = allNums.find((n) => `#${n}` === curStage);
+    const curIdx = matchedActive !== undefined ? matchedActive : scrollNums[0];
+    const curPosInScroll = scrollNums.findIndex((n) => `#${n}` === curStage);
+
+    // InputManager emits -1 on scroll up and +1 on scroll down; ModularBlockEvaluator flips sign when inverted.
+    const upStep = scrollCycleMode === "inverted" ? 1 : -1;
+    const downStep = scrollCycleMode === "inverted" ? -1 : 1;
+    const upPos = curPosInScroll >= 0
+      ? (((curPosInScroll + upStep) % scrollNums.length) + scrollNums.length) % scrollNums.length
+      : (scrollCycleMode === "inverted" ? 0 : scrollNums.length - 1);
+    const downPos = curPosInScroll >= 0
+      ? (((curPosInScroll + downStep) % scrollNums.length) + scrollNums.length) % scrollNums.length
+      : (scrollCycleMode === "inverted" ? scrollNums.length - 1 : 0);
+
+    const upIdx = scrollNums[upPos];
+    const downIdx = scrollNums[downPos];
+
+    const upMeta = resolveBucketMeta(groupMap.get(upIdx) || []);
+    const curMeta = resolveBucketMeta(groupMap.get(curIdx) || []);
+    const downMeta = resolveBucketMeta(groupMap.get(downIdx) || []);
+
+    const orderedNums = scrollCycleMode === "inverted" ? [...allNums].reverse() : allNums;
+    const stages: StageScrollEntry[] = orderedNums.map((n) => {
+      const meta = resolveBucketMeta(groupMap.get(n) || []);
+      return {
+        index: n,
+        label: meta.label,
+        ...(meta.icon ? { icon: meta.icon } : {}),
+        ...(meta.key ? { key: meta.key } : {}),
+        active: n === curIdx,
+      };
+    });
+
+    previews.push({
+      group,
+      scrollUpLabel: upMeta.label,
+      ...(upMeta.icon ? { scrollUpIcon: upMeta.icon } : {}),
+      scrollUpIndex: upIdx,
+      ...(upMeta.key ? { scrollUpKey: upMeta.key } : {}),
+      currentLabel: curMeta.label,
+      ...(curMeta.icon ? { currentIcon: curMeta.icon } : {}),
+      currentIndex: curIdx,
+      ...(curMeta.key ? { currentKey: curMeta.key } : {}),
+      scrollDownLabel: downMeta.label,
+      ...(downMeta.icon ? { scrollDownIcon: downMeta.icon } : {}),
+      scrollDownIndex: downIdx,
+      ...(downMeta.key ? { scrollDownKey: downMeta.key } : {}),
+      totalStages: scrollNums.length,
+      stages,
+    });
+  }
+
+  return previews;
 }
 
 /**
@@ -575,7 +936,14 @@ export function computeLegendSignature(
   charId: string,
   device: BlockDeviceChannel
 ): string {
-  return `${charId}|${device}|${items.map((it) => `${it.id}:${it.keys.join("+")}=${it.action}`).join(";")}`;
+  return `${getControlSchemaRevision()}|${charId}|${device}|${items
+    .map((it) => {
+      const mk = it.moveKeyCodes
+        ? `${it.moveKeyCodes.up || ""},${it.moveKeyCodes.down || ""},${it.moveKeyCodes.left || ""},${it.moveKeyCodes.right || ""}`
+        : "";
+      return `${it.id}:${it.stageKey || ""}:${it.stageIndex ?? ""}:${it.stageActive ? "1" : "0"}:${it.stageLabel || ""}:${mk}:${it.keys.join("+")}=${it.action}`;
+    })
+    .join(";")}`;
 }
 
 function escapeHtml(str: string): string {
@@ -589,10 +957,13 @@ function escapeHtml(str: string): string {
 
 function getBadgeClassForKey(token: string, device: BlockDeviceChannel): string {
   if (device === "gamepad") return "pad-badge";
+  if (device === "touch") return "pad-badge";
   if (
     token === "LMB" ||
     token === "RMB" ||
     token === "MMB" ||
+    token === "M4" ||
+    token === "M5" ||
     token === "Scroll" ||
     token === "Mouse" ||
     token === "Mouse ↕"
@@ -617,11 +988,17 @@ export function renderLegendItemsHtml(
   if (variant === "list") {
     return items
       .map((item) => {
-        const keyHtml = item.keys
+        const stageHtml = item.stageKey
+          ? `<span class="key-badge ${getBadgeClassForKey(item.stageKey, item.device)} ctrl-stage-badge">${escapeHtml(item.stageKey)}</span><span class="ctrl-stage-arrow">→</span>`
+          : "";
+        const keyHtml = stageHtml + item.keys
           .map((k) => `<span class="key-badge ${getBadgeClassForKey(k, item.device)}">${escapeHtml(k)}</span>`)
           .join(`<span class="ctrl-plus">+</span>`);
+        const extraClass = item.stageKey
+          ? (item.stageActive ? " ctrl-legend-staged ctrl-legend-stage-active" : " ctrl-legend-staged")
+          : "";
         return `
-          <div class="mobile-ctrl-row">
+          <div class="mobile-ctrl-row${extraClass}">
             <span class="ctrl-k">${keyHtml}</span>
             <span class="ctrl-v">${escapeHtml(item.action)}</span>
           </div>
@@ -633,11 +1010,17 @@ export function renderLegendItemsHtml(
   if (variant === "modal") {
     return items
       .map((item) => {
-        const keyHtml = item.keys
+        const stageHtml = item.stageKey
+          ? `<span class="key-badge ${getBadgeClassForKey(item.stageKey, item.device)} ctrl-stage-badge">${escapeHtml(item.stageKey)}</span><span class="ctrl-stage-arrow">→</span>`
+          : "";
+        const keyHtml = stageHtml + item.keys
           .map((k) => `<span class="key-badge ${getBadgeClassForKey(k, item.device)}">${escapeHtml(k)}</span>`)
           .join(" + ");
+        const extraClass = item.stageKey
+          ? (item.stageActive ? " ctrl-legend-staged ctrl-legend-stage-active" : " ctrl-legend-staged")
+          : "";
         return `
-          <div class="guide-row">
+          <div class="guide-row${extraClass}">
             <span class="guide-keys">${keyHtml}</span>
             <div class="guide-desc"><strong>${escapeHtml(item.action)}</strong></div>
           </div>
@@ -649,11 +1032,20 @@ export function renderLegendItemsHtml(
   // variant === "strip"
   return items
     .map((item) => {
-      const keyHtml = item.keys
+      const stageHtml = item.stageKey
+        ? `<span class="key-badge ${getBadgeClassForKey(item.stageKey, item.device)} ctrl-stage-badge">${escapeHtml(item.stageKey)}</span><span class="ctrl-stage-arrow">→</span>`
+        : "";
+      const keyHtml = stageHtml + item.keys
         .map((k) => `<span class="key-badge ${getBadgeClassForKey(k, item.device)}">${escapeHtml(k)}</span>`)
         .join(`<span class="ctrl-plus">+</span>`);
+      const extraClass = item.stageKey
+        ? (item.stageActive ? " ctrl-legend-staged ctrl-legend-stage-active" : " ctrl-legend-staged")
+        : "";
+      const titleText = item.stageKey
+        ? `${item.stageKey} → ${item.keys.join(" + ")}: ${item.action}${item.stageActive ? " (Active)" : ""}`
+        : `${item.keys.join(" + ")}: ${item.action}`;
       return `
-        <span class="ctrl-legend-chip" title="${escapeHtml(item.keys.join(" + "))}: ${escapeHtml(item.action)}">
+        <span class="ctrl-legend-chip${extraClass}" title="${escapeHtml(titleText)}">
           <span class="ctrl-legend-keys">${keyHtml}</span>
           <span class="ctrl-legend-action">${escapeHtml(item.action)}</span>
         </span>

@@ -12,6 +12,7 @@ export interface LaserModuleOptions {
   thickness?: number;
   maxPower?: number;
   energyBusId?: string;
+  consumesEnergy?: boolean;
   allowPartialPower?: boolean;
   enabled?: boolean;
 }
@@ -47,6 +48,9 @@ export class LaserModule {
   /** Maximum power rating (Watts) demanded when operating at max damage rate */
   public maxPowerProp: DynamicProperty;
 
+  /** Whether firing the laser consumes energy from EnergyPool */
+  public consumesEnergy: boolean = true;
+
   /** Whether to allow partial power firing when pool cannot satisfy 100% wattage */
   public allowPartialPower: boolean = true;
 
@@ -63,6 +67,7 @@ export class LaserModule {
 
   constructor(options?: LaserModuleOptions) {
     if (options?.enabled !== undefined) this.enabled = options.enabled;
+    if (options?.consumesEnergy !== undefined) this.consumesEnergy = options.consumesEnergy;
     if (options?.allowPartialPower !== undefined) this.allowPartialPower = options.allowPartialPower;
 
     const baseDamage = options?.damageRate ?? 50.0;
@@ -152,30 +157,37 @@ export class LaserModule {
     targetScreenX: number,
     targetScreenY: number,
     arena: Arena,
-    hoverScale?: number
+    hoverScale?: number,
+    explicitDir?: { x: number; y: number } | null
   ): LaserHitResult {
     const startZ = character.position.z;
     const startX = character.position.x;
     const startY = character.position.y;
 
-    const scale = hoverScale !== undefined ? hoverScale : (arena.visualAltitudeScale ?? 0.5);
-    const targetX = targetScreenX;
-    const targetY = targetScreenY + startZ * scale;
-
-    const dx = targetX - startX;
-    const dy = targetY - startY;
-    const dist2D = Math.hypot(dx, dy);
-
     let dirX = 1;
     let dirY = 0;
 
-    if (dist2D >= 0.05) {
-      dirX = dx / dist2D;
-      dirY = dy / dist2D;
+    if (explicitDir && Math.hypot(explicitDir.x, explicitDir.y) > 1e-6) {
+      const dirLen = Math.hypot(explicitDir.x, explicitDir.y);
+      dirX = explicitDir.x / dirLen;
+      dirY = explicitDir.y / dirLen;
     } else {
-      const angle = character.facingAngle ?? 0;
-      dirX = Math.cos(angle);
-      dirY = Math.sin(angle);
+      const scale = hoverScale !== undefined ? hoverScale : (arena.visualAltitudeScale ?? 0.5);
+      const targetX = targetScreenX;
+      const targetY = targetScreenY + startZ * scale;
+
+      const dx = targetX - startX;
+      const dy = targetY - startY;
+      const dist2D = Math.hypot(dx, dy);
+
+      if (dist2D >= 0.05) {
+        dirX = dx / dist2D;
+        dirY = dy / dist2D;
+      } else {
+        const angle = character.facingAngle ?? 0;
+        dirX = Math.cos(angle);
+        dirY = Math.sin(angle);
+      }
     }
 
     // Raycast against arena walls strictly taller than the character's current elevation plane
@@ -301,15 +313,29 @@ export class LaserModule {
       return;
     }
 
-    // Orient character towards laser target projected onto character's elevation plane
-    const aimDx = targetScreenX - character.position.x;
-    const aimDy = (targetScreenY + character.position.z * scale) - character.position.y;
-    if (Math.hypot(aimDx, aimDy) > 0.05) {
-      character.facingAngle = Math.atan2(aimDy, aimDx);
+    // Orient character towards laser direction (or projected cursor target) on character's elevation plane
+    const explicitDir = character.laserAimDir && Math.hypot(character.laserAimDir.x, character.laserAimDir.y) > 1e-6
+      ? character.laserAimDir
+      : null;
+    let rayResult: LaserHitResult;
+    if (explicitDir) {
+      const dirLen = Math.hypot(explicitDir.x, explicitDir.y);
+      const dirX = explicitDir.x / dirLen;
+      const dirY = explicitDir.y / dirLen;
+      character.facingAngle = Math.atan2(dirY, dirX);
+      rayResult = this.calculateLaserRay(character, targetScreenX, targetScreenY, arena, hoverScale, { x: dirX, y: dirY });
+      character.laserAimTarget = {
+        x: character.position.x + dirX * 5.0,
+        y: (character.position.y - (character.position.z ?? 0) * scale) + dirY * 5.0,
+      };
+    } else {
+      const aimDx = targetScreenX - character.position.x;
+      const aimDy = (targetScreenY + character.position.z * scale) - character.position.y;
+      if (Math.hypot(aimDx, aimDy) > 0.05) {
+        character.facingAngle = Math.atan2(aimDy, aimDx);
+      }
+      rayResult = this.calculateLaserRay(character, targetScreenX, targetScreenY, arena, hoverScale);
     }
-
-    // Calculate laser ray endpoint & wall obstruction
-    const rayResult = this.calculateLaserRay(character, targetScreenX, targetScreenY, arena, hoverScale);
     this.currentEndpoint = rayResult.endpoint;
     this.startPoint = {
       x: character.position.x,
@@ -329,38 +355,42 @@ export class LaserModule {
       const demandedWatts = this.calculateDemandedPower(registry, throttle);
       let grantedWatts = 0;
 
-      if (demandedWatts > 0) {
-        const pool = character.energyPool;
-        if (pool && pool.enabled && !pool.isExhausted) {
-          grantedWatts = pool.requestPower(
-            demandedWatts,
-            dt,
-            registry,
-            false,
-            "laser_blast",
-            this.allowPartialPower
-          );
+      if (this.consumesEnergy) {
+        if (demandedWatts > 0) {
+          const pool = character.energyPool;
+          if (pool && pool.enabled && !pool.isExhausted) {
+            grantedWatts = pool.requestPower(
+              demandedWatts,
+              dt,
+              registry,
+              false,
+              "laser_blast",
+              this.allowPartialPower
+            );
+          }
         }
-      }
+        this.actualPowerWatts = grantedWatts;
 
-      this.actualPowerWatts = grantedWatts;
-
-      // If no power granted (or pool exhausted), laser cuts off and deals 0 damage
-      if (demandedWatts > 0 && grantedWatts <= 0.001) {
-        if (character.energyPool) {
-          character.energyPool.notifyInsufficientEnergy({
-            abilityId: "laser_blast",
-            demandedAmount: demandedWatts,
-            isBurst: false,
-            unit: "W/s",
-            registry,
-          });
+        // If no power granted (or pool exhausted), laser cuts off and deals 0 damage
+        if (demandedWatts > 0 && grantedWatts <= 0.001) {
+          if (character.energyPool) {
+            character.energyPool.notifyInsufficientEnergy({
+              abilityId: "laser_blast",
+              demandedAmount: demandedWatts,
+              isBurst: false,
+              unit: "W/s",
+              registry,
+            });
+          }
+          this.actualDamageRate = 0;
+          this.isFiring = false;
+          character.isLaserFiring = false;
+          this.hitEntities = [];
+          return;
         }
-        this.actualDamageRate = 0;
-        this.isFiring = false;
-        character.isLaserFiring = false;
-        this.hitEntities = [];
-        return;
+      } else {
+        grantedWatts = demandedWatts;
+        this.actualPowerWatts = 0;
       }
 
       const powerRatio = demandedWatts > 0 ? Math.min(1.0, grantedWatts / demandedWatts) : 1.0;

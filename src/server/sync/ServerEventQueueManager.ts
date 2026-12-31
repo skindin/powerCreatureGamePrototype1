@@ -99,23 +99,36 @@ export class ServerEventQueueManager {
       if (intentRes.success && intentRes.mode !== "none") {
         return intentRes.mode;
       }
-      // 1.45x network latency reach fallback
-      const dx = item.position.x - char.position.x;
-      const dy = item.position.y - char.position.y;
-      const dz = (item.position.z ?? 0) - (char.position.z ?? 0);
-      const dist3D = Math.hypot(dx, dy, dz);
-      const pickupR = char.pickupModule?.enabled ? char.pickupModule.pickupReachProp.get(char.properties) * 1.45 : 0;
-      const grappleR = char.grappleModule?.enabled ? char.grappleModule.getGrappleReach(char.properties) * 1.45 : 0;
+      // 1.45x network latency reach fallback (using continuous swept 3D closest approach)
+      const approach = GrabIntentArbiter.computeSweptGrabApproach(char, item, sim.arena.wallHeight);
+      const dist3D = approach.minDist3D;
+      const basePickupR = char.pickupModule?.enabled ? char.pickupModule.pickupReachProp.get(char.properties) : 0;
+      const baseGrappleR = char.grappleModule?.enabled ? char.grappleModule.getGrappleReach(char.properties) : 0;
+      const pickupR = basePickupR * 1.45;
+      const grappleR = baseGrappleR * 1.45;
       const tkR = char.telekinesisModule?.enabled ? char.telekinesisModule.getTelekinesisReach(char.properties) * 1.45 : 0;
 
-      if (char.pickupModule?.enabled && GrabIntentArbiter.canLift(char, item) && dist3D <= pickupR) {
+      if (
+        char.pickupModule?.enabled &&
+        GrabIntentArbiter.canLift(char, item) &&
+        char.pickupModule.isWithinRelativeVelocity(char, item) &&
+        dist3D <= pickupR
+      ) {
         char.pickupModule.pickup(char, item);
         if ((char.heldObject as GameObject | null) === item) {
           item.isHeld = true;
           item.heldBy = char;
           return "pickup";
         }
-      } else if (char.grappleModule?.enabled && !char.grappledTarget && dist3D <= grappleR) {
+      } else if (
+        char.grappleModule?.enabled &&
+        !char.grappledTarget &&
+        char.grappleModule.isWithinRelativeVelocity(char, item) &&
+        dist3D <= grappleR
+      ) {
+        if (approach.endDist3D > baseGrappleR) {
+          GrabIntentArbiter.snapTargetToSweptCatchPoint(char, item, approach, baseGrappleR);
+        }
         char.grappledTarget = item;
         (item as any).grappledBy = char;
         char.hasDiedAwaitingNewPickup = false;

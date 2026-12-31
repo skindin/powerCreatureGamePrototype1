@@ -33,6 +33,7 @@ import { FlightModule } from "../../character/FlightModule.js";
 import { TelekinesisModule } from "../../character/TelekinesisModule.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 import { TelepunchModule } from "../../character/TelepunchModule.js";
+import { SlamModule } from "../../character/SlamModule.js";
 import type { DevPanel } from "../DevPanel.js";
 import type { GameObject } from "../../engine/GameObject.js";
 
@@ -129,6 +130,9 @@ export class EntityModuleLifecycle {
         break;
       case "telepunch":
         if (char?.telepunchModule) char.telepunchModule.enabled = !char.telepunchModule.enabled;
+        break;
+      case "slam":
+        if (char?.slamModule) char.slamModule.enabled = !char.slamModule.enabled;
         break;
       case "locomotionStance":
         if (char?.locomotionStanceModule) char.locomotionStanceModule.enabled = !char.locomotionStanceModule.enabled;
@@ -299,6 +303,11 @@ export class EntityModuleLifecycle {
       case "telepunch":
         if (e instanceof Character) {
           (e as Character).telepunchModule = null;
+        }
+        break;
+      case "slam":
+        if (e instanceof Character) {
+          (e as Character).slamModule = null;
         }
         break;
       case "locomotionStance":
@@ -474,8 +483,7 @@ export class EntityModuleLifecycle {
       case "food":
         e.consumableModule = new ConsumableModule({
           tag: "food",
-          totalEnergyJoules: 4000,
-          consumeRateWatts: 800,
+          effects: [],
         });
         e.consumableModule.initialColliderRadius = e.colliderRadius;
         break;
@@ -521,6 +529,13 @@ export class EntityModuleLifecycle {
           const tp = new TelepunchModule();
           (e as Character).telepunchModule = tp;
           tp.registerProperties(e.properties);
+        }
+        break;
+      case "slam":
+        if (e instanceof Character) {
+          const sm = new SlamModule();
+          (e as Character).slamModule = sm;
+          sm.registerProperties(e.properties);
         }
         break;
       case "locomotionStance":
@@ -594,6 +609,7 @@ export class EntityModuleLifecycle {
     "laser",
     "melee",
     "telepunch",
+    "slam",
     "consume",
     "consumable",
     "gun",
@@ -938,6 +954,7 @@ export class EntityModuleLifecycle {
             if (srcChar.laserModule.maxPowerProp && destChar.laserModule.maxPowerProp) {
               destChar.laserModule.maxPowerProp.set(srcChar.laserModule.maxPowerProp.get(src.properties), dest.properties);
             }
+            destChar.laserModule.consumesEnergy = srcChar.laserModule.consumesEnergy;
             destChar.laserModule.allowPartialPower = srcChar.laserModule.allowPartialPower;
           } else {
             destChar.laserModule = null;
@@ -965,6 +982,7 @@ export class EntityModuleLifecycle {
             if (srcChar.meleeModule.widthProp && destChar.meleeModule.widthProp) {
               destChar.meleeModule.widthProp.set(srcChar.meleeModule.widthProp.get(src.properties), dest.properties);
             }
+            destChar.meleeModule.consumesEnergy = srcChar.meleeModule.consumesEnergy;
             destChar.meleeModule.allowPartialPower = srcChar.meleeModule.allowPartialPower;
           } else {
             destChar.meleeModule = null;
@@ -985,13 +1003,41 @@ export class EntityModuleLifecycle {
             destChar.telepunchModule.maxPowerProp.set(srcChar.telepunchModule.maxPowerProp.get(src.properties), dest.properties);
             destChar.telepunchModule.frequencyProp.set(srcChar.telepunchModule.frequencyProp.get(src.properties), dest.properties);
             destChar.telepunchModule.damageMultiplierProp.set(srcChar.telepunchModule.damageMultiplierProp.get(src.properties), dest.properties);
+            destChar.telepunchModule.kickbackMultiplierProp.set(srcChar.telepunchModule.kickbackMultiplierProp.get(src.properties), dest.properties);
             destChar.telepunchModule.verticalLayerSpan = srcChar.telepunchModule.verticalLayerSpan;
             destChar.telepunchModule.requireEmptyHanded = srcChar.telepunchModule.requireEmptyHanded;
             destChar.telepunchModule.deflectBullets = srcChar.telepunchModule.deflectBullets;
+            destChar.telepunchModule.consumesEnergy = srcChar.telepunchModule.consumesEnergy;
             destChar.telepunchModule.allowPartialPower = srcChar.telepunchModule.allowPartialPower;
             destChar.telepunchModule.registerProperties(destChar.properties);
           } else {
             destChar.telepunchModule = null;
+          }
+        }
+        break;
+
+      case "slam":
+        if (destChar) {
+          if (srcChar?.slamModule) {
+            if (!destChar.slamModule) destChar.slamModule = new SlamModule();
+            destChar.slamModule.enabled = srcChar.slamModule.enabled;
+            destChar.slamModule.maxForceProp.set(srcChar.slamModule.maxForceProp.get(src.properties), dest.properties);
+            destChar.slamModule.maxPowerProp.set(srcChar.slamModule.maxPowerProp.get(src.properties), dest.properties);
+            destChar.slamModule.momentumScaleProp.set(srcChar.slamModule.momentumScaleProp.get(src.properties), dest.properties);
+            destChar.slamModule.baseRadiusProp.set(srcChar.slamModule.baseRadiusProp.get(src.properties), dest.properties);
+            destChar.slamModule.maxRadiusProp.set(srcChar.slamModule.maxRadiusProp.get(src.properties), dest.properties);
+            destChar.slamModule.radiusScaleProp.set(srcChar.slamModule.radiusScaleProp.get(src.properties), dest.properties);
+            destChar.slamModule.outwardKnockbackScaleProp.set(srcChar.slamModule.outwardKnockbackScaleProp.get(src.properties), dest.properties);
+            destChar.slamModule.upwardLaunchScaleProp.set(srcChar.slamModule.upwardLaunchScaleProp.get(src.properties), dest.properties);
+            destChar.slamModule.damageMultiplierProp.set(srcChar.slamModule.damageMultiplierProp.get(src.properties), dest.properties);
+            destChar.slamModule.minTriggerHeightProp.set(srcChar.slamModule.minTriggerHeightProp.get(src.properties), dest.properties);
+            destChar.slamModule.groundHeightToleranceProp.set(srcChar.slamModule.groundHeightToleranceProp.get(src.properties), dest.properties);
+            destChar.slamModule.cooldownSecProp.set(srcChar.slamModule.cooldownSecProp.get(src.properties), dest.properties);
+            destChar.slamModule.consumesEnergy = srcChar.slamModule.consumesEnergy;
+            destChar.slamModule.allowPartialPower = srcChar.slamModule.allowPartialPower;
+            destChar.slamModule.registerProperties(destChar.properties);
+          } else {
+            destChar.slamModule = null;
           }
         }
         break;
@@ -1015,12 +1061,14 @@ export class EntityModuleLifecycle {
       case "consumable":
       case "food":
         if (src.consumableModule) {
-          if (!dest.consumableModule) dest.consumableModule = new ConsumableModule();
+          if (!dest.consumableModule) dest.consumableModule = new ConsumableModule({ effects: [] });
           dest.consumableModule.enabled = src.consumableModule.enabled;
           dest.consumableModule.tag = src.consumableModule.tag;
-          dest.consumableModule.totalEnergyJoulesProp.set(src.consumableModule.totalEnergyJoulesProp.get(src.properties), dest.properties);
-          dest.consumableModule.consumeRateWattsProp.set(src.consumableModule.consumeRateWattsProp.get(src.properties), dest.properties);
-          dest.consumableModule.healRateProp.set(src.consumableModule.healRateProp.get(src.properties), dest.properties);
+          dest.consumableModule.applySerializedEffects(
+            src.consumableModule.serializeEffects(src.properties),
+            dest.properties,
+            false
+          );
           dest.consumableModule.minScaleFloor = src.consumableModule.minScaleFloor;
           dest.consumableModule.minRadiusFloor = src.consumableModule.minRadiusFloor;
           dest.consumableModule.unlimited = src.consumableModule.unlimited;
@@ -1137,7 +1185,12 @@ export class EntityModuleLifecycle {
       case "vomit":
         if (destChar) {
           if (srcChar?.vomitModule) {
-            destChar.vomitModule = new VomitModule(srcChar.vomitModule.toConfig(srcChar.properties));
+            const cfg = srcChar.vomitModule.toConfig(srcChar.properties);
+            if (destChar.vomitModule) {
+              destChar.vomitModule.applyConfig(cfg, destChar.properties);
+            } else {
+              destChar.vomitModule = new VomitModule(cfg);
+            }
           } else {
             destChar.vomitModule = null;
           }
@@ -1147,7 +1200,11 @@ export class EntityModuleLifecycle {
       case "zeroEnergyDeath":
         if (destChar) {
           if (srcChar?.zeroEnergyDeathModule) {
-            destChar.zeroEnergyDeathModule = new ZeroEnergyDeathModule(srcChar.zeroEnergyDeathModule.toConfig());
+            if (destChar.zeroEnergyDeathModule) {
+              destChar.zeroEnergyDeathModule.enabled = srcChar.zeroEnergyDeathModule.enabled;
+            } else {
+              destChar.zeroEnergyDeathModule = new ZeroEnergyDeathModule(srcChar.zeroEnergyDeathModule.toConfig());
+            }
           } else {
             destChar.zeroEnergyDeathModule = null;
           }
@@ -1166,6 +1223,7 @@ export class EntityModuleLifecycle {
             destChar.flightModule.maxFlightAltitudeProp.set(srcChar.flightModule.getMaxFlightAltitude(srcChar.properties), destChar.properties);
             destChar.flightModule.groundAnchorRangeProp.set(srcChar.flightModule.getGroundAnchorRange(srcChar.properties), destChar.properties);
             destChar.flightModule.stabilityProp.set(srcChar.flightModule.getStability(srcChar.properties), destChar.properties);
+            destChar.flightModule.minEnergyProp.set(srcChar.flightModule.getMinEnergy(srcChar.properties), destChar.properties);
             destChar.flightModule.consumesEnergy = srcChar.flightModule.consumesEnergy;
             destChar.flightModule.allowPartialPower = srcChar.flightModule.allowPartialPower;
             destChar.flightModule.registerProperties(destChar.properties);
@@ -1186,6 +1244,7 @@ export class EntityModuleLifecycle {
             destChar.telekinesisModule.holdHoverHeightProp.set(srcChar.telekinesisModule.getHoldHoverHeight(srcChar.properties), destChar.properties);
             destChar.telekinesisModule.groundAnchorRangeProp.set(srcChar.telekinesisModule.getGroundAnchorRange(srcChar.properties), destChar.properties);
             destChar.telekinesisModule.stabilityProp.set(srcChar.telekinesisModule.getStability(srcChar.properties), destChar.properties);
+            destChar.telekinesisModule.minEnergyProp.set(srcChar.telekinesisModule.getMinEnergy(srcChar.properties), destChar.properties);
             destChar.telekinesisModule.consumesEnergy = srcChar.telekinesisModule.consumesEnergy;
             destChar.telekinesisModule.allowPartialPower = srcChar.telekinesisModule.allowPartialPower;
             destChar.telekinesisModule.registerProperties(destChar.properties);

@@ -1,7 +1,8 @@
 import type { Character, AnticipatedModifier } from "../Character.js";
 import type { GameObject } from "../../engine/GameObject.js";
 import type { Arena } from "../../engine/Arena.js";
-import type { TrajectoryCalculation, TrajectoryPoint } from "../ThrowModule.js";
+import type { TrajectoryCalculation } from "../ThrowModule.js";
+import { BallisticTrajectorySolver } from "../BallisticTrajectorySolver.js";
 import type { ThrowControlBlock } from "../../input/schema/ControlSchemaTypes.js";
 import { getCanonicalEntityId, recordHostileImpulse } from "../../engine/KillAttribution.js";
 
@@ -10,6 +11,18 @@ export interface ShoveKinematics {
   recoilSpeed: number;
   demandedMetabolicJoules: number;
   mechanicalJoules: number;
+}
+
+export interface CompensatedShoveVelocity {
+  finalVx: number;
+  finalVy: number;
+  finalSpeed: number;
+  finalAngle: number;
+  impulseDirX: number;
+  impulseDirY: number;
+  dvX: number;
+  dvY: number;
+  fullyCompensated: boolean;
 }
 
 /**
@@ -125,6 +138,97 @@ export class GrappleCapability {
   }
 
   /**
+   * Solves the velocity-compensated shove impulse for a delta-v budget `dvBudget` so the
+   * grappled target travels along `aimAngle` whenever physically reachable.
+   *
+   * Decomposes the target's current velocity relative to `u = (cos(aimAngle), sin(aimAngle))`:
+   * - If `|vPerp| <= dvBudget` and `vPar + sqrt(dvBudget^2 - |vPerp|^2) >= 0`, cancels all
+   *   perpendicular drift and puts the remaining budget along `aimAngle` (`fullyCompensated = true`).
+   * - Otherwise, spends the full `dvBudget` steering toward `u * dvBudget` (`fullyCompensated = false`),
+   *   returning the exact resulting velocity and angle so preview matches physics 1:1.
+   */
+  public static resolveCompensatedShoveVelocity(
+    v0x: number,
+    v0y: number,
+    aimAngle: number,
+    dvBudget: number
+  ): CompensatedShoveVelocity {
+    const ux = Math.cos(aimAngle);
+    const uy = Math.sin(aimAngle);
+    const dv = Math.max(0, Number.isFinite(dvBudget) ? dvBudget : 0);
+
+    if (dv <= 1e-6) {
+      const finalSpeed = Math.hypot(v0x, v0y);
+      return {
+        finalVx: v0x,
+        finalVy: v0y,
+        finalSpeed,
+        finalAngle: finalSpeed > 1e-5 ? Math.atan2(v0y, v0x) : aimAngle,
+        impulseDirX: ux,
+        impulseDirY: uy,
+        dvX: 0,
+        dvY: 0,
+        fullyCompensated: false,
+      };
+    }
+
+    const vPar = v0x * ux + v0y * uy;
+    const vPerpX = v0x - vPar * ux;
+    const vPerpY = v0y - vPar * uy;
+    const vPerpSq = vPerpX * vPerpX + vPerpY * vPerpY;
+    const dvSq = dv * dv;
+
+    if (vPerpSq <= dvSq) {
+      const dvPar = Math.sqrt(Math.max(0, dvSq - vPerpSq));
+      const s = vPar + dvPar;
+      if (s >= 0) {
+        const finalVx = ux * s;
+        const finalVy = uy * s;
+        const dvX = finalVx - v0x;
+        const dvY = finalVy - v0y;
+        const dvMag = Math.hypot(dvX, dvY);
+        const impulseDirX = dvMag > 1e-6 ? dvX / dvMag : ux;
+        const impulseDirY = dvMag > 1e-6 ? dvY / dvMag : uy;
+        return {
+          finalVx,
+          finalVy,
+          finalSpeed: s,
+          finalAngle: aimAngle,
+          impulseDirX,
+          impulseDirY,
+          dvX,
+          dvY,
+          fullyCompensated: true,
+        };
+      }
+    }
+
+    // Fallback: target's sideways or backward velocity exceeds our delta-v budget.
+    // Spend the entire budget steering toward `u * dv`.
+    const steerX = ux * dv - v0x;
+    const steerY = uy * dv - v0y;
+    const steerMag = Math.hypot(steerX, steerY);
+    const impulseDirX = steerMag > 1e-6 ? steerX / steerMag : ux;
+    const impulseDirY = steerMag > 1e-6 ? steerY / steerMag : uy;
+    const dvX = impulseDirX * dv;
+    const dvY = impulseDirY * dv;
+    const finalVx = v0x + dvX;
+    const finalVy = v0y + dvY;
+    const finalSpeed = Math.hypot(finalVx, finalVy);
+    return {
+      finalVx,
+      finalVy,
+      finalSpeed,
+      finalAngle: finalSpeed > 1e-5 ? Math.atan2(finalVy, finalVx) : aimAngle,
+      impulseDirX,
+      impulseDirY,
+      dvX,
+      dvY,
+      fullyCompensated: false,
+    };
+  }
+
+  /**
    * Computes any live anticipated energy modifier for the HUD while charging a shove.
    */
   public static getAnticipatedModifier(character: Character): AnticipatedModifier | null {
@@ -132,6 +236,7 @@ export class GrappleCapability {
       !character.isChargingShove ||
       !character.grappledTarget ||
       character.isThrowCancelZone ||
+      (character.grappleModule && !character.grappleModule.consumesEnergy) ||
       !character.energyPool ||
       !character.energyPool.enabled
     ) {
@@ -188,25 +293,37 @@ export class GrappleCapability {
     const charAimDy = aimTargetPos.y - character.position.y;
     const distToCharAim = Math.hypot(charAimDx, charAimDy);
 
-    if (distToCharAim > 0.05) {
-      character.facingAngle = Math.atan2(charAimDy, charAimDx);
+    const isTouchShove = Boolean((character as any)._touchShoveAimActive);
+    if (isTouchShove && character.isThrowCancelZone) {
+      character.activeTrajectory = null;
+      return;
     }
 
-    if (enableProximityCancel && distToCharAim < cancelRadius) {
+    const isRawVectorShove =
+      ((character as any).effectiveAimInputMode === "rawVector" || isTouchShove) &&
+      character.shoveAimAngle !== undefined;
+    if (!isRawVectorShove && enableProximityCancel && distToCharAim < cancelRadius) {
       character.activeTrajectory = null;
       character.isThrowCancelZone = true;
       return;
     }
     character.isThrowCancelZone = false;
 
-    // Direction of shove: directly from the grappled target toward the mouse cursor
+    // Direction of shove: respect instantaneous raw stick / touch angle, or vector from target to cursor
     const targetAimDx = aimTargetPos.x - target.position.x;
     const targetAimDy = aimTargetPos.y - target.position.y;
     const distToTargetAim = Math.hypot(targetAimDx, targetAimDy);
-    const shoveAngle = distToTargetAim > 0.05
-      ? Math.atan2(targetAimDy, targetAimDx)
-      : (distToCharAim > 0.05 ? Math.atan2(charAimDy, charAimDx) : (character.shoveAimAngle ?? character.facingAngle ?? 0));
+    const shoveAngle = isRawVectorShove
+      ? (character.shoveAimAngle as number)
+      : (distToTargetAim > 0.05
+        ? Math.atan2(targetAimDy, targetAimDx)
+        : (distToCharAim > 0.05 ? Math.atan2(charAimDy, charAimDx) : (character.shoveAimAngle ?? character.facingAngle ?? 0)));
     character.shoveAimAngle = shoveAngle;
+    if (isRawVectorShove) {
+      character.facingAngle = shoveAngle;
+    } else if (distToCharAim > 0.05) {
+      character.facingAngle = Math.atan2(charAimDy, charAimDx);
+    }
 
     const now = performance.now();
     const start = character.shoveChargeStartTime ?? now;
@@ -215,13 +332,24 @@ export class GrappleCapability {
 
     const curKin = GrappleCapability.calculateShoveKinematics(character, target, chargeProgress);
     const maxKin = GrappleCapability.calculateShoveKinematics(character, target, 1.0);
+    const targetVx = target.velocity?.x ?? 0;
+    const targetVy = target.velocity?.y ?? 0;
+    const curComp = GrappleCapability.resolveCompensatedShoveVelocity(
+      targetVx,
+      targetVy,
+      shoveAngle,
+      curKin.shoveSpeed
+    );
+    const maxComp = GrappleCapability.resolveCompensatedShoveVelocity(
+      targetVx,
+      targetVy,
+      shoveAngle,
+      maxKin.shoveSpeed
+    );
 
     const fric = (arena.frictionCoeff || 10.4) * Math.max(0.25, target.dynamicGroundFrictionMod || 1.0);
     const isRoller = Boolean(target.rollModule && target.rollModule.enabled && !target.isCharacter);
     const decel = isRoller ? Math.max(3.5, fric * 0.38) : Math.max(6.0, fric);
-
-    const maxRollDist = Math.min(14.0, Math.max(0.8, (maxKin.shoveSpeed * maxKin.shoveSpeed) / (2.0 * decel)));
-    const curRollDist = Math.min(maxRollDist, Math.max(0.35, (curKin.shoveSpeed * curKin.shoveSpeed) / (2.0 * decel)));
 
     const startX = target.position.x;
     const startY = target.position.y;
@@ -230,110 +358,58 @@ export class GrappleCapability {
       target.supportingSurfaceHeight ?? 0,
       target.standingWall ? arena.wallHeight : 0
     );
-    const dirX = Math.cos(shoveAngle);
-    const dirY = Math.sin(shoveAngle);
     const targetRadius = target.colliderRadius ?? 0.35;
 
-    const traceGroundRay = (distLimit: number): {
-      points: TrajectoryPoint[];
-      landPoint: { x: number; y: number; z: number };
-      isBlockedByWall: boolean;
-    } => {
-      const pts: TrajectoryPoint[] = [
-        { x: startX, y: startY, z: startZ, t: 0, couldClearWall: false, isOverWall: false, collidesWall: false },
-      ];
-      const steps = Math.max(4, Math.ceil(distLimit / 0.08));
-      let lastX = startX;
-      let lastY = startY;
-
-      for (let i = 1; i <= steps; i++) {
-        const frac = i / steps;
-        const d = frac * distLimit;
-        const px = startX + dirX * d;
-        const py = startY + dirY * d;
-
-        // Check arena boundary or wall collision at target's altitude
-        let hitsWall = false;
-        if (
-          px - targetRadius < 0 ||
-          px + targetRadius > arena.width ||
-          py - targetRadius < 0 ||
-          py + targetRadius > arena.height
-        ) {
-          hitsWall = true;
-        } else {
-          for (const w of arena.walls) {
-            if (w.wallHeight <= startZ + 0.05) continue;
-            const closestX = Math.max(w.x, Math.min(px, w.x + w.width));
-            const closestY = Math.max(w.y, Math.min(py, w.y + w.height));
-            if (Math.hypot(px - closestX, py - closestY) < targetRadius * 0.92) {
-              hitsWall = true;
-              break;
-            }
-          }
-        }
-
-        if (hitsWall) {
-          pts.push({
-            x: lastX,
-            y: lastY,
-            z: startZ,
-            t: frac,
-            couldClearWall: false,
-            isOverWall: false,
-            collidesWall: true,
-          });
-          return {
-            points: pts,
-            landPoint: { x: lastX, y: lastY, z: startZ },
-            isBlockedByWall: true,
-          };
-        }
-
-        lastX = px;
-        lastY = py;
-        pts.push({
-          x: px,
-          y: py,
-          z: startZ,
-          t: frac,
-          couldClearWall: false,
-          isOverWall: false,
-          collidesWall: false,
-        });
-      }
-
-      return {
-        points: pts,
-        landPoint: { x: lastX, y: lastY, z: startZ },
-        isBlockedByWall: false,
-      };
-    };
-
-    const curTrace = traceGroundRay(curRollDist);
-    const maxTrace = traceGroundRay(maxRollDist);
-
-    const traj: TrajectoryCalculation = {
-      points: curTrace.points,
-      flattestPoints: maxTrace.points,
-      landPoint: curTrace.landPoint,
-      isBlockedByWall: curTrace.isBlockedByWall,
-      isLandingOnWallTop: startZ >= arena.wallHeight - 0.05,
-      targetSurfaceHeight: startZ,
-      launchPos: { x: startX, y: startY, z: startZ },
-      launchVel: {
-        vx: dirX * curKin.shoveSpeed,
-        vy: dirY * curKin.shoveSpeed,
-        vz: 0,
+    const traj = BallisticTrajectorySolver.simulatePowerThrowTrajectoryForParams(
+      {
+        startX,
+        startY,
+        startZ,
+        colliderRadius: targetRadius,
+        maxSpeed: Math.max(0.5, curComp.finalSpeed),
+        hasGravity: Boolean(target.hasGravity),
+        hasVerticalVelocity: Boolean(target.hasVerticalVelocity),
+        visualShape: target.visualShape,
       },
-      flightTime: curRollDist / Math.max(0.1, curKin.shoveSpeed * 0.5),
-      colliderRadius: targetRadius,
-      visualShape: target.visualShape,
-    };
-    (traj as any).chargingTowards = "flattest";
+      curComp.finalAngle,
+      arena,
+      {
+        entities: arena.entities ? [...(arena.entities as GameObject[]), character] : [character],
+        ignoreEntities: [target],
+        restitution: target.bounceModule?.enabled ? target.bounceModule.getBounceMod(target.properties) : 0.15,
+        verticalBounce: target.bounceModule?.enabled ? target.bounceModule.verticalBounce : false,
+        groundDecel: decel,
+        powerChargeProgress: chargeProgress,
+        maxPossibleSpeed: Math.max(0.5, maxComp.finalSpeed),
+      }
+    );
     (traj as any).isGroundShove = true;
 
-    character.activeTrajectory = traj;
+    // Mirror executeShove's exact energy / exhaustion check so the player sees immediately if the shove won't fire
+    const pool = character.energyPool;
+    const grappleConsumesEnergy = character.grappleModule ? character.grappleModule.consumesEnergy : true;
+    if (grappleConsumesEnergy && pool && pool.enabled) {
+      const allowPartial = character.grappleModule ? character.grappleModule.allowPartialPower : false;
+      const curStamina = pool.getCurrentStamina(character.properties);
+      const curPool = pool.infiniteEnergy ? Infinity : pool.getCurrentEnergy(character.properties);
+      const availJ = Math.max(0, Math.min(curStamina, curPool));
+      if (pool.isExhausted) {
+        (traj as any).insufficientEnergy = true;
+        (traj as any).insufficientEnergyReason = "EXHAUSTED";
+        (traj as any).demandedEnergyJ = curKin.demandedMetabolicJoules;
+        (traj as any).availableEnergyJ = availJ;
+      } else if (
+        (!allowPartial && !pool.canSatisfyFullEnergy(curKin.demandedMetabolicJoules, 0.05, character.properties)) ||
+        availJ <= 0.05
+      ) {
+        (traj as any).insufficientEnergy = true;
+        (traj as any).insufficientEnergyReason = "LOW ENERGY";
+        (traj as any).demandedEnergyJ = curKin.demandedMetabolicJoules;
+        (traj as any).availableEnergyJ = availJ;
+      }
+    }
+
+    character.activeTrajectory = traj as TrajectoryCalculation;
   }
 
   /**
@@ -348,14 +424,12 @@ export class GrappleCapability {
     if (!target) return false;
 
     const angle = aimAngle !== undefined ? aimAngle : (character.shoveAimAngle ?? character.facingAngle ?? 0);
-    const dirX = Math.cos(angle);
-    const dirY = Math.sin(angle);
 
     const { shoveSpeed, recoilSpeed, demandedMetabolicJoules } =
       GrappleCapability.calculateShoveKinematics(character, target, chargeProgress);
 
     const pool = character.energyPool;
-    const consumesEnergy = true; // Shove impulse always consumes explosive burst energy from EnergyPool
+    const consumesEnergy = character.grappleModule ? character.grappleModule.consumesEnergy : true;
     const allowPartial = character.grappleModule ? character.grappleModule.allowPartialPower : false;
 
     let energyFraction = 1.0;
@@ -422,18 +496,24 @@ export class GrappleCapability {
       }
     }
 
-    // Accelerate target forward
-    target.velocity.x += dirX * effShoveSpeed;
-    target.velocity.y += dirY * effShoveSpeed;
+    // Compensate for target's current velocity so the shove steers along the aimed direction
+    const comp = GrappleCapability.resolveCompensatedShoveVelocity(
+      target.velocity.x,
+      target.velocity.y,
+      angle,
+      effShoveSpeed
+    );
+    target.velocity.x = comp.finalVx;
+    target.velocity.y = comp.finalVy;
     target.lastThrower = character;
     target.originalThrower = character;
     recordHostileImpulse(target, getCanonicalEntityId(character));
     target.wakeUp();
     target.applyKnockbackWindow(800);
 
-    // Symmetrical recoil on character
-    character.velocity.x -= dirX * effRecoilSpeed;
-    character.velocity.y -= dirY * effRecoilSpeed;
+    // Symmetrical recoil on character strictly opposite the actual impulse applied
+    character.velocity.x -= comp.impulseDirX * effRecoilSpeed;
+    character.velocity.y -= comp.impulseDirY * effRecoilSpeed;
 
     return true;
   }
@@ -444,12 +524,6 @@ export class GrappleCapability {
   public static updateGrapple(character: Character, _dt: number, _arena?: Arena): void {
     const target = character.grappledTarget;
     if (!target) return;
-
-    // Neutralize any residual projectile / knockback threat flags while actively grappled
-    target.isInFlight = false;
-    target.knockbackUntilTime = 0;
-    target.lastThrower = null;
-    target.originalThrower = null;
 
     // Target cleanup check
     if (target === character) {

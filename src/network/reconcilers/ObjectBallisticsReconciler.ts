@@ -159,15 +159,6 @@ export class ObjectBallisticsReconciler {
         }
       }
 
-      // Synchronize explicit overrides sent from server on existing object
-      if (sObj.name !== undefined && localObj.name !== sObj.name) localObj.name = sObj.name;
-      if (sObj.color !== undefined && localObj.color !== sObj.color) localObj.color = sObj.color;
-      if (sObj.shape !== undefined && localObj.visualShape !== sObj.shape) localObj.visualShape = sObj.shape;
-      if (sObj.mass !== undefined && Math.abs(localObj.mass - sObj.mass) > 0.001) localObj.mass = sObj.mass;
-      if (sObj.bounceMod !== undefined && Math.abs((localObj.bounceMod ?? 0) - sObj.bounceMod) > 0.001) {
-        localObj.bounceMod = sObj.bounceMod;
-      }
-
       // 1. Identify if held, grappled, or telekinetically controlled by any local player
       const matchesLocalPlayerRef = (ref: unknown): boolean => {
         if (!ref) return false;
@@ -205,6 +196,24 @@ export class ObjectBallisticsReconciler {
       );
       const isControlledByAnyLocalPlayer =
         isHeldByAnyLocalPlayer || isGrappledByAnyLocalPlayer || isTkByAnyLocalPlayer;
+
+      // Synchronize explicit overrides sent from server on existing object
+      // Defer consumable name/mass updates on locally controlled, in-flight, or barf-ball items to ConsumableNetReconciler
+      const deferConsumableVisuals = Boolean(
+        localObj.consumableModule &&
+        (isControlledByAnyLocalPlayer || localObj.isInFlight || localObj.id.startsWith("vomit_glob_"))
+      );
+      if (!deferConsumableVisuals && sObj.name !== undefined && localObj.name !== sObj.name) {
+        localObj.name = sObj.name;
+      }
+      if (sObj.color !== undefined && localObj.color !== sObj.color) localObj.color = sObj.color;
+      if (sObj.shape !== undefined && localObj.visualShape !== sObj.shape) localObj.visualShape = sObj.shape;
+      if (!deferConsumableVisuals && sObj.mass !== undefined && Math.abs(localObj.mass - sObj.mass) > 0.001) {
+        localObj.mass = sObj.mass;
+      }
+      if (sObj.bounceMod !== undefined && Math.abs((localObj.bounceMod ?? 0) - sObj.bounceMod) > 0.001) {
+        localObj.bounceMod = sObj.bounceMod;
+      }
 
       // Delegate consumable remaining Joules & volumetric scale reconciliation
       const wasDepleted = ConsumableNetReconciler.syncConsumableObject(
@@ -263,10 +272,11 @@ export class ObjectBallisticsReconciler {
       } else if (isGrappledByAnyLocalPlayer) {
         // Grappled object controlled locally: detach if server broke the grapple after attach grace window
         const nowObjMs = performance.now();
+        const serverStillHoldsLocally = Boolean(sObj.isHeld && matchesLocalPlayerRef(sObj.heldBy));
         let stillGrappledLocally = false;
         for (const p of gameLoop.players.values()) {
           if (p.character.grappledTarget === localObj) {
-            const gracePassed = nowObjMs - ((p.character as any)._grappleAttachedAtMs ?? 0) > 320;
+            const gracePassed = nowObjMs - ((p.character as any)._grappleAttachedAtMs ?? 0) > 450;
             const deferDisc = shouldDeferSnapshotGrapple(
               gameLoop,
               p.character.serverCharId || p.character.playerId || p.id,
@@ -274,7 +284,7 @@ export class ObjectBallisticsReconciler {
               "disconnect",
               serverSeq
             );
-            if (!sObj.grappledBy && gracePassed && !deferDisc) {
+            if (!sObj.grappledBy && !serverStillHoldsLocally && gracePassed && !deferDisc) {
               (p.character as any)._serverClearedGrappleThisTick = true;
               GrappleCapability.releaseGrapple(p.character);
             } else {
@@ -714,9 +724,11 @@ export class ObjectBallisticsReconciler {
     for (let i = gameLoop.objects.length - 1; i >= 0; i--) {
       const obj = gameLoop.objects[i];
       if (!serverObjIds.has(obj.id)) {
+        const isExplicitlyDeleted = gameLoop.deletedConsumableIds.has(obj.id);
         const isFreshLocalVomitGlob =
+          !isExplicitlyDeleted &&
           obj.id.startsWith("vomit_glob_") &&
-          Date.now() - ((obj as any)._localCreatedAtMs ?? 0) < 1000;
+          Date.now() - ((obj as any)._localCreatedAtMs ?? 0) < 1500;
         if (isFreshLocalVomitGlob) {
           continue;
         }
@@ -846,16 +858,36 @@ export class ObjectBallisticsReconciler {
             })
           : undefined,
         rollModule:
-          sObj.angX !== undefined || sObj.angY !== undefined || sObj.angZ !== undefined
+          sObj.id.startsWith("vomit_glob_")
             ? new RollModule({
-                rollResistance: 0.0,
+                rollResistance: 0.25,
+                enabled: true,
+                bumpyRollEnabled: true,
+                bumpiness: 0.65,
+                seed: (() => {
+                  let h = 2166136261 >>> 0;
+                  for (let ci = 0; ci < sObj.id.length; ci++) {
+                    h ^= sObj.id.charCodeAt(ci);
+                    h = Math.imul(h, 16777619) >>> 0;
+                  }
+                  return (h % 99999) + 1;
+                })(),
                 angularVelocity: {
                   x: sObj.angX ?? 0,
                   y: sObj.angY ?? 0,
                   z: sObj.angZ ?? 0,
                 },
               })
-            : undefined,
+            : (sObj.angX !== undefined || sObj.angY !== undefined || sObj.angZ !== undefined
+                ? new RollModule({
+                    rollResistance: 0.0,
+                    angularVelocity: {
+                      x: sObj.angX ?? 0,
+                      y: sObj.angY ?? 0,
+                      z: sObj.angZ ?? 0,
+                    },
+                  })
+                : undefined),
       });
       if (localObj.gunModule) {
         if (sObj.gunHeat !== undefined) localObj.gunModule.heat = sObj.gunHeat;

@@ -76,11 +76,10 @@ export class EnergyGrowthModule {
   public lastAppliedValues: Record<string, number> = {};
   public hasInitializedStartingEnergy: boolean = false;
   /**
-   * Load gate: scaling stays dormant (live module values remain exactly the saved/loaded values)
-   * until the character's stored energy first changes away from the value it was loaded with.
+   * Deprecated load-gate fields kept for compatibility; scaling is anchored at 1.0x
+   * (unscaled module card base values), while startingScaleMultiplier controls spawn/reset energy.
    */
-  public isAwaitingFirstEnergyChange: boolean = true;
-  /** Energy (J) captured on the first tick after load; scaling arms once energy departs from it. */
+  public isAwaitingFirstEnergyChange: boolean = false;
   public loadedEnergyJoules: number | null = null;
 
   // Live computed telemetry for UI and rendering
@@ -220,8 +219,101 @@ export class EnergyGrowthModule {
   }
 
   /**
-   * Computes the property multiplier for a given volume/mass scale M (e.g. 0.5 .. 1.0 .. 2.0).
-   * At M = 1.0, this always returns 1.0!
+   * Computes the Mass/Volume scale multiplier in [minScaleMultiplier .. maxScaleMultiplier]
+   * anchored at 1.0x = unscaled module card base values (while startingScaleMultiplier controls
+   * spawn/reset energy). `relVolumeMult`, `relRadiusMult`, and `relCrossSectionMult` are all
+   * derived directly from `volumeMult` so 1.0x always matches the base stats.
+   */
+  public getScaleMultipliers(char: Character): {
+    tEnergy: number;
+    volumeMult: number;
+    startM: number;
+    relVolumeMult: number;
+    relRadiusMult: number;
+    relCrossSectionMult: number;
+  } {
+    const pool = char.energyPool;
+    const curEnergy = pool && pool.enabled ? Math.max(0, pool.getCurrentEnergy(char.properties)) : 0;
+    const maxEnergy = pool && pool.enabled ? Math.max(1, pool.getMaxEnergy(char.properties)) : 10000;
+    const tEnergy = Math.max(0, Math.min(1, curEnergy / maxEnergy));
+    const minM = Math.max(0.05, this.minScaleMultiplier);
+    const maxM = Math.max(minM + 0.01, this.maxScaleMultiplier);
+    const startM = Math.max(minM, Math.min(maxM, this.startingScaleMultiplier));
+    const volumeMult = Math.max(0.05, minM + tEnergy * (maxM - minM));
+    const relVolumeMult = volumeMult;
+    return {
+      tEnergy,
+      volumeMult,
+      startM,
+      relVolumeMult,
+      relRadiusMult: Math.cbrt(volumeMult),
+      relCrossSectionMult: Math.pow(volumeMult, 2 / 3),
+    };
+  }
+
+  /**
+   * Temporarily restores unscaled starting-scale baseValues onto `char` while executing `fn`,
+   * then immediately restores the exact live scaled values so serialization never bakes runtime growth.
+   */
+  public withUnscaledBaseValues<T>(char: Character, fn: () => T): T {
+    if (!this.enabled || Object.keys(this.baseValues).length === 0) {
+      return fn();
+    }
+
+    const savedMass = char.baseMass;
+    const savedRigidMass = char.rigidbodyModule ? char.rigidbodyModule.massProp.get(char.properties) : undefined;
+    const savedRadius = char.colliderRadius;
+    const savedColliderRadius = char.colliderModule ? char.colliderModule.radiusProp.get(char.properties) : undefined;
+    const savedVisualRadius = char.visualSpriteRadius;
+    const savedPickupReach = char.pickupModule ? char.pickupModule.pickupReachProp.get(char.properties) : undefined;
+    const savedGrappleReach = char.grappleModule ? char.grappleModule.grappleReachProp.get(char.properties) : undefined;
+    const savedLastApplied = { ...this.lastAppliedValues };
+
+    const available = EnergyGrowthModule.getAvailableProperties(char);
+    const propMap = new Map(available.map((item) => [item.key, item]));
+    const savedScaledVals = new Map<string, number>();
+    for (const rule of this.scaledProperties) {
+      const propKey = rule.propertyKey || rule.key || "";
+      const target = propMap.get(propKey);
+      if (target && this.baseValues[propKey] !== undefined && Number.isFinite(this.baseValues[propKey])) {
+        savedScaledVals.set(propKey, target.getCurrentValue(char));
+      }
+    }
+
+    try {
+      this.restoreBaseValues(char);
+      return fn();
+    } finally {
+      char.mass = savedMass;
+      if (char.rigidbodyModule && savedRigidMass !== undefined) {
+        char.rigidbodyModule.massProp.set(savedRigidMass, char.properties);
+      }
+      char.colliderRadius = savedRadius;
+      if (char.colliderModule && savedColliderRadius !== undefined) {
+        char.colliderModule.radius = savedRadius;
+        char.colliderModule.radiusProp.set(savedColliderRadius, char.properties);
+      }
+      if (savedVisualRadius !== undefined) {
+        char.visualSpriteRadius = savedVisualRadius;
+      } else {
+        delete char.visualSpriteRadius;
+      }
+      if (char.pickupModule && savedPickupReach !== undefined) {
+        char.pickupModule.pickupReachProp.set(savedPickupReach, char.properties);
+      }
+      if (char.grappleModule && savedGrappleReach !== undefined) {
+        char.grappleModule.grappleReachProp.set(savedGrappleReach, char.properties);
+      }
+      for (const [propKey, val] of savedScaledVals.entries()) {
+        propMap.get(propKey)?.applyValue(char, val);
+      }
+      this.lastAppliedValues = savedLastApplied;
+    }
+  }
+
+  /**
+   * Computes the property multiplier for a given Mass/Volume scale M anchored at 1.0x base stats.
+   * At M = 1.0 (unscaled module card values), this always returns 1.0.
    */
   public evaluatePropertyMultiplier(
     volumeMultiplier: number,
@@ -335,6 +427,12 @@ export class EnergyGrowthModule {
         return "melee.reach";
       case "meleeModule.width":
         return "melee.width";
+      case "slamModule.maxForce":
+        return "slam.maxForce";
+      case "slamModule.maxPower":
+        return "slam.maxPower";
+      case "slamModule.baseRadius":
+        return "slam.baseRadius";
       case "vomitModule.energyPerGlob":
         return "vomit.energyPerGlob";
       case "vomitModule.launchSpeed":
@@ -452,6 +550,8 @@ export class EnergyGrowthModule {
         return ["laser.maxPower", "laser.damageRate", "laser.maxDamageRate", "laser.thickness"];
       case "melee":
         return ["melee.maxForce", "melee.maxPower", "melee.reach", "melee.width"];
+      case "slam":
+        return ["slam.maxForce", "slam.maxPower", "slam.baseRadius"];
       case "vomit":
         return ["vomit.energyPerGlob", "vomit.launchSpeed"];
       default:
@@ -488,20 +588,13 @@ export class EnergyGrowthModule {
       return liveValue;
     }
 
-    const pool = char.energyPool;
-    const curEnergy = pool && pool.enabled ? Math.max(0, pool.getCurrentEnergy(char.properties)) : 0;
-    const maxEnergy = pool && pool.enabled ? Math.max(1, pool.getMaxEnergy(char.properties)) : 10000;
-    const tEnergy = Math.max(0, Math.min(1, curEnergy / maxEnergy));
-    const minM = Math.max(0.05, this.minScaleMultiplier);
-    const maxM = Math.max(minM + 0.01, this.maxScaleMultiplier);
-    const volumeMult = minM + tEnergy * (maxM - minM);
-    const radiusMult = Math.cbrt(volumeMult);
+    const { relVolumeMult, relRadiusMult } = this.getScaleMultipliers(char);
 
     if (growthKey === "mass" && this.scaleMass) {
-      return Math.max(0.1, liveValue / Math.max(0.05, volumeMult));
+      return Math.max(0.1, liveValue / Math.max(0.05, relVolumeMult));
     }
     if (growthKey === "colliderRadius" && this.scaleCollider) {
-      return Math.max(0.08, liveValue / Math.max(0.05, radiusMult));
+      return Math.max(0.08, liveValue / Math.max(0.05, relRadiusMult));
     }
 
     const activeRule = this.scaledProperties.find(
@@ -509,7 +602,7 @@ export class EnergyGrowthModule {
     );
     if (activeRule) {
       const propMult = this.evaluatePropertyMultiplier(
-        volumeMult,
+        relVolumeMult,
         activeRule.curveMode || activeRule.curve || "cross_section",
         activeRule.rateMultiplier ?? 1.0,
         activeRule.customExponent ?? 1.0
@@ -523,8 +616,8 @@ export class EnergyGrowthModule {
       this.scaleCollider &&
       this.autoScaleReachWithCollider
     ) {
-      const baseRadius = this.baseValues["colliderRadius"] ?? (char.colliderRadius / Math.max(0.05, radiusMult));
-      const radiusDelta = Math.max(0.08, baseRadius * radiusMult) - baseRadius;
+      const baseRadius = this.baseValues["colliderRadius"] ?? (char.colliderRadius / Math.max(0.05, relRadiusMult));
+      const radiusDelta = Math.max(0.08, baseRadius * relRadiusMult) - baseRadius;
       return Math.max(0.15, liveValue - radiusDelta);
     }
 
@@ -1098,6 +1191,39 @@ export class EnergyGrowthModule {
           "cbrt",
           (c) => c.meleeModule?.widthProp,
           0.2
+        )
+      );
+    }
+
+    // Ground Slam
+    if (char.slamModule) {
+      list.push(
+        bindProp(
+          "slam.maxForce",
+          "Slam Ground Punch Force",
+          "Combat",
+          "N",
+          "cross_section",
+          (c) => c.slamModule?.maxForceProp,
+          10
+        ),
+        bindProp(
+          "slam.maxPower",
+          "Slam Max Power",
+          "Combat",
+          "W",
+          "cross_section",
+          (c) => c.slamModule?.maxPowerProp,
+          25
+        ),
+        bindProp(
+          "slam.baseRadius",
+          "Slam Base Radius",
+          "Combat",
+          "m",
+          "cbrt",
+          (c) => c.slamModule?.baseRadiusProp,
+          0.25
         )
       );
     }

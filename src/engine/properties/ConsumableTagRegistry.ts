@@ -20,7 +20,7 @@ export class ConsumableTagRegistry {
   private _renameListeners: Set<TagRenameListener> = new Set();
   private _deleteListeners: Set<TagDeleteListener> = new Set();
 
-  constructor(initialTags: string[] = ["food", "drink", "potion", "battery"]) {
+  constructor(initialTags: string[] = ["food", "drink", "potion", "battery", "vomit"]) {
     for (const tag of initialTags) {
       const clean = tag.trim().toLowerCase();
       if (clean) this._tags.add(clean);

@@ -27,7 +27,11 @@ export class LocomotionCapability {
             }
           } else {
             // Fully stopped rolling and in walk mode: disable roll entirely until switching back out of walk mode
+            const wasAutoBraking = stance.isAutoBrakingFromRoll;
             stance.isAutoBrakingFromRoll = false;
+            if (wasAutoBraking) {
+              char.isBraking = false;
+            }
             stance.isRollDisabledByWalkStance = true;
             if (char.rollModule) {
               char.rollModule.enabled = false;
@@ -38,6 +42,13 @@ export class LocomotionCapability {
             if (char.rollMovementModule) {
               char.rollMovementModule.isRolling = false;
               char.rollMovementModule.isBraking = false;
+              if (char.bounceModule) {
+                const brakeBounce = Math.max(0, Math.min(1, char.rollMovementModule.brakeBounceProp.get(char.properties)));
+                if (Math.abs(char.bounceModule.bounceModProp.get(char.properties) - brakeBounce) > 1e-6) {
+                  char.bounceModule.bounceModProp.set(brakeBounce, char.properties);
+                }
+                char.properties?.set("bounceMod", brakeBounce);
+              }
             }
           }
         } else {
@@ -48,6 +59,13 @@ export class LocomotionCapability {
             char.rollModule.angularVelocity.y = 0;
             char.rollModule.angularVelocity.z = 0;
           }
+          if (char.rollMovementModule && char.bounceModule) {
+            const brakeBounce = Math.max(0, Math.min(1, char.rollMovementModule.brakeBounceProp.get(char.properties)));
+            if (Math.abs(char.bounceModule.bounceModProp.get(char.properties) - brakeBounce) > 1e-6) {
+              char.bounceModule.bounceModProp.set(brakeBounce, char.properties);
+            }
+            char.properties?.set("bounceMod", brakeBounce);
+          }
         }
       } else if (stance.isRollDisabledByWalkStance) {
         stance.isRollDisabledByWalkStance = false;
@@ -57,9 +75,24 @@ export class LocomotionCapability {
       }
     }
 
-    // While FlightModule is active or character is being levitated by telekinesis, suppress ground-walk braking
-    if (char.hasFlight || Boolean(char.telekinesedBy)) {
+    // While FlightModule is active, suppress ground-walk braking
+    if (char.hasFlight) {
       return false;
+    }
+
+    // While held by telekinesis, allow walking only when touching the ground and relying on ground friction
+    if (Boolean(char.telekinesedBy)) {
+      const isTouchingGround =
+        char.isRestingOnSurface &&
+        char.position.z <= (char.supportingSurfaceHeight ?? 0) + 0.05;
+      return Boolean(
+        isTouchingGround &&
+        char.walkingModule &&
+        char.walkingModule.enabled &&
+        char.hasFriction &&
+        char.frictionModule?.enabled &&
+        char.dynamicGroundFrictionMod > 0.001
+      );
     }
 
     return Boolean(

@@ -1,14 +1,19 @@
 import { Character } from "../../character/Character.js";
 import type { Prefab } from "../../engine/prefab/Prefab.js";
 import { prefabManager } from "../../engine/prefab/PrefabManager.js";
-import type { ControlBlock, ControlSchema } from "./ControlSchemaTypes.js";
+import {
+  getControlSchemaRevision,
+  type ControlBlock,
+  type ControlSchema,
+  type CursorControlBlock,
+} from "./ControlSchemaTypes.js";
 import {
   DefaultControlSchema,
   DefaultControlBlocks,
   DefaultGamepadControlBlocks,
 } from "./presets/DefaultControlSchemas.js";
 
-export type BlockDeviceChannel = "keyboardMouse" | "gamepad";
+export type BlockDeviceChannel = "keyboardMouse" | "gamepad" | "touch";
 
 export const LOCAL_BLOCK_META_KEYS = new Set<string>([
   "id",
@@ -81,6 +86,9 @@ export class ControlBlockInheritance {
     const schema = this.getPrefabSchema(prefab);
     if (device === "gamepad") {
       return schema?.gamepad?.blocks ?? (DefaultGamepadControlBlocks as ControlBlock[]);
+    }
+    if (device === "touch") {
+      return schema?.touch?.blocks ?? [];
     }
     return schema?.keyboardMouse?.blocks ?? (DefaultControlBlocks as ControlBlock[]);
   }
@@ -182,6 +190,50 @@ export class ControlBlockInheritance {
     return (deepClone ? cloneVal(merged) : merged) as T;
   }
 
+  /**
+   * Resolves the effective CursorControlBlock that owns presets referenced by `sourceBlock` (read-only).
+   * When `sourceBlock` inherits from another prefab, walks the inheritance chain to its root prefab
+   * and resolves that prefab's cursor block (including any inheritance on that cursor block) so
+   * inherited ability blocks always resolve preset IDs against their inherited module's own presets
+   * rather than shadowed local cursor presets.
+   */
+  public static resolvePresetCursorBlockForBlock(
+    sourceBlock: ControlBlock | undefined,
+    localCursorBlock: CursorControlBlock | undefined,
+    device: BlockDeviceChannel,
+    ownerPrefabId?: string
+  ): CursorControlBlock | undefined {
+    if (sourceBlock?.inheritFromPrefabId) {
+      const visited = new Set<string>();
+      if (ownerPrefabId) visited.add(ownerPrefabId);
+
+      let nextParentId: string | null | undefined = sourceBlock.inheritFromPrefabId;
+      let rootPrefab: Prefab | undefined;
+      while (nextParentId && !visited.has(nextParentId)) {
+        visited.add(nextParentId);
+        const parentPrefab = prefabManager.get(nextParentId);
+        if (!parentPrefab) break;
+        rootPrefab = parentPrefab;
+        const match = this.findMatchingBlock(this.getPrefabBlocksForDevice(parentPrefab, device), sourceBlock.type);
+        nextParentId = match?.inheritFromPrefabId;
+      }
+
+      if (rootPrefab) {
+        const parentBlocks = this.getPrefabBlocksForDevice(rootPrefab, device);
+        const parentCursorRaw = this.findMatchingBlock(parentBlocks, "cursor") as CursorControlBlock | undefined;
+        if (parentCursorRaw) {
+          return this.resolveBlock(parentCursorRaw, device, rootPrefab.id, false);
+        }
+      }
+    }
+    return localCursorBlock;
+  }
+
+  private static resolveBlocksCache = new WeakMap<
+    ControlBlock[],
+    Map<string, { rev: number; result: ControlBlock[] }>
+  >();
+
   /** Resolves all blocks for runtime evaluation, returning the original array directly when none inherit. */
   public static resolveBlocks(
     rawBlocks: ControlBlock[],
@@ -191,7 +243,21 @@ export class ControlBlockInheritance {
     if (!rawBlocks.some((b) => Boolean(b.inheritFromPrefabId))) {
       return rawBlocks;
     }
-    return rawBlocks.map((b) => this.resolveBlock(b, device, ownerPrefabId, false));
+    const rev = getControlSchemaRevision();
+    const cacheKey = `${device}|${ownerPrefabId ?? ""}`;
+    let perArray = this.resolveBlocksCache.get(rawBlocks);
+    if (!perArray) {
+      perArray = new Map();
+      this.resolveBlocksCache.set(rawBlocks, perArray);
+    } else {
+      const cached = perArray.get(cacheKey);
+      if (cached && cached.rev === rev) {
+        return cached.result;
+      }
+    }
+    const result = rawBlocks.map((b) => this.resolveBlock(b, device, ownerPrefabId, false));
+    perArray.set(cacheKey, { rev, result });
+    return result;
   }
 
   /** Materializes resolved settings onto `rawBlock` and clears inheritance metadata so it becomes independent. */
@@ -314,9 +380,11 @@ export class ControlBlockInheritance {
     }
     const channel = prefab.controlSchema![device];
     if (!channel.blocks) {
-      channel.blocks = JSON.parse(
-        JSON.stringify(device === "gamepad" ? DefaultGamepadControlBlocks : DefaultControlBlocks)
-      );
+      channel.blocks = device === "touch"
+        ? []
+        : JSON.parse(
+            JSON.stringify(device === "gamepad" ? DefaultGamepadControlBlocks : DefaultControlBlocks)
+          );
     }
     if (prefab.archetype instanceof Character) {
       prefab.archetype.controlSchema = prefab.controlSchema;
@@ -390,6 +458,7 @@ export class ControlBlockInheritance {
     };
     collectFromBlocks(schema.keyboardMouse?.blocks, "keyboardMouse");
     collectFromBlocks(schema.gamepad?.blocks, "gamepad");
+    collectFromBlocks(schema.touch?.blocks, "touch");
     return [...referenced];
   }
 
@@ -414,7 +483,7 @@ export class ControlBlockInheritance {
     ownerPrefabId?: string
   ): string[] {
     const affectedParentIds = new Set<string>();
-    for (const device of ["keyboardMouse", "gamepad"] as const) {
+    for (const device of ["keyboardMouse", "gamepad", "touch"] as const) {
       const blocks = schema[device]?.blocks;
       if (!Array.isArray(blocks)) continue;
       for (const blk of blocks) {

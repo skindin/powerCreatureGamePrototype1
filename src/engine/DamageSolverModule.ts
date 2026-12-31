@@ -20,9 +20,12 @@ export interface ImpactEvent {
   normalY: number;
   /** Optional override to bypass the 60ms collision cooldown (used for direct melee strikes) */
   bypassCooldown?: boolean;
+  /** Impact origin category for fine-grained damage tuning ("wall" | "entity" | "melee" | "telepunch") */
+  source?: "wall" | "entity" | "melee" | "telepunch";
 }
 
 export interface DamageSolverModuleOptions {
+  /** Unified multiplier for blunt collision, wall, and melee impacts */
   impactSusceptibility?: number;
   piercingMultiplier?: number;
   /** Flat HP threshold absorbed/subtracted before health damage occurs */
@@ -30,9 +33,11 @@ export interface DamageSolverModuleOptions {
   /** Backwards compatibility alias for damageThresholdHp */
   minShockThreshold?: number;
   /**
-   * Sensitivity factor (0.0 to 1.0) for how much self-directed closing speed contributes to collision damage.
-   * 0.0 = Arcade mode: self-velocity does not cause damage against walls or stationary objects.
-   * 1.0 = Full realism: relative velocity applies symmetrically.
+   * Voluntary motion / context weight (0.0 to 1.0).
+   * Subtracts this entity's voluntary global velocity and adds back `weight * globalVelocity` when
+   * computing incoming collision impact speed (thrown / knockback motion always uses 1.0).
+   * 0.0 = Voluntary self-velocity ignored (0 wall/stationary self-damage; head-on takes only other's speed).
+   * 1.0 = Full Newtonian relative velocity.
    */
   selfImpactWeight?: number;
   enabled?: boolean;
@@ -53,7 +58,7 @@ export class DamageSolverModule {
   public enabled = true;
 
   /**
-   * Multiplier / susceptibility percentage for blunt physical impacts.
+   * Unified multiplier for blunt physical impacts (entity collisions, wall impacts, and melee strikes).
    * 1.0 = 100% normal damage, 0.0 = completely immune, 0.5 = 50% armored resistance.
    */
   public impactSusceptibilityProp: DynamicProperty;
@@ -71,10 +76,11 @@ export class DamageSolverModule {
   public damageThresholdHpProp: DynamicProperty;
 
   /**
-   * Symmetrical multiplier [0.0, 1.0] for voluntary locomotion (walking/running) impact damage.
-   * 0.0 = arcade (voluntary walking into walls or stationary characters inflicts 0 damage on self and other).
-   * 1.0 = Newtonian simulation (walking/sprinting into walls or characters deals full physical shock to both).
-   * Note: Active threats (airborne projectiles, bodies under knockback) always use 1.0.
+   * Multiplier [0.0, 1.0] controlling how much of this entity's voluntary global velocity contributes
+   * to incoming collision damage (and context mitigation for unthrown ground props).
+   * 0.0 = subtract full voluntary self-velocity (take damage only as if stationary and hit by the other).
+   * 1.0 = full Newtonian relative collision velocity.
+   * Note: Involuntary motion (thrown / under knockback) always uses 1.0.
    */
   public selfImpactWeightProp: DynamicProperty;
 
@@ -143,11 +149,11 @@ export class DamageSolverModule {
     }
 
     const registry = entity.properties;
-    const susceptibility = this.getImpactSusceptibility(registry);
-    if (susceptibility <= 0) return 0;
+    const effectiveMultiplier = Math.max(0, this.getImpactSusceptibility(registry));
+    if (effectiveMultiplier <= 0) return 0;
 
     // 1. Convert physical shock directly into base raw HP damage
-    const baseDamage = event.absorbedShock * worldCollisionDamageScale * susceptibility;
+    const baseDamage = event.absorbedShock * worldCollisionDamageScale * effectiveMultiplier;
     if (baseDamage <= 0.0001) return 0;
 
     // 2. Subtract flat HP threshold buffer (clamped at 0)

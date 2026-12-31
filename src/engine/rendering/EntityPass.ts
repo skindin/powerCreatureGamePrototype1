@@ -3,6 +3,7 @@ import type { GameObject } from "../GameObject.js";
 import { Character } from "../../character/Character.js";
 import { TelepunchModule } from "../../character/TelepunchModule.js";
 import { GrabIntentArbiter } from "../../character/capabilities/GrabIntentArbiter.js";
+import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 import type { ViewSettings } from "../Renderer.js";
 
 export class EntityPass {
@@ -79,7 +80,8 @@ export class EntityPass {
     const isTargetGrab = targetingChars.length > 0;
 
     const isOnLayer2 = isEntityOnLayer2(obj, arena.wallHeight);
-    const isHeld = obj.isHeld || allCharacters.some((c) => c.heldObject === obj);
+    const isVisuallyTkHeld = TelekinesisCapability.getVisualHeldByTkCaster(obj, arena, allCharacters) !== null;
+    const isHeld = obj.isHeld || allCharacters.some((c) => c.heldObject === obj) || isVisuallyTkHeld;
     const isBiggerWithoutHover = useBigger && (!useHover || hoverScale <= 0);
     const shouldBeTransparent = isHeld || (isBiggerWithoutHover && isOnLayer2);
 
@@ -190,6 +192,10 @@ export class EntityPass {
       const cornerR = Math.max(3, renderRadius * 0.16);
       const left = x - renderRadius;
       const top = y - renderRadius;
+      const isMedpack =
+        obj.prefabId === "prefab_medpack" ||
+        obj.consumableModule?.tag === "medpack" ||
+        obj.consumableModule?.tag === "medical";
 
       ctx.beginPath();
       if (ctx.roundRect) {
@@ -202,32 +208,58 @@ export class EntityPass {
 
       const primaryTargetChar = targetingChars[0];
       const targetColor = primaryTargetChar ? (primaryTargetChar.playerColor || "#ffffff") : "#ffffff";
-      ctx.strokeStyle = isTargetGrab ? targetColor : "rgba(255, 255, 255, 0.45)";
-      ctx.lineWidth = isTargetGrab ? 2.5 : 2;
+      ctx.strokeStyle = isTargetGrab
+        ? targetColor
+        : (isMedpack ? "rgba(15, 23, 42, 0.45)" : "rgba(255, 255, 255, 0.45)");
+      ctx.lineWidth = isTargetGrab ? 2.5 : (isMedpack ? 1.8 : 2);
       ctx.stroke();
 
-      const inset = Math.max(3, renderRadius * 0.22);
-      ctx.beginPath();
-      if (ctx.roundRect) {
-        ctx.roundRect(left + inset, top + inset, size - inset * 2, size - inset * 2, cornerR * 0.7);
+      if (isMedpack) {
+        const crossHalfLen = renderRadius * 0.62;
+        const crossHalfThick = Math.max(1.8, renderRadius * 0.22);
+        ctx.fillStyle = "#dc2626";
+        ctx.fillRect(x - crossHalfThick, y - crossHalfLen, crossHalfThick * 2, crossHalfLen * 2);
+        ctx.fillRect(x - crossHalfLen, y - crossHalfThick, crossHalfLen * 2, crossHalfThick * 2);
       } else {
-        ctx.rect(left + inset, top + inset, size - inset * 2, size - inset * 2);
-      }
-      ctx.strokeStyle = "rgba(0, 0, 0, 0.25)";
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
+        const inset = Math.max(3, renderRadius * 0.22);
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(left + inset, top + inset, size - inset * 2, size - inset * 2, cornerR * 0.7);
+        } else {
+          ctx.rect(left + inset, top + inset, size - inset * 2, size - inset * 2);
+        }
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.25)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
 
-      ctx.beginPath();
-      ctx.moveTo(left + inset, top + inset);
-      ctx.lineTo(left + size - inset, top + size - inset);
-      ctx.moveTo(left + size - inset, top + inset);
-      ctx.lineTo(left + inset, top + size - inset);
-      ctx.strokeStyle = "rgba(0, 0, 0, 0.16)";
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(left + inset, top + inset);
+        ctx.lineTo(left + size - inset, top + size - inset);
+        ctx.moveTo(left + size - inset, top + inset);
+        ctx.lineTo(left + inset, top + size - inset);
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.16)";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
     } else {
       ctx.beginPath();
       const roll = obj.rollModule;
+      // Ensure network-replicated barf balls also get rock-style bumpy surface even if bumpyRollEnabled wasn't in snapshot
+      if (
+        roll &&
+        roll.enabled &&
+        !roll.bumpyRollEnabled &&
+        (obj.id.startsWith("vomit_glob_") || obj.consumableModule?.tag === "vomit" || obj.consumableModule?.tag === "barf")
+      ) {
+        let h = 2166136261 >>> 0;
+        for (let ci = 0; ci < obj.id.length; ci++) {
+          h ^= obj.id.charCodeAt(ci);
+          h = Math.imul(h, 16777619) >>> 0;
+        }
+        roll.bumpyRollEnabled = true;
+        roll.bumpinessProp.set(0.65, obj.properties);
+        roll.seed = (h % 99999) + 1;
+      }
       if (roll && roll.enabled && roll.bumpyRollEnabled && roll.getBumpiness(obj.properties) > 0.01) {
         const steps = 24;
         for (let i = 0; i <= steps; i++) {
@@ -277,8 +309,13 @@ export class EntityPass {
         ctx.restore();
       }
 
-      // Food Stem & Leaf details
-      if (obj.foodModule || obj.consumableModule?.tag === "food") {
+      // Food Stem & Leaf details (only for actual food items, never barf balls or non-food consumables)
+      const stemConsumable = obj.consumableModule || obj.foodModule;
+      const isVomitGlob =
+        obj.id.startsWith("vomit_glob_") ||
+        (stemConsumable?.tag || "").trim().toLowerCase() === "vomit" ||
+        (stemConsumable?.tag || "").trim().toLowerCase() === "barf";
+      if (!isVomitGlob && stemConsumable && (stemConsumable.tag ?? "food") === "food") {
         const stemH = Math.max(4, renderRadius * 0.45);
         ctx.strokeStyle = "#854d0e";
         ctx.lineWidth = Math.max(1.5, renderRadius * 0.14);
@@ -292,19 +329,6 @@ export class EntityPass {
         ctx.ellipse(x + 4.5, y - renderRadius - stemH * 0.65, Math.max(2.5, renderRadius * 0.25), Math.max(1.5, renderRadius * 0.14), Math.PI / 4, 0, Math.PI * 2);
         ctx.fill();
       }
-    }
-
-    // Active eating nutrient pulse particles when being consumed
-    if ((isHeld || allCharacters.some((c) => c.grappledTarget === obj)) && allCharacters.some((c) => (c.heldObject === obj || c.grappledTarget === obj) && c.isUsingItem)) {
-      const pulseT = (performance.now() % 600) / 600;
-      const pulseColor = obj.consumableModule?.unlimited
-        ? `rgba(255, 20, 147, ${0.85 * (1 - pulseT)})`
-        : `rgba(34, 197, 94, ${0.75 * (1 - pulseT)})`;
-      ctx.strokeStyle = pulseColor;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(x, y, renderRadius + pulseT * 12, 0, Math.PI * 2);
-      ctx.stroke();
     }
 
     this.drawRollIndicator(ctx, obj, x, y, renderRadius);
@@ -331,11 +355,7 @@ export class EntityPass {
       ctx.fillStyle = themeColor;
       ctx.font = "bold 11px sans-serif";
       ctx.textAlign = "center";
-      const badgeText =
-        allCharacters.length > 1 && primaryTargetChar.playerNumber
-          ? `P${primaryTargetChar.playerNumber} GRAB`
-          : "GRAB";
-      ctx.fillText(badgeText, x, y - grabRadius - 6);
+      ctx.fillText("GRAB", x, y - grabRadius - 6);
       ctx.restore();
     }
 
@@ -368,7 +388,7 @@ export class EntityPass {
     isSplitScreenViewport = false,
     remoteOverrides?: Map<string, { x: number; y: number; z: number; facingAngle?: number; isClimbing?: boolean }>
   ): void {
-    if (char.isDying) return;
+    if (char.isDying || (char as any).isAwaitingCharacterSelect) return;
     const useBigger = viewSettings.verticalVisuals === "bigger" || viewSettings.verticalVisuals === "both";
     const useHover = viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both";
     const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
@@ -426,7 +446,8 @@ export class EntityPass {
     const isTargetGrab = targetingChars.length > 0;
 
     const isOnLayer2 = isEntityOnLayer2(char, arena.wallHeight);
-    const isHeld = char.isHeld || char.heldBy !== null;
+    const isVisuallyTkHeld = TelekinesisCapability.getVisualHeldByTkCaster(char, arena, allCharacters) !== null;
+    const isHeld = char.isHeld || char.heldBy !== null || isVisuallyTkHeld;
     const isBiggerWithoutHover = useBigger && (!useHover || hoverScale <= 0);
     const shouldBeTransparent = isHeld || (isBiggerWithoutHover && isOnLayer2);
     const isDying = Boolean(char.isDying);
@@ -473,11 +494,7 @@ export class EntityPass {
       ctx.fillStyle = themeColor;
       ctx.font = "bold 11px sans-serif";
       ctx.textAlign = "center";
-      const badgeText =
-        allCharacters.length > 1 && primaryTargetChar.playerNumber
-          ? `P${primaryTargetChar.playerNumber} GRAB`
-          : "GRAB";
-      ctx.fillText(badgeText, x, y + r + 15);
+      ctx.fillText("GRAB", x, y + r + 15);
       ctx.restore();
     }
   }
@@ -542,6 +559,7 @@ export class EntityPass {
       radiusPx: number;
       instability: number;
       seed: number;
+      lowPower?: boolean;
     }
   > = new Map();
   private static _tkStreamFadeStates: Map<
@@ -558,6 +576,7 @@ export class EntityPass {
       endSpread: number;
       instability: number;
       seed: number;
+      lowPower?: boolean;
     }
   > = new Map();
   private static _flightStreamFadeStates: Map<
@@ -600,10 +619,26 @@ export class EntityPass {
     instability: number,
     nowSec: number,
     seed: number,
-    intensityAlpha: number = 1.0
+    intensityAlpha: number = 1.0,
+    lowPower: boolean = false
   ): void {
     const clampedAlpha = Math.max(0, Math.min(1, intensityAlpha));
     if (clampedAlpha <= 0.005) return;
+
+    // Low-power link-only state (below Telekinesis minEnergy cutoff):
+    // Flat, desaturated pale lavender-gray dashed ring with no glow or orbiting motes.
+    if (lowPower) {
+      ctx.save();
+      ctx.globalAlpha = clampedAlpha;
+      ctx.beginPath();
+      ctx.arc(x, y, radiusPx + 4.5, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(176, 168, 202, 0.62)";
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
 
     const phase = seed * Math.PI * 2;
     const segs = 36;
@@ -693,7 +728,8 @@ export class EntityPass {
     instability: number,
     nowSec: number,
     seed: number,
-    intensityAlpha: number = 1.0
+    intensityAlpha: number = 1.0,
+    lowPower: boolean = false
   ): void {
     const clampedIntensity = Math.max(0, Math.min(1, intensityAlpha));
     if (clampedIntensity <= 0.005) return;
@@ -706,14 +742,17 @@ export class EntityPass {
     const uy = dy / len;
     const nx = -uy;
     const ny = ux;
-    const colors = ["#c084fc", "#a855f7", "#e879f9", "#e9d5ff"];
+    const colors = lowPower
+      ? ["#b8b0cc", "#a198b8", "#c8c2d8"]
+      : ["#c084fc", "#a855f7", "#e879f9", "#e9d5ff"];
+    const effectiveCount = lowPower ? Math.max(2, Math.min(4, Math.round(count * 0.28))) : count;
 
     const sampleAt = (u: number, h1: number, h2: number, h3: number, h4: number) => {
       const lateralBias = (h1 - 0.5) * 2.0;
-      const spread = startSpreadPx * (1 - u) + endSpreadPx * u;
+      const spread = (startSpreadPx * (1 - u) + endSpreadPx * u) * (lowPower ? 0.35 : 1.0);
       const waveFreq = 4.0 + h2 * 4.5;
-      const strayAmp = (5.0 + h3 * 12.0) * (1.0 + instability * 1.1);
-      const sway = Math.sin(u * waveFreq + h4 * 12.0 + nowSec * 1.5) * strayAmp * Math.sin(u * Math.PI);
+      const strayAmp = (lowPower ? (1.8 + h3 * 3.5) : (5.0 + h3 * 12.0)) * (1.0 + instability * (lowPower ? 0.2 : 1.1));
+      const sway = Math.sin(u * waveFreq + h4 * 12.0 + nowSec * (lowPower ? 0.6 : 1.5)) * strayAmp * Math.sin(u * Math.PI);
       const offset = lateralBias * spread + sway;
       return {
         x: sx + dx * u + nx * offset,
@@ -722,25 +761,38 @@ export class EntityPass {
     };
 
     ctx.save();
-    ctx.shadowColor = "rgba(192, 132, 252, 0.85)";
-    ctx.shadowBlur = 7;
+    if (lowPower) {
+      // Faint passive dotted link line so link-only connection stays clearly readable
+      ctx.globalAlpha = clampedIntensity * 0.32;
+      ctx.strokeStyle = "rgba(176, 168, 202, 0.85)";
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([3, 6]);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      ctx.shadowColor = "rgba(192, 132, 252, 0.85)";
+      ctx.shadowBlur = 7;
+    }
     ctx.lineCap = "round";
 
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < effectiveCount; i++) {
       const h1 = EntityPass.fract(Math.sin((i + 1) * 19.31 + seed * 91.7) * 43758.5453);
       const h2 = EntityPass.fract(Math.sin((i + 1) * 53.17 + seed * 37.9) * 29431.1923);
       const h3 = EntityPass.fract(Math.sin((i + 1) * 87.43 + seed * 61.3) * 15731.7431);
       const h4 = EntityPass.fract(Math.sin((i + 1) * 113.9 + seed * 13.1) * 63149.2817);
 
-      const speed = 0.65 + h1 * 0.55;
-      const u = (nowSec * speed + h2 + i / count) % 1.0;
-      const alpha = Math.sin(u * Math.PI) * 0.92 * clampedIntensity;
+      const speed = (0.65 + h1 * 0.55) * (lowPower ? 0.35 : 1.0);
+      const u = (nowSec * speed + h2 + i / effectiveCount) % 1.0;
+      const alpha = Math.sin(u * Math.PI) * (lowPower ? 0.44 : 0.92) * clampedIntensity;
       if (alpha <= 0.02) continue;
 
       const head = sampleAt(u, h1, h2, h3, h4);
-      const tailU = Math.max(0, u - 0.045);
+      const tailU = Math.max(0, u - (lowPower ? 0.028 : 0.045));
       const tail = sampleAt(tailU, h1, h2, h3, h4);
-      const pRadius = 1.4 + h3 * 1.6;
+      const pRadius = lowPower ? (1.0 + h3 * 0.8) : (1.4 + h3 * 1.6);
       const color = colors[i % colors.length];
 
       // Short subtle glowing comet tail
@@ -809,6 +861,8 @@ export class EntityPass {
 
     for (const char of characters) {
       const target = char.telekineticTarget;
+      const isTargetVisuallyHeld = Boolean(target && arena && TelekinesisCapability.isTargetVisuallyHeldByCaster(char, target, arena));
+      const showTkVisual = Boolean(target && !isTargetVisuallyHeld);
       const isFlying = Boolean(
         char.flightModule &&
         char.flightModule.enabled &&
@@ -816,7 +870,7 @@ export class EntityPass {
           (!char.isClimbing && char.controllerType === "remote" && char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.08))
       );
 
-      if (!target && !isFlying) continue;
+      if (!showTkVisual && !isFlying) continue;
 
       const charEffPos = getEffectiveObjectPosition(char);
       const charVx = char.visualOffset ? char.visualOffset.x : 0;
@@ -830,12 +884,19 @@ export class EntityPass {
       const flStability = char.flightModule ? char.flightModule.getStability(char.properties) : 0.85;
       const combinedInstability = Math.max(
         0,
-        target && isFlying
+        showTkVisual && isFlying
           ? Math.max(1.0 - tkStability, 1.0 - flStability)
-          : target
-          ? 1.0 - tkStability
-          : 1.0 - flStability
+          : showTkVisual
+            ? 1.0 - tkStability
+            : 1.0 - flStability
       );
+
+      const isRemoteChar = char.controllerType === "remote" || Boolean((char as any).isRemotePlayer);
+      const isTkLowPower = showTkVisual
+        ? (isRemoteChar
+          ? Boolean((char as any).isTkLowPowerRemote)
+          : Boolean(char.telekinesisModule && char.telekinesisModule.isMovementSuppressed(char)))
+        : false;
 
       // Register character aura ONCE (deduplicated across flight + telekinesis)
       activeAuraIds.add(char.id);
@@ -848,10 +909,13 @@ export class EntityPass {
         radiusPx: charRadiusPx,
         instability: combinedInstability,
         seed: charSeed,
+        lowPower: !isFlying && isTkLowPower,
       });
 
       // 1. Telekinesis effect: wavy aura around target + stray particles from character -> target
-      if (target) {
+      //    (switches to calm desaturated dashed ring + sparse trickle when below minEnergy cutoff;
+      //    smoothly fades out while the overlapping target visually renders as held in-hand)
+      if (showTkVisual && target) {
         const targetEffPos = getEffectiveObjectPosition(target);
         const targetVx = target.visualOffset ? target.visualOffset.x : 0;
         const targetVy = target.visualOffset ? target.visualOffset.y : 0;
@@ -871,6 +935,7 @@ export class EntityPass {
           radiusPx: targetRadiusPx,
           instability: tkInstability,
           seed: targetSeed,
+          lowPower: isTkLowPower,
         });
 
         activeTkStreamIds.add(char.id);
@@ -887,6 +952,7 @@ export class EntityPass {
           endSpread: targetRadiusPx * 0.5,
           instability: tkInstability,
           seed: charSeed + targetSeed,
+          lowPower: isTkLowPower,
         });
       }
 
@@ -934,7 +1000,7 @@ export class EntityPass {
         st.y = (eff.y - evy - eff.z * hoverScale) * ppu;
       }
       const smoothAlpha = st.alpha * st.alpha * (3 - 2 * st.alpha);
-      EntityPass.drawWavyAura(ctx, st.x, st.y, st.radiusPx, st.instability, nowSec, st.seed, smoothAlpha);
+      EntityPass.drawWavyAura(ctx, st.x, st.y, st.radiusPx, st.instability, nowSec, st.seed, smoothAlpha, Boolean(st.lowPower));
     }
 
     // Advance & render all telekinesis stray particle streams
@@ -974,7 +1040,8 @@ export class EntityPass {
         st.instability,
         nowSec,
         st.seed,
-        smoothAlpha
+        smoothAlpha,
+        Boolean(st.lowPower)
       );
     }
 
@@ -1069,9 +1136,9 @@ export class EntityPass {
           ageSec <= fadeStartSec
             ? 0
             : Math.max(
-                0,
-                Math.min(1, (ageSec - fadeStartSec) / Math.max(0.05, motion.totalDurationSec - fadeStartSec))
-              );
+              0,
+              Math.min(1, (ageSec - fadeStartSec) / Math.max(0.05, motion.totalDurationSec - fadeStartSec))
+            );
         const fadeOut = Math.pow(1 - fadeFrac, 2.2);
         const tailSoftFade = Math.pow(1 - fadeFrac, 2.8);
         const smoothFade = fadeIn * fadeOut;
@@ -1142,9 +1209,9 @@ export class EntityPass {
             const endTaper = Math.sin(frac * Math.PI);
             const ripple =
               Math.sin(frac * Math.PI * 5 + nowSec * 14.0 + wave.seed * 25 + phaseOffset) *
-                3.0 *
-                ampScale *
-                ampSoften +
+              3.0 *
+              ampScale *
+              ampSoften +
               Math.cos(frac * Math.PI * 9 - nowSec * 10.0 + phaseOffset) * 1.5 * ampScale * ampSoften;
             const r = Math.max(2, radiusPx + ripple * endTaper);
             const px = centerX + Math.cos(ang) * r;
@@ -1335,8 +1402,6 @@ export class EntityPass {
     const dashGap = 4;
 
     ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
-    ctx.shadowBlur = 3;
 
     if (isPerfectVertical) {
       const innerRadius = renderRadius * 0.50;
@@ -1356,10 +1421,13 @@ export class EntityPass {
 
       ctx.beginPath();
       ctx.arc(x, y, outerRadius, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.98)";
-      ctx.lineWidth = strokeWidth;
       ctx.setLineDash([dashLen, dashGap]);
       ctx.lineDashOffset = -roll.visualPhase * outerRadius * spinSign;
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.lineWidth = strokeWidth + 1.4;
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.98)";
+      ctx.lineWidth = strokeWidth;
       ctx.stroke();
     } else {
       const rollDirAngle = Math.atan2(-wx, wy);
@@ -1395,10 +1463,13 @@ export class EntityPass {
 
       ctx.beginPath();
       ctx.ellipse(0, 0, a, b, 0, topStart, topEnd);
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.98)";
-      ctx.lineWidth = strokeWidth;
       ctx.setLineDash([dashLen, dashGap]);
       ctx.lineDashOffset = dashOffset;
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.lineWidth = strokeWidth + 1.4;
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.98)";
+      ctx.lineWidth = strokeWidth;
       ctx.stroke();
 
       ctx.beginPath();
@@ -1431,6 +1502,9 @@ export class EntityPass {
     ctx.arcTo(x2, y2, x1, y1, radius);
     ctx.closePath();
     ctx.fill();
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.5)";
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
   }
 
   private static drawFixedSpeedTriangles(
@@ -1460,8 +1534,6 @@ export class EntityPass {
     const sSign = spinSign || 1;
 
     ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
-    ctx.shadowBlur = 3;
 
     for (let k = 0; k < numTriangles; k++) {
       const t = (k * sliceAngle + sSign * fixedPhase) % (Math.PI * 2);
@@ -1523,43 +1595,82 @@ export class EntityPass {
     if (!holdingChar) return;
 
     const isEating = Boolean(holdingChar.isUsingItem && holdingChar.canConsumeHeldObject());
-    const totalEnergy = cMod.getTotalEnergy(obj.properties);
-    const remainingEnergy = cMod.getRemainingEnergy(obj.properties);
-    const ratio = Math.max(0, Math.min(1, remainingEnergy / Math.max(1, totalEnergy)));
+    const isEatStandbyFull = Boolean((holdingChar as any).isConsumeStandbyFull);
+    const isEatActive = isEating || isEatStandbyFull;
+    const isVomitGlob =
+      obj.id.startsWith("vomit_glob_") ||
+      (cMod.tag || "").trim().toLowerCase() === "vomit" ||
+      (cMod.tag || "").trim().toLowerCase() === "barf";
+    const isDepositingVomit = Boolean(
+      holdingChar.isVomitDepositing &&
+      (holdingChar.heldObject === obj || holdingChar.grappledTarget === obj) &&
+      (isVomitGlob || cMod.tag === (holdingChar.vomitModule?.consumableTag || "vomit"))
+    );
+    const ratio = cMod.getRemainingRatio(obj.properties);
 
-    // For unlimited items, they have infinite energy and never deplete — do NOT show a draining pie bar!
-    if (cMod.unlimited) return;
+    // For unlimited items, only show the status ring when actively eating or toggled on while full
+    if (cMod.unlimited && !isEatActive) return;
 
-    // Only display if actively eating OR if partially eaten (remaining < total - 1.0)
-    if (!isEating && ratio >= 0.999) return;
+    // Display if eat is active (eating or toggled ON while full), actively depositing into a barf ball, or partially filled/eaten (remaining < total)
+    if (!isEatActive && !isDepositingVomit && ratio >= 0.999) return;
 
-    // Radius positioned cleanly outside the food sprite and stem/leaf
-    const stemExtra = (obj.foodModule || cMod.tag === "food") ? Math.max(4, renderRadius * 0.45) : 0;
+    // Radius positioned cleanly outside the food sprite and stem/leaf (skip stem padding for barf balls / non-food)
+    const hasFoodStem = !isVomitGlob && (cMod.tag ?? "food") === "food";
+    const stemExtra = hasFoodStem ? Math.max(4, renderRadius * 0.45) : 0;
     const ringRadius = Math.max(renderRadius + stemExtra + 3, renderRadius + 5);
 
     ctx.save();
 
-    // 1. Subtle, clean circular track ring
+    // 1. Steady dark circular track ring
     ctx.beginPath();
     ctx.arc(x, y, ringRadius, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.45)";
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = isEatActive ? "rgba(15, 23, 42, 0.75)" : "rgba(15, 23, 42, 0.55)";
+    ctx.lineWidth = isEatActive ? 3.6 : 2.5;
     ctx.stroke();
 
-    // 2. Active progress ring showing portion or infinite eating
-    const activeColor = cMod.unlimited ? "#ff1493" : (isEating ? "#22c55e" : "rgba(34, 197, 94, 0.65)");
+    // 2. Active progress ring showing portion or infinite eating (flashes directly when eat is active)
+    const activeColor = cMod.unlimited
+      ? "#ff1493"
+      : isDepositingVomit
+        ? "#84cc16"
+        : (isEatActive ? "#22c55e" : "rgba(34, 197, 94, 0.72)");
     const ringRatio = cMod.unlimited ? 1.0 : ratio;
     if (ringRatio > 0.005) {
-      ctx.beginPath();
-      ctx.arc(x, y, ringRadius, -Math.PI / 2, -Math.PI / 2 + ringRatio * Math.PI * 2, false);
-      ctx.strokeStyle = activeColor;
-      ctx.lineWidth = 2.5;
-      ctx.lineCap = "round";
-      if (isEating) {
+      const startAngle = -Math.PI / 2;
+      const endAngle = startAngle + ringRatio * Math.PI * 2;
+      if (isEatActive) {
+        const flashPulse = (Math.sin(performance.now() * 0.012) + 1) * 0.5;
+        ctx.beginPath();
+        ctx.arc(x, y, ringRadius, startAngle, endAngle, false);
+        ctx.strokeStyle = activeColor;
+        ctx.lineWidth = 2.5 + flashPulse * 1.4;
+        ctx.globalAlpha = 0.35 + flashPulse * 0.65;
+        ctx.lineCap = "round";
         ctx.shadowColor = activeColor;
-        ctx.shadowBlur = 4;
+        ctx.shadowBlur = 2 + flashPulse * 7;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(x, y, ringRadius, startAngle, endAngle, false);
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.4;
+        ctx.globalAlpha = flashPulse * 0.55;
+        ctx.lineCap = "round";
+        ctx.shadowBlur = 0;
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(x, y, ringRadius, startAngle, endAngle, false);
+        ctx.strokeStyle = activeColor;
+        ctx.lineWidth = 2.5;
+        ctx.globalAlpha = 1;
+        ctx.lineCap = "round";
+        if (isDepositingVomit) {
+          ctx.shadowColor = activeColor;
+          ctx.shadowBlur = 4;
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
     }
 
     ctx.restore();

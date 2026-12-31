@@ -1,6 +1,7 @@
 import type { Character } from "../Character.js";
 import type { GameObject, Vector2D } from "../../engine/GameObject.js";
 import type { Arena } from "../../engine/Arena.js";
+import { CollisionResolver } from "../../engine/physics/CollisionResolver.js";
 import { getCanonicalEntityId, recordHostileImpulse } from "../../engine/KillAttribution.js";
 
 /**
@@ -14,6 +15,47 @@ import { getCanonicalEntityId, recordHostileImpulse } from "../../engine/KillAtt
  *   and imparts the equal-and-opposite reaction impulse `-Δp` directly onto the caster.
  */
 export class TelekinesisCapability {
+  /**
+   * Returns true when a caster's active telekinetic target overlaps the caster in 3D space
+   * so it should visually render as held in-hand while keeping its physical simulation intact.
+   */
+  public static isTargetVisuallyHeldByCaster(
+    char: Character,
+    target: GameObject,
+    arena: Arena
+  ): boolean {
+    return Boolean(
+      char &&
+      target &&
+      char !== target &&
+      !target.isHeld &&
+      !char.isDying &&
+      !(char as any).isAwaitingCharacterSelect &&
+      char.telekineticTarget === target &&
+      CollisionResolver.areEntitiesOverlapping3D(char, target, arena)
+    );
+  }
+
+  /**
+   * If `obj` is currently being held telekinetically and overlaps its caster in 3D space,
+   * returns that caster so rendering treats it as held in-hand. Otherwise returns `null`.
+   */
+  public static getVisualHeldByTkCaster(
+    obj: GameObject,
+    arena: Arena,
+    characters?: Character[]
+  ): Character | null {
+    if (!obj || obj.isHeld) return null;
+    const rawCaster = (obj as any).telekinesedBy as Character | null | undefined;
+    const tkCaster = (rawCaster && rawCaster.telekineticTarget === obj)
+      ? rawCaster
+      : (characters?.find((c) => c.telekineticTarget === obj) ?? null);
+    if (tkCaster && TelekinesisCapability.isTargetVisuallyHeldByCaster(tkCaster, obj, arena)) {
+      return tkCaster;
+    }
+    return null;
+  }
+
   public static getHighestSurfaceBelowTarget(
     target: GameObject,
     arena: Arena,
@@ -42,6 +84,21 @@ export class TelekinesisCapability {
     }
 
     return Math.max(0, highest);
+  }
+
+  public static isBelowMinEnergy(char: Character): boolean {
+    const mod = char.telekinesisModule;
+    if (!mod || !mod.consumesEnergy || !char.energyPool || !char.energyPool.enabled || char.energyPool.infiniteEnergy) {
+      return false;
+    }
+    const reg = char.properties;
+    const minE = mod.getMinEnergy(reg);
+    if (minE <= 0) return false;
+    return char.energyPool.getCurrentEnergy(reg) <= minE;
+  }
+
+  public static isMovementSuppressed(char: Character): boolean {
+    return Boolean(char.telekinesisModule?.isMovementDisabled) || TelekinesisCapability.isBelowMinEnergy(char);
   }
 
   public static canUseTelekinesis(char: Character): boolean {
@@ -130,13 +187,16 @@ export class TelekinesisCapability {
     mod.waveRamp = 0;
     mod.isGroundedHold = false;
     mod.groundedLiftAccum = 0;
-    mod.targetHoldZ = Math.max(
-      (target.supportingSurfaceHeight ?? 0) + mod.getHoldHoverHeight(char.properties),
-      target.position.z
-    );
+    mod.targetHoldZ = TelekinesisCapability.isMovementSuppressed(char)
+      ? null
+      : Math.max(
+        (target.supportingSurfaceHeight ?? 0) + mod.getHoldHoverHeight(char.properties),
+        target.position.z
+      );
 
     char.telekineticTarget = target;
     (target as any).telekinesedBy = char;
+    (target as any)._tkReleaseNoCollideChar = null;
     (char as any)._tkAttachedAtMs = performance.now();
     char.hasDiedAwaitingNewPickup = false;
     recordHostileImpulse(target, getCanonicalEntityId(char));
@@ -174,6 +234,7 @@ export class TelekinesisCapability {
     if ((target as any).telekinesedBy === char) {
       (target as any).telekinesedBy = null;
     }
+    (target as any)._tkReleaseNoCollideChar = char;
     if (target.position.z > 0.5 || Math.hypot(target.velocity.x, target.velocity.y) > 2.5) {
       recordHostileImpulse(target, getCanonicalEntityId(char));
     }
@@ -270,7 +331,8 @@ export class TelekinesisCapability {
     const maxBurstJoules = Math.max(400, capWatts * 0.75);
     const requestedJoules = Math.min(demandedJoules, maxBurstJoules);
 
-    let speedScale = 1.0;
+    const capSpeedScale = Math.sqrt(Math.max(0, requestedJoules / Math.max(1, demandedJoules)));
+    let speedScale = preserveExplicitVelScale && explicitLaunchVel ? 1.0 : capSpeedScale;
     if (mod.consumesEnergy && char.energyPool && char.energyPool.enabled) {
       if (preserveExplicitVelScale && explicitLaunchVel) {
         // Explicit velocity from authoritative client packet is already post-rationed:
@@ -287,7 +349,7 @@ export class TelekinesisCapability {
         }
         speedScale = 1.0;
       } else {
-        if (char.energyPool.isExhausted || requestedJoules <= 0) {
+        if (TelekinesisCapability.isMovementSuppressed(char) || char.energyPool.isExhausted || requestedJoules <= 0) {
           char.energyPool.notifyInsufficientEnergy({
             abilityId: "telekinesis",
             demandedAmount: demandedJoules,
@@ -376,6 +438,9 @@ export class TelekinesisCapability {
     if (!target || !mod || !mod.enabled || !mod.consumesEnergy || !char.energyPool || !char.energyPool.enabled) {
       return Boolean(target && mod && mod.enabled);
     }
+    if (TelekinesisCapability.isMovementSuppressed(char)) {
+      return true;
+    }
 
     const plan = TelekinesisCapability.computePlan(char, target, aimTargetPos, dt, arena);
     if (!plan) return false;
@@ -458,6 +523,28 @@ export class TelekinesisCapability {
       return;
     }
 
+    // Passive hold / emergency-stop minimum energy cutoff: keep the item attached so the character can still
+    // interact with it (eat consumables, aim/shoot guns), but shut off all levitation & movement (0 W).
+    if (TelekinesisCapability.isMovementSuppressed(char)) {
+      if (mod.appliedWaveVx !== 0 || mod.appliedWaveVy !== 0 || mod.appliedWaveVz !== 0) {
+        target.velocity.x -= mod.appliedWaveVx;
+        target.velocity.y -= mod.appliedWaveVy;
+        if (target.hasVerticalVelocity) {
+          target.verticalVelocity -= mod.appliedWaveVz;
+        }
+      }
+      mod.appliedWaveVx = 0;
+      mod.appliedWaveVy = 0;
+      mod.appliedWaveVz = 0;
+      mod.appliedWaveOffsetX = 0;
+      mod.appliedWaveOffsetY = 0;
+      mod.appliedWaveOffsetZ = 0;
+      mod.waveRamp = 0;
+      mod.oscillationPhase = 0;
+      mod.targetHoldZ = null;
+      return;
+    }
+
     target.wakeUp();
     target.isInFlight = false;
     target.knockbackUntilTime = 0;
@@ -472,7 +559,7 @@ export class TelekinesisCapability {
     let hoverScale = 0;
     let extraScale = 0;
     if (plan.rawDemandedWatts > 0.01) {
-      let budgetWatts = cap > 0 ? Math.min(plan.rawDemandedWatts, cap) : plan.rawDemandedWatts;
+      let budgetWatts = cap > 0 ? plan.requestedWatts : plan.rawDemandedWatts;
       if (mod.consumesEnergy && char.energyPool && char.energyPool.enabled) {
         if (plan.requestedWatts <= 0) {
           TelekinesisCapability.releaseTarget(char);
@@ -494,6 +581,25 @@ export class TelekinesisCapability {
             char.energyPool.getCurrentStamina(reg) <= 0.0001)
         ) {
           TelekinesisCapability.releaseTarget(char);
+          return;
+        }
+        if (TelekinesisCapability.isMovementSuppressed(char)) {
+          if (mod.appliedWaveVx !== 0 || mod.appliedWaveVy !== 0 || mod.appliedWaveVz !== 0) {
+            target.velocity.x -= mod.appliedWaveVx;
+            target.velocity.y -= mod.appliedWaveVy;
+            if (target.hasVerticalVelocity) {
+              target.verticalVelocity -= mod.appliedWaveVz;
+            }
+          }
+          mod.appliedWaveVx = 0;
+          mod.appliedWaveVy = 0;
+          mod.appliedWaveVz = 0;
+          mod.appliedWaveOffsetX = 0;
+          mod.appliedWaveOffsetY = 0;
+          mod.appliedWaveOffsetZ = 0;
+          mod.waveRamp = 0;
+          mod.oscillationPhase = 0;
+          mod.targetHoldZ = null;
           return;
         }
         budgetWatts = char.energyPool.infiniteEnergy
@@ -632,7 +738,7 @@ export class TelekinesisCapability {
     const maxMoveSpeed = mod.getMaxMoveSpeed(reg);
     const hoverOffset = mod.getHoldHoverHeight(reg);
 
-    const maxHorizCreateAccel = 36.0;
+    const arrivalBrakeAccel = 36.0;
     const maxVertCreateAccel = 36.0;
     const mObj = Math.max(0.2, target.hasMass ? target.mass : 1.0);
     const efficiency = Math.max(0.01, char.energyPool ? char.energyPool.getMuscleEfficiency(reg) : 0.25);
@@ -642,6 +748,10 @@ export class TelekinesisCapability {
     const horizBudgetAtHover = cap > hoverWattsCapEst ? Math.sqrt(Math.max(0, cap * cap - hoverWattsCapEst * hoverWattsCapEst)) : 0;
     const aHorizAvail = (horizBudgetAtHover * efficiency) / (forcePowerFactor * mObj);
     const aVertAvail = (!mod.isGroundedHold && cap > hoverWattsCapEst) ? ((cap - hoverWattsCapEst) * efficiency) / (forcePowerFactor * mObj) : 0;
+    // Allow acceleration up to the caster's real power-limited budget (capped at 120 m/s^2) so
+    // purely horizontal rapid-fire recoil (36.36 m/s^2 on Rapid Blaster) cannot overpower a high-wattage telepath,
+    // while keeping the arrival braking curve (arrivalBrakeAccel = 36.0) and elastic P-tracking untouched.
+    const maxHorizCreateAccel = Math.max(36.0, Math.min(120.0, aHorizAvail > 0.05 ? aHorizAvail : 36.0));
 
     const meanPosX = target.position.x - mod.appliedWaveOffsetX;
     const meanPosY = target.position.y - mod.appliedWaveOffsetY;
@@ -734,7 +844,7 @@ export class TelekinesisCapability {
     const groundedDeadzone = Math.max(0.04, (staticSpeed / kpHoriz) * 1.25);
     const inGroundedDeadzone = mod.isGroundedHold && errDist <= groundedDeadzone;
 
-    const vStopSafe = aHorizAvail > 0.05 ? Math.sqrt(2.0 * (0.72 * Math.min(maxHorizCreateAccel, aHorizAvail)) * errDist) : maxMoveSpeed;
+    const vStopSafe = aHorizAvail > 0.05 ? Math.sqrt(2.0 * (0.72 * Math.min(arrivalBrakeAccel, aHorizAvail)) * errDist) : maxMoveSpeed;
     const wantHorizSpeed = (inGroundedDeadzone || errDist <= 0.004) ? 0 : Math.min(maxMoveSpeed, errDist * kpHoriz, vStopSafe);
     const vxWant = (errDist > 1e-6 && wantHorizSpeed > 0) ? (errX / errDist) * wantHorizSpeed : 0;
     const vyWant = (errDist > 1e-6 && wantHorizSpeed > 0) ? (errY / errDist) * wantHorizSpeed : 0;

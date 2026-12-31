@@ -367,7 +367,10 @@ export class HealthModule {
 
     const isOnline = (character as any)._isInOnlineMode === true;
     const isServerEntity = (character as any).isServerEntity === true;
-    if ((isOnline || (character as any).isRemotePlayer) && !isServerEntity) {
+    const isLocalAiBot = character.controllerType === "ai" && character.role === "local_ai";
+    if (isLocalAiBot) {
+      this.isServerAuthoritativeOnly = false;
+    } else if ((isOnline || (character as any).isRemotePlayer) && !isServerEntity) {
       this.isServerAuthoritativeOnly = true;
     } else if (!isOnline && !(character as any).isRemotePlayer) {
       this.isServerAuthoritativeOnly = false;
@@ -389,30 +392,25 @@ export class HealthModule {
         const healRate = this.getMaxHealRate(registry);
         if (healRate > 0) {
           let effectiveHealRate = healRate;
-          if (this.consumesEnergy) {
-            const pool = character.energyPool;
-            if (pool) {
-              // Bio-regeneration power: Power = healRate * (Joules / HP)
-              const joulesPerHp = this.getJoulesPerHp(registry);
-              const rawPowerWatts = healRate * Math.max(0.0001, joulesPerHp);
-              const maxPower = this.maxPowerProp.get(registry);
-              let powerWatts = rawPowerWatts;
-              if (powerWatts > maxPower) {
-                if (!this.allowPartialPower) {
-                  effectiveHealRate = 0;
-                  powerWatts = 0;
-                } else {
-                  powerWatts = maxPower;
-                }
-              }
-              if (powerWatts > 0) {
-                const granted = pool.requestPower(powerWatts, dt, registry, false, "health_regen", this.allowPartialPower);
-                if (granted <= 0) {
-                  effectiveHealRate = 0;
-                } else {
-                  effectiveHealRate = healRate * Math.min(1.0, granted / rawPowerWatts);
-                }
-              }
+          // Bio-regeneration power limit: Power = healRate * (Joules / HP)
+          const joulesPerHp = this.getJoulesPerHp(registry);
+          const rawPowerWatts = healRate * Math.max(0.0001, joulesPerHp);
+          const maxPower = this.maxPowerProp.get(registry);
+          let powerWatts = rawPowerWatts;
+          if (powerWatts > maxPower) {
+            if (!this.allowPartialPower) {
+              effectiveHealRate = 0;
+              powerWatts = 0;
+            } else {
+              powerWatts = maxPower;
+            }
+          }
+          if (powerWatts > 0) {
+            if (this.consumesEnergy && character.energyPool && character.energyPool.enabled) {
+              const granted = character.energyPool.requestPower(powerWatts, dt, registry, false, "health_regen", this.allowPartialPower);
+              effectiveHealRate = granted <= 0 ? 0 : healRate * Math.min(1.0, granted / rawPowerWatts);
+            } else {
+              effectiveHealRate = healRate * Math.min(1.0, powerWatts / rawPowerWatts);
             }
           }
           if (effectiveHealRate > 0) {
@@ -485,7 +483,7 @@ export class HealthModule {
    * Authoritative clearing spawn points (West, East, Southwest, Southeast).
    * Open clearings safely away from arena cover walls.
    */
-  public static readonly RESPAWN_SPAWNS: ReadonlyArray<{ x: number; y: number; z: number }> = [
+  public static readonly DEFAULT_QUARRY_RESPAWN_SPAWNS: ReadonlyArray<{ x: number; y: number; z: number }> = [
     { x: 7.5, y: 7.5, z: 0 },   // Slot 1 (Northwest quadrant)
     { x: 22.5, y: 7.5, z: 0 },  // Slot 2 (Northeast quadrant)
     { x: 7.5, y: 22.5, z: 0 },  // Slot 3 (Southwest quadrant)
@@ -495,6 +493,18 @@ export class HealthModule {
     { x: 7.0, y: 15.0, z: 0 },  // Slot 7 (West midfield clearing)
     { x: 23.0, y: 15.0, z: 0 }, // Slot 8 (East midfield clearing)
   ];
+
+  public static RESPAWN_SPAWNS: ReadonlyArray<{ x: number; y: number; z: number }> =
+    HealthModule.DEFAULT_QUARRY_RESPAWN_SPAWNS;
+
+  public static setActiveRespawnSpawns(spawns: ReadonlyArray<{ x: number; y: number; z?: number }>): void {
+    if (!Array.isArray(spawns) || spawns.length === 0) return;
+    HealthModule.RESPAWN_SPAWNS = spawns.map((sp) => ({
+      x: sp.x,
+      y: sp.y,
+      z: sp.z ?? 0,
+    }));
+  }
 
   /**
    * Deterministically or randomly selects an open clearing spawn location.

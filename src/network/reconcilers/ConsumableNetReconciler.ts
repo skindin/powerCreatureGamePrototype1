@@ -31,6 +31,9 @@ export class ConsumableNetReconciler {
       sObj.remainingEnergyJoules !== undefined &&
       !localObj.consumableModule.unlimited
     ) {
+      if (sObj.totalEnergyJoules !== undefined && sObj.totalEnergyJoules > 0) {
+        localObj.consumableModule.setTotalPayload(sObj.totalEnergyJoules, localObj.properties);
+      }
       if (
         !localObj.consumableModule.initialColliderRadius ||
         localObj.consumableModule.initialColliderRadius <= 0
@@ -52,8 +55,61 @@ export class ConsumableNetReconciler {
         )?.character ||
         null;
 
+      const isBarfBall =
+        localObj.id.startsWith("vomit_glob_") ||
+        (localObj.consumableModule.tag || "").trim().toLowerCase() === "vomit";
+
+      if (isBarfBall) {
+        if (sObj.remainingEnergyJoules <= 0.001) {
+          const eater = controllerChar || (localObj.heldBy as Character) || gameLoop.primaryCharacter!;
+          localObj.consumableModule.finishConsumption(eater, localObj, gameLoop.objects, gameLoop.arena);
+          return true;
+        }
+        const isLocalDepositing = Boolean(
+          isHeldByAnyLocalPlayer &&
+          (controllerChar?.isVomitDepositing || nowMs - ((localObj as any)._lastLocalDepositMs ?? 0) < 550)
+        );
+        const isLocalEating = Boolean(
+          isHeldByAnyLocalPlayer &&
+          ((controllerChar && controllerChar.isUsingItem && controllerChar.canConsumeHeldObject()) ||
+            nowMs - ((localObj as any)._lastLocalConsumeMs ?? 0) < 450)
+        );
+        if (controllerChar && controllerChar.isUsingItem && controllerChar.canConsumeHeldObject() && isHeldByAnyLocalPlayer) {
+          (controllerChar as any)._lastEatTime = nowMs;
+          (localObj as any)._lastLocalConsumeMs = nowMs;
+        }
+
+        const shouldAcceptServer =
+          !isHeldByAnyLocalPlayer ||
+          (!isLocalDepositing && !isLocalEating) ||
+          (isLocalDepositing && sObj.remainingEnergyJoules > currentRemaining + 0.5) ||
+          (isLocalEating && sObj.remainingEnergyJoules < currentRemaining - 0.5);
+
+        if (shouldAcceptServer && !localObj.isInFlight) {
+          localObj.consumableModule.setRemainingPayload(sObj.remainingEnergyJoules, localObj.properties);
+          localObj.consumableModule.isConsumed = false;
+          if (typeof sObj.radius === "number" && sObj.radius > 0.05) {
+            localObj.colliderRadius = sObj.radius;
+            if (localObj.colliderModule) localObj.colliderModule.radius = sObj.radius;
+            const curScale = Math.max(0.25, localObj.consumableModule.getScale(localObj.properties));
+            localObj.consumableModule.initialColliderRadius = sObj.radius / curScale;
+          }
+          if (typeof sObj.mass === "number" && sObj.mass > 0.02) {
+            localObj.mass = sObj.mass;
+            if (localObj.rigidbodyModule) localObj.rigidbodyModule.mass = sObj.mass;
+            const curScale = Math.max(0.25, localObj.consumableModule.getScale(localObj.properties));
+            localObj.consumableModule.initialMass = sObj.mass / (curScale ** 3);
+          }
+          if (sObj.name) {
+            localObj.name = sObj.name;
+          }
+        }
+        return false;
+      }
+
       if (isHeldByAnyLocalPlayer) {
-        // Local holder/grappler/telekineser prediction: enforce monotonic non-increasing depletion
+        // Local holder/grappler/telekineser prediction: enforce monotonic non-increasing depletion while eating,
+        // then reconcile cleanly with the authoritative server once eating stops and settles.
         const isHolderEating = Boolean(
           controllerChar && controllerChar.isUsingItem && controllerChar.canConsumeHeldObject()
         );
@@ -63,17 +119,13 @@ export class ConsumableNetReconciler {
         }
         const timeSinceEating = nowMs - ((controllerChar as any)?._lastEatTime || 0);
         const timeSinceObjConsumed = nowMs - ((localObj as any)._lastLocalConsumeMs || 0);
-        const isRecentlyEating = isHolderEating || timeSinceEating < 1500 || timeSinceObjConsumed < 1500;
-        const hasEverConsumedLocally = (localObj as any)._lastLocalConsumeMs !== undefined;
+        const isRecentlyEating = isHolderEating || timeSinceEating < 450 || timeSinceObjConsumed < 450;
 
-        // Always accept lower authoritative remaining energy; never roll back upwards while actively eating,
-        // during settling, or after local consumption has begun on this finite consumable.
         if (sObj.remainingEnergyJoules < currentRemaining) {
           this.applyEnergyAndScale(localObj, sObj.remainingEnergyJoules);
         } else if (
           !isRecentlyEating &&
-          !hasEverConsumedLocally &&
-          Math.abs(currentRemaining - sObj.remainingEnergyJoules) > 100
+          Math.abs(currentRemaining - sObj.remainingEnergyJoules) > 5
         ) {
           this.applyEnergyAndScale(localObj, sObj.remainingEnergyJoules);
         }
@@ -128,7 +180,7 @@ export class ConsumableNetReconciler {
     ) {
       return;
     }
-    localObj.consumableModule.remainingEnergyJoulesProp.set(remainingJoules, localObj.properties);
+    localObj.consumableModule.setRemainingPayload(remainingJoules, localObj.properties);
     const currentScale = localObj.consumableModule.getScale(localObj.properties);
     const initialRadius =
       localObj.consumableModule.initialColliderRadius || localObj.colliderRadius;

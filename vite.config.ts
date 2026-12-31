@@ -87,7 +87,7 @@ function getCurrentBranch(): string {
     if (gitHead.startsWith('ref: refs/heads/')) {
       return gitHead.replace('ref: refs/heads/', '');
     }
-  } catch {}
+  } catch { }
   return process.env.RAILWAY_GIT_BRANCH || 'dynamic-property-references';
 }
 
@@ -178,8 +178,8 @@ function autoTunnelPlugin(): Plugin {
       console.log(`======================================================\n`);
 
       const payload = JSON.stringify({ active: true, url: 'https://pcg-arena-teal.loca.lt' }, null, 2);
-      try { fs.writeFileSync(path.resolve(__dirname, 'public/tunnel.json'), payload); } catch {}
-      try { fs.writeFileSync(path.resolve(__dirname, 'dist/tunnel.json'), payload); } catch {}
+      try { fs.writeFileSync(path.resolve(__dirname, 'public/tunnel.json'), payload); } catch { }
+      try { fs.writeFileSync(path.resolve(__dirname, 'dist/tunnel.json'), payload); } catch { }
 
       tunnel.on('close', () => {
         tunnelInstance = null;
@@ -204,12 +204,12 @@ function autoTunnelPlugin(): Plugin {
     isClosing = true;
     if (retryTimer) clearTimeout(retryTimer);
     if (tunnelInstance) {
-      try { tunnelInstance.close(); } catch {}
+      try { tunnelInstance.close(); } catch { }
       tunnelInstance = null;
     }
     const payload = JSON.stringify({ active: false, url: 'https://pcg-arena-teal.loca.lt' }, null, 2);
-    try { fs.writeFileSync(path.resolve(__dirname, 'public/tunnel.json'), payload); } catch {}
-    try { fs.writeFileSync(path.resolve(__dirname, 'dist/tunnel.json'), payload); } catch {}
+    try { fs.writeFileSync(path.resolve(__dirname, 'public/tunnel.json'), payload); } catch { }
+    try { fs.writeFileSync(path.resolve(__dirname, 'dist/tunnel.json'), payload); } catch { }
   }
 
   let cachedGitStatus: any = null;
@@ -241,7 +241,7 @@ function autoTunnelPlugin(): Plugin {
         try {
           const aheadRes = await execAsync(`git rev-list --count origin/${branch}..HEAD`, { encoding: 'utf8', timeout: 3000 });
           aheadCount = parseInt(aheadRes.stdout.trim(), 10) || 0;
-        } catch {}
+        } catch { }
 
         let codeModified = false;
         let codeFilesCount = 0;
@@ -250,7 +250,7 @@ function autoTunnelPlugin(): Plugin {
           const codeLines = allRes.stdout.trim().split('\n').filter((l) => l.trim() && !l.includes('worldConfig.json'));
           codeModified = codeLines.length > 0;
           codeFilesCount = codeLines.length;
-        } catch {}
+        } catch { }
 
         cachedGitStatus = {
           branch,
@@ -276,7 +276,7 @@ function autoTunnelPlugin(): Plugin {
       if (fs.existsSync(p)) {
         return JSON.parse(fs.readFileSync(p, 'utf8'));
       }
-    } catch {}
+    } catch { }
     return { timestamp: 0, commit: '' };
   }
 
@@ -285,7 +285,7 @@ function autoTunnelPlugin(): Plugin {
       const p = path.resolve(__dirname, 'dist/.last-sync.json');
       fs.mkdirSync(path.dirname(p), { recursive: true });
       fs.writeFileSync(p, JSON.stringify(info), 'utf8');
-    } catch {}
+    } catch { }
   }
 
   function hasSourceCodeChangedSince(sinceMs: number): boolean {
@@ -342,7 +342,7 @@ function autoTunnelPlugin(): Plugin {
           for (const client of currentRoomManagerInstance.clients?.values?.() || []) {
             try {
               client.ws.close(1001, 'Server restarted with new code snapshot');
-            } catch {}
+            } catch { }
           }
           currentRoomManagerInstance = null;
         }
@@ -359,7 +359,7 @@ function autoTunnelPlugin(): Plugin {
               try {
                 const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
                 currentRoomManagerInstance.reloadWorldConfig?.(cfg);
-              } catch {}
+              } catch { }
             }
             console.log('✅ [Vite] Server running from snapshot server/dist/UniversalRoomManager.js');
           } catch (err: any) {
@@ -385,22 +385,26 @@ function autoTunnelPlugin(): Plugin {
         console.log('🔄 [Vite] Initial snapshot missing. Building baseline snapshot...');
         try {
           if (!fs.existsSync(clientIndex)) {
-            build({ build: { emptyOutDir: false } }).catch(() => {});
+            build({ build: { emptyOutDir: false } }).catch(() => { });
           }
           if (!fs.existsSync(serverBundle)) {
-            build({ build: { ssr: 'src/server/UniversalRoomManager.ts', outDir: 'server/dist', emptyOutDir: false } }).catch(() => {});
+            build({ build: { ssr: 'src/server/UniversalRoomManager.ts', outDir: 'server/dist', emptyOutDir: false } }).catch(() => { });
           }
-        } catch {}
+        } catch { }
       }
 
       if (server.httpServer) {
-        const wss = new WebSocketServer({ noServer: true });
+        const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 
         server.httpServer.on('upgrade', (req: IncomingMessage, socket, head) => {
           try {
             const rawUrl = (req.url || '/').split('?')[0].replace(/\/+$/, '');
             const isWsPath = rawUrl === '/ws' || rawUrl.endsWith('/ws');
             if (isWsPath) {
+              try {
+                (socket as any)?.setNoDelay?.(true);
+                (socket as any)?.setKeepAlive?.(true, 15000);
+              } catch { }
               wss.handleUpgrade(req, socket, head, (ws) => {
                 wss.emit('connection', ws, req);
               });
@@ -415,7 +419,7 @@ function autoTunnelPlugin(): Plugin {
             currentRoomManagerInstance.handleConnection(ws, req);
           } else {
             console.warn('⚠️ [Vite] WS connection before server simulation ready, closing...');
-            try { ws.close(1013, 'Server initializing'); } catch {}
+            try { ws.close(1013, 'Server initializing'); } catch { }
           }
         });
 
@@ -487,11 +491,21 @@ function autoTunnelPlugin(): Plugin {
           parseJsonBody(req).then((delta: any) => {
             const configPath = path.resolve(__dirname, 'src/config/worldConfig.json');
             let currentConfig: any = {};
-            try {
-              if (fs.existsSync(configPath)) {
-                currentConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+            if (fs.existsSync(configPath)) {
+              try {
+                const rawExisting = fs.readFileSync(configPath, 'utf8');
+                if (!rawExisting.trim()) {
+                  throw new Error('Existing worldConfig.json is empty');
+                }
+                currentConfig = JSON.parse(rawExisting);
+              } catch (readErr: any) {
+                console.error('[DevSave] Aborting save to avoid wiping worldConfig.json:', readErr?.message || readErr);
+                res.statusCode = 409;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ error: 'Failed to parse existing worldConfig.json; save aborted to preserve map data.' }));
+                return;
               }
-            } catch {}
+            }
 
             function deepMerge(target: any, source: any): any {
               if (!source || typeof source !== 'object' || Array.isArray(source)) return source;
@@ -512,6 +526,12 @@ function autoTunnelPlugin(): Plugin {
               lastSaved: new Date().toISOString(),
               arena: { ...(currentConfig.arena || {}), ...(delta.arena || {}) },
               globalPhysics: { ...(currentConfig.globalPhysics || {}), ...(delta.globalPhysics || {}) },
+              ...(currentConfig.viewSettings || delta.viewSettings
+                ? { viewSettings: { ...(currentConfig.viewSettings || {}), ...(delta.viewSettings || {}) } }
+                : {}),
+              ...(currentConfig.gamepadStickLerp || delta.gamepadStickLerp
+                ? { gamepadStickLerp: { ...(currentConfig.gamepadStickLerp || {}), ...(delta.gamepadStickLerp || {}) } }
+                : {}),
               player: delta.player ? deepMerge(currentConfig.player || {}, delta.player) : currentConfig.player,
               objects: [...(currentConfig.objects || [])],
               prefabs: delta.prefabs ? [...delta.prefabs] : (currentConfig.prefabs ? [...currentConfig.prefabs] : undefined),
@@ -561,13 +581,15 @@ function autoTunnelPlugin(): Plugin {
             }
 
             const jsonStr = JSON.stringify(updatedConfig, null, 2);
-            fs.writeFileSync(configPath, jsonStr, 'utf8');
+            const tmpConfigPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
+            fs.writeFileSync(tmpConfigPath, jsonStr, 'utf8');
+            fs.renameSync(tmpConfigPath, configPath);
 
             // Keep moduleGraph fresh for future reads without triggering HMR reload
             try {
               const mod = server.moduleGraph.getModuleById(configPath);
               if (mod) server.moduleGraph.invalidateModule(mod);
-            } catch {}
+            } catch { }
 
             // Also keep public/dist in sync if present
             try {
@@ -576,12 +598,12 @@ function autoTunnelPlugin(): Plugin {
                 fs.mkdirSync(path.dirname(distConfigPath), { recursive: true });
                 fs.writeFileSync(distConfigPath, jsonStr, 'utf8');
               }
-            } catch {}
+            } catch { }
 
             // Hot reload UniversalRoomManager in background without triggering dev server SSR re-eval
             getRoomManager().then((UniversalRoomManager) => {
               UniversalRoomManager?.getInstance().reloadWorldConfig?.(updatedConfig);
-            }).catch(() => {});
+            }).catch(() => { });
 
             res.statusCode = 200;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -671,6 +693,93 @@ function autoTunnelPlugin(): Plugin {
           return;
         }
 
+        // Git Discard Data API (Reverts ONLY worldConfig.json and data-only unpushed commits)
+        if (urlPath === '/api/dev/git-discard-data') {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 204;
+            res.end();
+            return;
+          }
+
+          if (isTunnel) {
+            res.statusCode = 403;
+            res.end(JSON.stringify({ error: 'Git discard operations are prohibited via public tunnel' }));
+            return;
+          }
+
+          try {
+            const branch = execSync('git branch --show-current', { encoding: 'utf8', timeout: 2000 }).trim() || 'clean-physics-baseline';
+            let discardedCommits = 0;
+            let aheadCount = 0;
+            let aheadFiles: string[] = [];
+
+            try {
+              aheadCount = parseInt(
+                execSync(`git rev-list --count origin/${branch}..HEAD`, { encoding: 'utf8', timeout: 3000 }).trim(),
+                10
+              ) || 0;
+              if (aheadCount > 0) {
+                const diffOut = execSync(`git diff --name-only origin/${branch}..HEAD`, { encoding: 'utf8', timeout: 3000 }).trim();
+                aheadFiles = diffOut ? diffOut.split('\n').map((s) => s.trim()).filter(Boolean) : [];
+              }
+            } catch { }
+
+            if (aheadCount > 0 && aheadFiles.length === 1 && aheadFiles[0] === 'src/config/worldConfig.json') {
+              execSync(`git reset --soft origin/${branch}`, { encoding: 'utf8', timeout: 4000 });
+              try { execSync('git reset HEAD -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 }); } catch { }
+              execSync('git checkout -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 });
+              discardedCommits = aheadCount;
+            } else {
+              try { execSync('git reset HEAD -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 }); } catch { }
+              execSync('git checkout HEAD -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 });
+            }
+
+            const configPath = path.resolve(__dirname, 'src/config/worldConfig.json');
+            const restoredJson = fs.readFileSync(configPath, 'utf8');
+            const restoredConfig = JSON.parse(restoredJson);
+
+            try {
+              const mod = server.moduleGraph.getModuleById(configPath);
+              if (mod) server.moduleGraph.invalidateModule(mod);
+            } catch { }
+
+            try {
+              const distConfigPath = path.resolve(__dirname, 'dist/config/worldConfig.json');
+              if (fs.existsSync(path.resolve(__dirname, 'dist'))) {
+                fs.mkdirSync(path.dirname(distConfigPath), { recursive: true });
+                fs.writeFileSync(distConfigPath, restoredJson, 'utf8');
+              }
+            } catch { }
+
+            getRoomManager().then((UniversalRoomManager) => {
+              UniversalRoomManager?.getInstance().reloadWorldConfig?.(restoredConfig);
+            }).catch(() => { });
+
+            cachedGitStatus = null;
+            lastGitStatusCheck = 0;
+
+            res.statusCode = 200;
+            res.end(JSON.stringify({
+              success: true,
+              branch,
+              version: restoredConfig?.version,
+              discardedCommits,
+              message: discardedCommits > 0
+                ? `Discarded ${discardedCommits} unpushed data commit(s) and restored worldConfig.json (v${restoredConfig?.version ?? '?'})`
+                : `Restored worldConfig.json (v${restoredConfig?.version ?? '?'}) to HEAD`,
+            }));
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err?.message || String(err) }));
+          }
+          return;
+        }
+
         // Sync & Rebuild API (Verifies tsc, rebuilds dist snapshot, reloads server)
         if (urlPath === '/api/dev/sync-rebuild') {
           res.setHeader('Access-Control-Allow-Origin', '*');
@@ -693,7 +802,7 @@ function autoTunnelPlugin(): Plugin {
           let currentHead = '';
           try {
             currentHead = execSync('git rev-parse --short HEAD', { encoding: 'utf8', timeout: 2000 }).trim();
-          } catch {}
+          } catch { }
 
           // Pre-flight type check to prevent compiling broken code mid-agent-edit
           try {
@@ -724,7 +833,7 @@ function autoTunnelPlugin(): Plugin {
                 fs.mkdirSync(path.dirname(dstCfg), { recursive: true });
                 fs.copyFileSync(srcCfg, dstCfg);
               }
-            } catch {}
+            } catch { }
 
             // Reload server simulation with the new code snapshot
             await loadServerSnapshot(true);

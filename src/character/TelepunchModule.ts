@@ -14,9 +14,11 @@ export interface TelepunchModuleOptions {
   maxPower?: number;
   frequency?: number;
   damageMultiplier?: number;
+  kickbackMultiplier?: number;
   verticalLayerSpan?: number;
   requireEmptyHanded?: boolean;
   deflectBullets?: boolean;
+  consumesEnergy?: boolean;
   allowPartialPower?: boolean;
 }
 
@@ -95,6 +97,8 @@ export class TelepunchModule {
   public frequencyProp: DynamicProperty;
   /** Shock damage scale relative to a standard physical punch */
   public damageMultiplierProp: DynamicProperty;
+  /** Recoil kickback multiplier applied to the caster opposite the wave direction (0 = none, 1 = full impulse) */
+  public kickbackMultiplierProp: DynamicProperty;
 
   /** Layer reach above & below caster elevation (1 = current + 1 above + 1 below = 3 layers) */
   public verticalLayerSpan: number = 1;
@@ -102,6 +106,8 @@ export class TelepunchModule {
   public requireEmptyHanded: boolean = true;
   /** When enabled, active bullets intersected by the radiating wave are deflected outward */
   public deflectBullets: boolean = true;
+  /** Whether Telepunch consumes energy from EnergyPool */
+  public consumesEnergy: boolean = true;
   /** Allow firing at reduced force when energy/stamina is partially constrained */
   public allowPartialPower: boolean = true;
 
@@ -120,6 +126,7 @@ export class TelepunchModule {
     }
     if (options?.requireEmptyHanded !== undefined) this.requireEmptyHanded = options.requireEmptyHanded;
     if (options?.deflectBullets !== undefined) this.deflectBullets = options.deflectBullets;
+    if (options?.consumesEnergy !== undefined) this.consumesEnergy = options.consumesEnergy;
     if (options?.allowPartialPower !== undefined) this.allowPartialPower = options.allowPartialPower;
 
     this.startOffsetProp = new DynamicProperty(options?.startOffset ?? 0.75);
@@ -130,6 +137,7 @@ export class TelepunchModule {
     this.maxPowerProp = new DynamicProperty(options?.maxPower ?? 900.0);
     this.frequencyProp = new DynamicProperty(options?.frequency ?? 2.0);
     this.damageMultiplierProp = new DynamicProperty(options?.damageMultiplier ?? 0.45);
+    this.kickbackMultiplierProp = new DynamicProperty(options?.kickbackMultiplier ?? 0.45);
   }
 
   public registerProperties(registry: ObjectPropertiesRegistry): void {
@@ -141,6 +149,7 @@ export class TelepunchModule {
     registry.add("telepunchMaxPower", this.maxPowerProp.literalValue);
     registry.add("telepunchFrequency", this.frequencyProp.literalValue);
     registry.add("telepunchDamageMultiplier", this.damageMultiplierProp.literalValue);
+    registry.add("telepunchKickbackMultiplier", this.kickbackMultiplierProp.literalValue);
   }
 
   public getStartOffset(registry?: ObjectPropertiesRegistry): number {
@@ -173,6 +182,10 @@ export class TelepunchModule {
 
   public getDamageMultiplier(registry?: ObjectPropertiesRegistry): number {
     return Math.max(0, Math.min(3.0, this.damageMultiplierProp.get(registry)));
+  }
+
+  public getKickbackMultiplier(registry?: ObjectPropertiesRegistry): number {
+    return Math.max(0, Math.min(3.0, this.kickbackMultiplierProp.get(registry)));
   }
 
   /**
@@ -271,14 +284,15 @@ export class TelepunchModule {
     }
 
     // Burst metabolic energy check & payment
-    let effectiveForce = impactForce;
-    const pool = caster.energyPool;
-    if (!isVisualOnly && pool && pool.enabled) {
-      const muscleEff = Math.max(0.01, pool.getMuscleEfficiency(reg));
-      const burstMechanicalWork = Math.max(5.0, (0.5 * maxPower) / freq);
-      const rawDemandedJoules = burstMechanicalWork / muscleEff;
-      const demandedJoules = Math.min(rawDemandedJoules, Math.max(0, maxPower));
+    const muscleEff = Math.max(0.01, caster.energyPool ? caster.energyPool.getMuscleEfficiency(reg) : (reg?.get("muscleEfficiency") ?? 0.25));
+    const burstMechanicalWork = Math.max(5.0, (0.5 * maxPower) / freq);
+    const rawDemandedJoules = burstMechanicalWork / muscleEff;
+    const demandedJoules = Math.min(rawDemandedJoules, Math.max(0, maxPower));
+    const capRatio = demandedJoules > 0 ? Math.min(1.0, demandedJoules / Math.max(1.0, burstMechanicalWork)) : 1.0;
 
+    let effectiveForce = impactForce * Math.max(0.25, capRatio);
+    const pool = caster.energyPool;
+    if (!isVisualOnly && this.consumesEnergy && pool && pool.enabled) {
       if (pool.isExhausted) {
         pool.notifyInsufficientEnergy({
           abilityId: "telepunch",
@@ -298,7 +312,6 @@ export class TelepunchModule {
       if (!burstRes.granted || burstRes.fraction <= 0.001) {
         return null;
       }
-      const capRatio = demandedJoules > 0 ? Math.min(1.0, demandedJoules / Math.max(1.0, burstMechanicalWork)) : 1.0;
       effectiveForce = impactForce * burstRes.fraction * Math.max(0.25, capRatio);
     }
 
@@ -358,6 +371,19 @@ export class TelepunchModule {
 
     if (!isVisualOnly) {
       this.lastFireTime = now;
+      // Apply physical kickback recoil impulse opposite the wave launch direction
+      const kickbackMult = this.getKickbackMultiplier(reg);
+      if (kickbackMult > 0.001 && !caster.isImmovable) {
+        const contactDt = 0.05;
+        const recoilImpulse = effectiveForce * contactDt * kickbackMult;
+        const casterMass = Math.max(0.2, caster.mass);
+        const recoilDv = recoilImpulse / casterMass;
+        caster.velocity.x -= uX * recoilDv;
+        caster.velocity.y -= uY * recoilDv;
+        if (typeof (caster as any).wakeUp === "function") {
+          (caster as any).wakeUp();
+        }
+      }
     }
     this.lastVisualTime = now;
     this.lastVisualDir = { x: uX, y: uY };
@@ -379,9 +405,11 @@ export class TelepunchModule {
       maxPower: this.maxPowerProp.get(registry),
       frequency: this.frequencyProp.get(registry),
       damageMultiplier: this.damageMultiplierProp.get(registry),
+      kickbackMultiplier: this.kickbackMultiplierProp.get(registry),
       verticalLayerSpan: this.verticalLayerSpan,
       requireEmptyHanded: this.requireEmptyHanded,
       deflectBullets: this.deflectBullets,
+      consumesEnergy: this.consumesEnergy,
       allowPartialPower: this.allowPartialPower,
     };
   }

@@ -24,7 +24,7 @@ export function registerViewportLayoutGameLoop(gameLoop: GameLoop): void {
 /**
  * Computes the pixel rectangle inside `.canvas-wrapper` corresponding to `playerId`'s viewport.
  * Matches `Renderer.renderSplitScreen` and `EnergyHud.update` slot assignments 1-to-1:
- * - 1 player (or online mode): full canvas
+ * - 1 player: full canvas
  * - 2 players: left half (slot 0) / right half (slot 1)
  * - 3-4 players: 2x2 quadrants (0=TL, 1=TR, 2=BL, 3=BR)
  *
@@ -70,11 +70,6 @@ export function getPlayerViewportRect(
     return fullRect;
   }
 
-  // Online mode renders a single full-screen viewport for the local client.
-  if (pm.isOnlineMode) {
-    return fullRect;
-  }
-
   const activeEntries = Array.from(pm.players.values()).sort(
     (a, b) => a.playerNumber - b.playerNumber
   );
@@ -84,9 +79,6 @@ export function getPlayerViewportRect(
 
   if (playerId) {
     slotIndex = activeEntries.findIndex((p) => p.id === playerId);
-    if (slotIndex === -1 && fallbackPlayerNumber && fallbackPlayerNumber >= 1) {
-      slotIndex = activeEntries.findIndex((p) => p.playerNumber === fallbackPlayerNumber);
-    }
   } else if (fallbackPlayerNumber && fallbackPlayerNumber >= 1) {
     slotIndex = activeEntries.findIndex((p) => p.playerNumber === fallbackPlayerNumber);
   }
@@ -96,8 +88,9 @@ export function getPlayerViewportRect(
     if (activeEntries.length === 0) {
       return fullRect;
     }
-    const assignedSlot =
-      fallbackPlayerNumber && fallbackPlayerNumber >= 1
+    const assignedSlot = pm.isOnlineMode
+      ? Math.min(3, activeEntries.length)
+      : fallbackPlayerNumber && fallbackPlayerNumber >= 1
         ? Math.min(3, Math.max(activeEntries.length, fallbackPlayerNumber - 1))
         : Math.min(3, activeEntries.length);
     slotIndex = assignedSlot;

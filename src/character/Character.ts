@@ -15,6 +15,7 @@ import { EnergyPool } from "./EnergyPool.js";
 import { ConsumeModule } from "./ConsumeModule.js";
 import { LaserModule } from "./LaserModule.js";
 import { MeleeModule, type MeleeHitResult, type MeleeExecuteOptions } from "./MeleeModule.js";
+import { SlamModule, type SlamHitResult } from "./SlamModule.js";
 import { LocomotionCapability } from "./capabilities/LocomotionCapability.js";
 import { ClimbingCapability } from "./capabilities/ClimbingCapability.js";
 import { JumpCapability } from "./capabilities/JumpCapability.js";
@@ -22,6 +23,7 @@ import { HealthRegenCapability } from "./capabilities/HealthRegenCapability.js";
 import { ThrowCapability } from "./capabilities/ThrowCapability.js";
 import { LaserCapability } from "./capabilities/LaserCapability.js";
 import { MeleeCapability } from "./capabilities/MeleeCapability.js";
+import { SlamCapability } from "./capabilities/SlamCapability.js";
 import { RollMovementModule } from "./RollMovementModule.js";
 import { RollMovementCapability } from "./capabilities/RollMovementCapability.js";
 import { LocomotionStanceModule, type LocomotionMode } from "./LocomotionStanceModule.js";
@@ -33,6 +35,7 @@ import { GrappleModule } from "./GrappleModule.js";
 import { GrappleCapability } from "./capabilities/GrappleCapability.js";
 import { FlightModule } from "./FlightModule.js";
 import { FlightCapability } from "./capabilities/FlightCapability.js";
+import type { SelfThrowPreview, SelfThrowResult } from "./capabilities/FlightCapability.js";
 import { TelekinesisModule } from "./TelekinesisModule.js";
 import { TelekinesisCapability } from "./capabilities/TelekinesisCapability.js";
 import { TelepunchModule, type ActiveTelepunchWave } from "./TelepunchModule.js";
@@ -47,6 +50,19 @@ import { isReservedOrArchetypeName } from "../engine/PlayerNamePolicy.js";
 export type CharacterControllerType = "local" | "ai" | "remote" | "none";
 export type { CharacterRole };
 
+export interface AutoBarfPreviewSpec {
+  targetEnergy: number;
+  globRadius: number;
+  globMass: number;
+  hasGravity: boolean;
+  hasVerticalVelocity: boolean;
+  hasVerticalPosition: boolean;
+  visualShape: "circle" | "box";
+  restitution: number;
+  verticalBounce: boolean;
+  groundDecel: number;
+}
+
 export interface AnticipatedModifier {
   id: string;
   abilityId: string;
@@ -56,6 +72,17 @@ export interface AnticipatedModifier {
   isBurst: boolean;
   isPositive?: boolean;
   order?: number;
+}
+
+export interface RollTriggerGaugeState {
+  active: boolean;
+  angle: number;
+  pullValue: number;
+  deadzone: number;
+  highAccelEnabled: boolean;
+  threshold: number;
+  isDriving: boolean;
+  isHighAccel: boolean;
 }
 
 export class Character extends GameObject {
@@ -274,6 +301,7 @@ export class Character extends GameObject {
   public isLaserAiming: boolean = false;
   public isLaserFiring: boolean = false;
   public laserAimTarget: { x: number; y: number } | null = null;
+  public laserAimDir: { x: number; y: number } | null = null;
   public laserCandidateEntities?: GameObject[];
   public laserPowerFraction: number = 1.0;
 
@@ -295,8 +323,19 @@ export class Character extends GameObject {
   public telepunchBulletManager?: BulletManager | null = null;
   public onTelepunchExecuted?: (wave: ActiveTelepunchWave) => void;
 
+  // Ground Slam (airborne falling shockwave) module & per-tick arming state
+  public slamModule: SlamModule | null = null;
+  public isSlamHeld: boolean = false;
+  public isSlamArmed: boolean = false;
+  public slamPeakDownwardSpeed: number = 0;
+  public onSlamExecuted?: (result: SlamHitResult) => void;
+
   // Rolling creature drive capability & braking state
   public rollMovementModule: RollMovementModule | null = null;
+  public rollTriggerGauge: RollTriggerGaugeState | null = null;
+  public rollSteerDirection: Vector2D | null = null;
+  public rollStickDirection: Vector2D | null = null;
+  public showRollTrajectory: boolean = false;
   public isBraking: boolean = false;
   public isDying: boolean = false;
 
@@ -306,18 +345,32 @@ export class Character extends GameObject {
   public zeroEnergyDeathModule: ZeroEnergyDeathModule | null = null;
   public isVomitAiming: boolean = false;
   public isVomitRequested: boolean = false;
+  public isVomitDepositing: boolean = false;
+  public vomitDepositRateWatts: number = 3500;
+  public vomitDepositTargetCapEnergy: number | null = null;
+  public autoBarfTargetEnergy: number | null = null;
+  public isAutoBarfPreview: boolean = false;
+  public autoBarfPreviewSpec: AutoBarfPreviewSpec | null = null;
+  public throwStyleMode: "precise" | "power" | null = null;
+  public isPowerThrowCharging: boolean = false;
+  public powerThrowChargeStartTime: number | null = null;
+  public powerThrowChargeProgress: number = 0;
+  public powerThrowAimAngle: number | null = null;
   public flightModule: FlightModule | null = null;
   public isFlightAscendHeld: boolean = false;
   public isFlightDescendHeld: boolean = false;
   public hasFlightControlBlock: boolean = false;
   public flightAltitudeMode: "manual" | "fixedSurfaceOffset" = "manual";
   public flightCoastHeight: number = 1.5;
+  public activeDashPreview: SelfThrowPreview | null = null;
   public get hasFlight(): boolean {
     return Boolean(this.flightModule && this.flightModule.enabled);
   }
   public visualSpriteRadius?: number = 0.4;
   public onSpawnWorldObject?: (obj: GameObject) => void;
   public onVomitExecuted?: (glob: GameObject, expelledEnergy: number) => void;
+  public onBarfBallCreated?: (glob: GameObject, initialEnergy: number, rateWatts: number) => void;
+  public onSelfThrowExecuted?: (result: SelfThrowResult) => void;
   public onZeroEnergyDeath?: () => void;
   public onRespawnPrefabSelected?: (prefabId: string, respawnPos?: { x: number; y: number; z: number }) => void;
 
@@ -381,6 +434,28 @@ export class Character extends GameObject {
       if (this.rollModule) {
         this.rollModule.enabled = true;
       }
+      if (val === "roll" && this.rollMovementModule && !this.isBraking) {
+        if (this.rollModule) {
+          const freeResistance = this.rollMovementModule.freeRollResistanceProp.get(this.properties);
+          if (Math.abs(this.rollModule.rollResistanceProp.get(this.properties) - freeResistance) > 1e-6) {
+            this.rollModule.rollResistanceProp.set(freeResistance, this.properties);
+          }
+          this.properties?.set("rollResistance", freeResistance);
+        }
+        RollMovementCapability.applyBounceMod(this, this.rollMovementModule.rollBounceProp.get(this.properties));
+      }
+    } else if (this.rollMovementModule) {
+      RollMovementCapability.applyBounceMod(this, this.rollMovementModule.brakeBounceProp.get(this.properties));
+    }
+  }
+
+  public enterWalkModeFromNoRollEnergy(): void {
+    this._internalLocomotionMode = "walk";
+    if (this.locomotionStanceModule) {
+      this.locomotionStanceModule.setMode("walk", { fromNoRollEnergy: true });
+    }
+    if (this.rollMovementModule) {
+      RollMovementCapability.applyBounceMod(this, this.rollMovementModule.brakeBounceProp.get(this.properties));
     }
   }
 
@@ -397,6 +472,18 @@ export class Character extends GameObject {
         if (this.rollModule) {
           this.rollModule.enabled = true;
         }
+        if (mode === "roll" && this.rollMovementModule && !this.isBraking) {
+          if (this.rollModule) {
+            const freeResistance = this.rollMovementModule.freeRollResistanceProp.get(this.properties);
+            if (Math.abs(this.rollModule.rollResistanceProp.get(this.properties) - freeResistance) > 1e-6) {
+              this.rollModule.rollResistanceProp.set(freeResistance, this.properties);
+            }
+            this.properties?.set("rollResistance", freeResistance);
+          }
+          RollMovementCapability.applyBounceMod(this, this.rollMovementModule.rollBounceProp.get(this.properties));
+        }
+      } else if (this.rollMovementModule) {
+        RollMovementCapability.applyBounceMod(this, this.rollMovementModule.brakeBounceProp.get(this.properties));
       }
       return mode;
     }
@@ -429,6 +516,9 @@ export class Character extends GameObject {
 
     const vomitMod = VomitCapability.getAnticipatedModifier(this);
     if (vomitMod) list.push(vomitMod);
+
+    const flightDashMod = FlightCapability.getAnticipatedModifier(this);
+    if (flightDashMod) list.push(flightDashMod);
 
     return list;
   }
@@ -543,6 +633,7 @@ export class Character extends GameObject {
     if (this.grappleModule && this.grappleModule.enabled) {
       this.grappledTarget = obj;
       (obj as any).grappledBy = this;
+      (this as any)._grappleAttachedAtMs = performance.now();
     }
   }
 
@@ -560,6 +651,7 @@ export class Character extends GameObject {
     GrappleCapability.releaseGrapple(this);
     this.heldObject = obj;
     if (this.heldObject !== obj) return;
+    (this as any)._heldAttachedAtMs = performance.now();
     obj.isHeld = true;
     obj.heldBy = this;
     obj.velocity.x = 0;
@@ -860,6 +952,14 @@ export class Character extends GameObject {
 
     this.isLaserAiming = false;
     this.isLaserFiring = false;
+    this.laserAimDir = null;
+    (this as any)._lockedLaserAimAngle = null;
+    (this as any)._lockedThrowAimAngle = null;
+    (this as any)._lockedGunAimAngle = null;
+    (this as any)._activeGunAimAngle = null;
+    (this as any).isHoldingGunFire = false;
+    this.rollStickDirection = null;
+    this.showRollTrajectory = false;
     this.isTelepunchRequested = false;
     this.telepunchAimDir = null;
     if (this.telepunchModule) {
@@ -867,6 +967,18 @@ export class Character extends GameObject {
     }
     this.isVomitAiming = false;
     this.isVomitRequested = false;
+    this.isVomitDepositing = false;
+    this.vomitDepositTargetCapEnergy = null;
+    (this as any)._isAutoBarfActive = false;
+    this.isAutoBarfPreview = false;
+    this.autoBarfPreviewSpec = null;
+    (this as any).isTkRawAimLocked = false;
+    (this as any)._tkRawAimAwaitingStickRecenter = false;
+    (this as any)._wasTkRawAimSession = false;
+    this.isPowerThrowCharging = false;
+    this.powerThrowChargeStartTime = null;
+    this.powerThrowChargeProgress = 0;
+    this.powerThrowAimAngle = null;
     this.activeTrajectory = null;
     (this as any)._prevSteerCursorActive = false;
     (this as any)._throwRequiresFreshPress = false;
@@ -884,8 +996,18 @@ export class Character extends GameObject {
       this.flightModule.appliedWaveOffsetZ = 0;
     }
     if (this.locomotionStanceModule) {
+      if (
+        this.locomotionStanceModule.autoEnteredWalkFromNoEnergy &&
+        this.locomotionStanceModule.supportedModes.includes("roll")
+      ) {
+        this.locomotionStanceModule.setMode("roll");
+        this._internalLocomotionMode = "roll";
+      }
       this.locomotionStanceModule.isRollDisabledByWalkStance = false;
       this.locomotionStanceModule.isAutoBrakingFromRoll = false;
+      this.locomotionStanceModule.autoEnteredWalkFromNoEnergy = false;
+      this.locomotionStanceModule.hasAutoWalkedThisDepletion = false;
+      this.locomotionStanceModule.awaitMoveReleaseBeforeAutoWalk = false;
     }
   }
 
@@ -898,9 +1020,53 @@ export class Character extends GameObject {
     isAimingInput: boolean,
     aimTargetPos: Vector2D | null,
     movementInput?: Vector2D,
-    hasAuthoredFacingAngle = false
+    hasAuthoredFacingAngle = false,
+    visualAltitudeScale = 0.5
   ): void {
     if (this.telekineticTarget) {
+      const isTkGunAiming = Boolean(
+        !(this as any).isTkRawAimLocked &&
+        this.telekineticTarget.gunModule?.enabled &&
+        ((this as any).isHoldingTkGunFire || (this as any).isHoldingGunFire || (this as any).isFiringWeapon || this.isTelekineticObjectControl) &&
+        !(this.isChargingThrow || this.isHoldingThrowRelease || this.isAimingWallClear || this.isTriggerPullThrowing || this.isPowerThrowCharging)
+      );
+      const isTkThrowAiming = Boolean(
+        !(this as any).isTkRawAimLocked &&
+        !isTkGunAiming &&
+        (this.isAimingTrajectory ||
+          this.isChargingThrow ||
+          this.isHoldingThrowRelease ||
+          this.isAimingWallClear ||
+          this.isTriggerPullThrowing ||
+          this.isPowerThrowCharging ||
+          this.isTelekineticObjectControl)
+      );
+      if (isTkGunAiming || isTkThrowAiming) {
+        if (hasAuthoredFacingAngle) {
+          return;
+        }
+        if (isTkGunAiming && typeof (this.telekineticTarget as any).facingAngle === "number") {
+          this.facingAngle = (this.telekineticTarget as any).facingAngle;
+          return;
+        }
+        if (isTkThrowAiming && this.throwStyleMode === "power" && this.powerThrowAimAngle !== null) {
+          this.facingAngle = this.powerThrowAimAngle;
+          return;
+        }
+        if (aimTargetPos) {
+          const dx = aimTargetPos.x - this.telekineticTarget.position.x;
+          const dy = aimTargetPos.y - (this.telekineticTarget.position.y - (this.telekineticTarget.position.z ?? 0) * visualAltitudeScale);
+          if (Math.hypot(dx, dy) > 0.05) {
+            this.facingAngle = Math.atan2(dy, dx);
+            return;
+          }
+        }
+      }
+      if (movementInput && Math.hypot(movementInput.x, movementInput.y) > 0.05) {
+        this.lastMovementInputAngle = Math.atan2(movementInput.y, movementInput.x);
+        this.facingAngle = this.lastMovementInputAngle;
+        return;
+      }
       const tkDx = this.telekineticTarget.position.x - this.position.x;
       const tkDy = this.telekineticTarget.position.y - this.position.y;
       if (Math.hypot(tkDx, tkDy) > 0.05) {
@@ -909,7 +1075,7 @@ export class Character extends GameObject {
       }
     }
 
-    if (this.hasFlight && !this.isLaserAiming && !this.isLaserFiring && !(this as any).isFiringWeapon) {
+    if (this.hasFlight && !this.isLaserAiming && !this.isLaserFiring && !(this as any).isFiringWeapon && !(this as any).isHoldingGunFire) {
       if (movementInput && Math.hypot(movementInput.x, movementInput.y) > 0.05) {
         this.lastMovementInputAngle = Math.atan2(movementInput.y, movementInput.x);
         this.facingAngle = this.lastMovementInputAngle;
@@ -922,12 +1088,18 @@ export class Character extends GameObject {
     }
 
     if (hasAuthoredFacingAngle || this.isSteeringCursor) return;
-    if ((this.isLaserAiming || this.isLaserFiring) && this.laserAimTarget) {
-      const dx = this.laserAimTarget.x - this.position.x;
-      const dy = this.laserAimTarget.y - this.position.y;
-      if (Math.hypot(dx, dy) > 0.05) {
-        this.facingAngle = Math.atan2(dy, dx);
+    if (this.isLaserAiming || this.isLaserFiring) {
+      if (this.laserAimDir && Math.hypot(this.laserAimDir.x, this.laserAimDir.y) > 0.05) {
+        this.facingAngle = Math.atan2(this.laserAimDir.y, this.laserAimDir.x);
         return;
+      }
+      if (this.laserAimTarget) {
+        const dx = this.laserAimTarget.x - this.position.x;
+        const dy = (this.laserAimTarget.y + (this.position.z ?? 0) * visualAltitudeScale) - this.position.y;
+        if (Math.hypot(dx, dy) > 0.05) {
+          this.facingAngle = Math.atan2(dy, dx);
+          return;
+        }
       }
     }
 
@@ -974,6 +1146,7 @@ export class Character extends GameObject {
       this.verticalVelocity = 0;
       this.isLaserAiming = false;
       this.isLaserFiring = false;
+      this.laserAimDir = null;
       if (this.laserModule) {
         this.laserModule.isAiming = false;
         this.laserModule.isFiring = false;
@@ -1025,6 +1198,7 @@ export class Character extends GameObject {
       if (this.energyPool && this.energyPool.enabled) {
         this.energyPool.update(dt, this.properties);
       }
+      RollMovementCapability.checkAutoReenterRoll(this, dt);
 
       ThrowCapability.syncHeldObjectTransform(this, arena);
 
@@ -1045,6 +1219,7 @@ export class Character extends GameObject {
     }
 
     // Phase 1: Pre-register active ability demands for proportional power rationing
+    RollMovementCapability.updateAutoWalkStance(this, movementInput, dt);
     const mode = this.locomotionMode;
     let canWalk = false;
     if (mode === "walk") {
@@ -1087,10 +1262,15 @@ export class Character extends GameObject {
     if (canFly) {
       FlightCapability.actuate(this, movementInput, flightVertIntent, dt, arena);
     } else if (this.flightModule) {
+      if (this.flightModule.appliedWaveVz !== 0) {
+        this.verticalVelocity -= this.flightModule.appliedWaveVz;
+      }
       this.flightModule.isActivelyFlying = false;
       this.flightModule.appliedWaveVx = 0;
       this.flightModule.appliedWaveVy = 0;
       this.flightModule.appliedWaveVz = 0;
+      this.flightModule.appliedWaveOffsetZ = 0;
+      this.flightModule.oscillationPhase = 0;
     }
 
     const canJump = !canFly && JumpCapability.canJump(this);
@@ -1134,9 +1314,11 @@ export class Character extends GameObject {
         this.rollMovementModule.isRolling = false;
         this.rollMovementModule.isBraking = false;
         const freeResistance = this.rollMovementModule.freeRollResistanceProp.get(this.properties);
-        this.rollModule.rollResistanceProp.literalValue = freeResistance;
-        this.rollModule.rollResistanceProp.set(freeResistance, this.properties);
+        if (Math.abs(this.rollModule.rollResistanceProp.get(this.properties) - freeResistance) > 1e-6) {
+          this.rollModule.rollResistanceProp.set(freeResistance, this.properties);
+        }
         this.properties?.set("rollResistance", freeResistance);
+        RollMovementCapability.applyBounceMod(this, this.rollMovementModule.rollBounceProp.get(this.properties));
       } else {
         this.isBraking = true;
         RollMovementCapability.actuate(this, { x: 0, y: 0 }, true, false, dt, arena);
@@ -1157,16 +1339,34 @@ export class Character extends GameObject {
     } else if (this.isVomitAiming) {
       this.activeTrajectory = null;
     }
+    if (this.isVomitDepositing && this.vomitModule && this.vomitModule.enabled) {
+      VomitCapability.depositIntoMouth(this, dt, this.vomitDepositRateWatts, entities, arena, this.vomitDepositTargetCapEnergy);
+    }
     if (this.isVomitRequested && this.vomitModule && this.vomitModule.enabled) {
       this.vomit(entities, arena);
       this.isVomitRequested = false;
+      this.isVomitDepositing = false;
+      this.vomitDepositTargetCapEnergy = null;
+      (this as any)._isAutoBarfActive = false;
+      this.isAutoBarfPreview = false;
+      this.autoBarfPreviewSpec = null;
+      this.isPowerThrowCharging = false;
+      this.powerThrowChargeStartTime = null;
+      this.powerThrowChargeProgress = 0;
+      this.powerThrowAimAngle = null;
       if (!this.isVomitAiming) {
         this.activeTrajectory = null;
       }
     }
 
+    // Capture pre-touchdown airborne falling state & downward speed for Ground Slam before landing zeroes vz
+    SlamCapability.prePhysicsTick(this, arena);
+
     // Base physics & collisions
     this.updatePosition(dt, arena);
+
+    // Ground Slam shockwave trigger on touchdown
+    SlamCapability.actuate(this, arena, entities);
 
     // Health regeneration & death check
     HealthRegenCapability.actuate(this, dt, arena);
@@ -1178,7 +1378,9 @@ export class Character extends GameObject {
 
     // Combat abilities (Laser, Melee & Telepunch)
     LaserCapability.actuate(this, dt, arena);
-    MeleeCapability.actuate(this, arena);
+    if (!this.isSlamArmed && !this.isSlamHeld && !(this as any)._slamJustExecutedSuppressMelee) {
+      MeleeCapability.actuate(this, arena);
+    }
     TelepunchCapability.actuate(this, dt, entities ?? arena.entities, arena, this.telepunchBulletManager ?? null, performance.now());
 
     // Grapple tether & leash physics
@@ -1188,6 +1390,7 @@ export class Character extends GameObject {
     if (this.energyPool && this.energyPool.enabled) {
       this.energyPool.update(dt, this.properties);
     }
+    RollMovementCapability.checkAutoReenterRoll(this, dt);
 
     if (ZeroEnergyDeathCapability.tick(this, arena)) {
       return;
@@ -1213,7 +1416,13 @@ export class Character extends GameObject {
     const canAimThrow = Boolean(isAimingInput || this.isAimingTrajectory);
     const targetFacePos = (canAimThrow && lockedAimPos) ? lockedAimPos : aimTargetPos;
 
-    this.updateFacingDirection(isAimingInput || this.isVomitAiming, targetFacePos, movementInput, hasAuthoredFacingAngle);
+    this.updateFacingDirection(
+      isAimingInput || this.isVomitAiming,
+      targetFacePos,
+      movementInput,
+      hasAuthoredFacingAngle,
+      arena.visualAltitudeScale ?? 0.5
+    );
     ThrowCapability.syncHeldObjectTransform(this, arena);
 
     // Trajectory preview update
@@ -1227,6 +1436,14 @@ export class Character extends GameObject {
       this.aimTarget = aimTargetPos;
       GrappleCapability.updateShoveTrajectoryPreview(this, arena, aimTargetPos);
     } else {
+      this.autoBarfPreviewSpec = (
+        this.isAutoBarfPreview &&
+        !this.heldObject &&
+        !this.grappledTarget &&
+        !this.telekineticTarget
+      )
+        ? VomitCapability.getAutoBarfPreviewSpec(this, arena)
+        : null;
       ThrowCapability.updateTrajectoryPreview(
         this,
         isAimingInput,
@@ -1269,6 +1486,22 @@ export class Character extends GameObject {
     if (this.energyGrowthModule && this.energyGrowthModule.enabled) {
       this.energyGrowthModule.applyStartingScaleToEnergyPool(this);
       EnergyGrowthCapability.tick(this);
+    }
+
+    if (this.slamModule) {
+      this.slamModule.lastVisualSlamTime = 0;
+      this.isSlamArmed = false;
+      this.slamPeakDownwardSpeed = 0;
+    }
+    if (this.telepunchModule) {
+      this.telepunchModule.lastVisualTime = -9999;
+      this.telepunchModule.activeWaves = [];
+    }
+    if (this.meleeModule) {
+      this.meleeModule.lastVisualPunchTime = 0;
+    }
+    if (this.flightModule) {
+      this.flightModule.lastVisualDashTime = 0;
     }
   }
 
@@ -1324,6 +1557,15 @@ export class Character extends GameObject {
     (this as any)._pendingConsumeTargetId = null;
     (this as any)._isConsumeToggledOn = false;
     (this as any)._toggledConsumeItemId = null;
+    (this as any)._consumePressDownTime = null;
+    (this as any)._consumePressStartedWhileEating = false;
+    (this as any)._consumePressPromotedToHold = false;
+    (this as any)._consumeHoldSessionActive = false;
+    (this as any)._consumePressTriggeredGrab = false;
+    (this as any)._consumePressStartedWithFoodInHand = false;
+    (this as any)._consumePressInitialItemId = null;
+    (this as any)._consumePressHadPreviousItem = false;
+    (this as any)._consumePendingGrabSentAt = 0;
   }
 
   /**
@@ -1340,13 +1582,36 @@ export class Character extends GameObject {
     this.resetTransientControlState();
     this.isLaserAiming = false;
     this.isLaserFiring = false;
+    this.laserAimDir = null;
+    (this as any)._lockedLaserAimAngle = null;
+    (this as any)._lockedThrowAimAngle = null;
+    (this as any)._lockedGunAimAngle = null;
+    (this as any)._activeGunAimAngle = null;
+    (this as any).isHoldingGunFire = false;
+    this.autoBarfTargetEnergy = null;
+    this.vomitDepositTargetCapEnergy = null;
+    (this as any)._isAutoBarfActive = false;
+    this.isAutoBarfPreview = false;
+    this.autoBarfPreviewSpec = null;
+    (this as any).isTkRawAimLocked = false;
+    (this as any)._tkRawAimAwaitingStickRecenter = false;
+    (this as any)._wasTkRawAimSession = false;
+    this.rollStickDirection = null;
+    this.showRollTrajectory = false;
     if (this.laserModule) {
       this.laserModule.isAiming = false;
       this.laserModule.isFiring = false;
     }
     if (this.flightModule) {
       this.flightModule.isActivelyFlying = false;
+      this.flightModule.isAimingDash = false;
+      this.flightModule.isDashBallistic = false;
     }
+    this.activeDashPreview = null;
+    this.rollTriggerGauge = null;
+    this.rollSteerDirection = null;
+    this.rollStickDirection = null;
+    this.showRollTrajectory = false;
     this.hasDiedAwaitingNewPickup = true;
     this.velocity = { x: 0, y: 0 };
     this.verticalVelocity = 0;
@@ -1407,6 +1672,15 @@ export class Character extends GameObject {
       (this as any).isAwaitingCharacterSelect = true;
       (this as any).isAwaitingRespawn = true;
       (this as any).awaitingServerSpawnConfirm = true;
+      if (!(this as any)._isInOnlineMode && typeof window !== "undefined") {
+        const killerId = this.healthModule?.lethalAttackerId ?? null;
+        window.dispatchEvent(
+          new CustomEvent("local-character-death", {
+            detail: { victim: this, killerId },
+          })
+        );
+        this.healthModule?.clearAttackerState();
+      }
       if (this.healthModule) {
         this.healthModule.currentHpProp.set(0, this.properties);
       }
@@ -1431,7 +1705,7 @@ export class Character extends GameObject {
               this.resetTransientControlState();
               const prefab = prefabManager.get(chosenPrefabId);
               if (prefab && prefab.archetype instanceof Character) {
-                const config = serializeCharacter(prefab.archetype);
+                const config = serializeCharacter(prefab.archetype, { skipControlSchema: true });
                 applyCharacterConfig(this, config);
                 this.prefabId = chosenPrefabId;
                 const schemaToApply = prefab.controlSchema || prefab.archetype.controlSchema;
@@ -1452,6 +1726,7 @@ export class Character extends GameObject {
                 (this as any).isAwaitingCharacterSelect = false;
                 (this as any).isAwaitingRespawn = true;
                 (this as any).awaitingServerSpawnConfirm = true;
+                (this as any)._respawnChosenAtMs = performance.now();
                 this.velocity.x = 0;
                 this.velocity.y = 0;
                 if (this.hasVerticalVelocity) this.verticalVelocity = 0;
@@ -1480,6 +1755,7 @@ export class Character extends GameObject {
             (this as any).isAwaitingCharacterSelect = false;
             (this as any).isAwaitingRespawn = true;
             (this as any).awaitingServerSpawnConfirm = true;
+            (this as any)._respawnChosenAtMs = performance.now();
             this.onRespawnPrefabSelected?.(this.prefabId || "prefab_player");
           } else {
             this.isDying = false;
@@ -1547,6 +1823,14 @@ export class Character extends GameObject {
 
     if (this.healthModule?.onDeathRespawn) {
       this.healthModule.onDeathRespawn(this, chosenSpawn);
+    }
+
+    if (!(this as any)._isInOnlineMode && this.controllerType === "local" && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("local-character-respawn", {
+          detail: { character: this },
+        })
+      );
     }
   }
 }

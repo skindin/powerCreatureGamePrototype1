@@ -204,7 +204,11 @@ export class WalkingModule {
     const r = character.colliderRadius;
     const skin = 0.06;
     const contactDist = r + skin;
-    const charZ = character.position.z ?? 0;
+    const charZ = Math.max(
+      character.position.z ?? 0,
+      character.supportingSurfaceHeight ?? 0,
+      character.standingWall ? character.standingWall.wallHeight : 0
+    );
     const charX = character.position.x;
     const charY = character.position.y;
 
@@ -223,7 +227,7 @@ export class WalkingModule {
     // 2. Arena interior physical walls
     if (arena.walls && arena.walls.length > 0) {
       for (const wall of arena.walls) {
-        if (charZ > wall.wallHeight) continue;
+        if (charZ >= wall.wallHeight - 0.05) continue;
 
         const cx = Math.max(wall.x, Math.min(charX, wall.x + wall.width));
         const cy = Math.max(wall.y, Math.min(charY, wall.y + wall.height));
@@ -438,6 +442,102 @@ export class WalkingModule {
                 }
               }
             }
+          }
+        }
+      } else if (sprintingNow && !this.sprintConsumesEnergy) {
+        const CrSprint = 0.40;
+        const resForceSprint = totalMass * g * CrSprint;
+        const fullSprintWatts = (resForceSprint * sprintTargetSpeed) / 0.25;
+        const sprintCap = this.maxSprintPowerProp.get(character.properties);
+
+        const { speed: achievableInputSpeed } = this.calculateAchievableInputVelocity(
+          character,
+          dirX * sprintTargetSpeed,
+          dirY * sprintTargetSpeed,
+          arena
+        );
+
+        let requestedWatts = 0;
+        if (achievableInputSpeed <= 0.001) {
+          requestedWatts = 0;
+        } else if (achievableInputSpeed <= baseWalkTargetSpeed) {
+          if (this.walkConsumesEnergy) {
+            const CrWalk = 0.28;
+            const resForceWalk = totalMass * g * CrWalk;
+            const maxWalkWatts = (resForceWalk * baseWalkTargetSpeed) / 0.25;
+            const walkRatio = baseWalkTargetSpeed > 0.001 ? achievableInputSpeed / baseWalkTargetSpeed : 0;
+            requestedWatts = maxWalkWatts * walkRatio;
+          } else {
+            requestedWatts = 0;
+          }
+        } else {
+          const excessSpeed = achievableInputSpeed - baseWalkTargetSpeed;
+          const maxExcessSpeed = Math.max(0.001, sprintTargetSpeed - baseWalkTargetSpeed);
+          const excessRatio = Math.min(1.0, Math.max(0, excessSpeed / maxExcessSpeed));
+
+          if (this.walkConsumesEnergy) {
+            const CrWalk = 0.28;
+            const resForceWalk = totalMass * g * CrWalk;
+            const maxWalkWatts = (resForceWalk * baseWalkTargetSpeed) / 0.25;
+            requestedWatts = maxWalkWatts + (fullSprintWatts - maxWalkWatts) * excessRatio;
+          } else {
+            requestedWatts = fullSprintWatts * excessRatio;
+          }
+        }
+
+        if (requestedWatts > sprintCap && !this.sprintAllowPartialPower) {
+          sprintingNow = false;
+          effectiveWalkForce = maxWalkForce;
+          effectiveTargetSpeed = maxWalkSpeed;
+          if (this.walkConsumesEnergy && character.energyPool) {
+            const CrWalk = 0.28;
+            const resForceWalk = totalMass * g * CrWalk;
+            const rawWalkWatts = (resForceWalk * baseWalkTargetSpeed) / 0.25;
+            const walkCap = this.maxWalkPowerProp.get(character.properties);
+            let walkRequested = rawWalkWatts;
+            if (walkRequested > walkCap) {
+              walkRequested = this.walkAllowPartialPower ? walkCap : 0;
+            }
+            const walkGranted = character.energyPool.requestPower(walkRequested, dt, character.properties, false, "locomotion", this.walkAllowPartialPower);
+            const fraction = walkRequested > 0 ? Math.min(1, walkGranted / walkRequested) : 0;
+            if (fraction <= 0 || (!this.walkAllowPartialPower && fraction < 1.0)) {
+              effectiveWalkForce = 0;
+              effectiveTargetSpeed = 0;
+              character.isActivelyWalking = false;
+            } else {
+              effectiveWalkForce *= fraction;
+              effectiveTargetSpeed *= fraction;
+            }
+          } else {
+            const CrWalk = 0.28;
+            const rawWalkWatts = (totalMass * g * CrWalk * baseWalkTargetSpeed) / 0.25;
+            const walkCap = this.maxWalkPowerProp.get(character.properties);
+            if (rawWalkWatts > walkCap && !this.walkAllowPartialPower) {
+              effectiveWalkForce = 0;
+              effectiveTargetSpeed = 0;
+              character.isActivelyWalking = false;
+            }
+          }
+        }
+      } else if (!sprintingNow && !this.walkConsumesEnergy) {
+        const { speed: achievableWalkSpeed } = this.calculateAchievableInputVelocity(
+          character,
+          dirX * baseWalkTargetSpeed,
+          dirY * baseWalkTargetSpeed,
+          arena
+        );
+        if (achievableWalkSpeed <= 0.001) {
+          effectiveWalkForce = 0;
+          effectiveTargetSpeed = 0;
+          character.isActivelyWalking = false;
+        } else {
+          const Cr = 0.28;
+          const rawWatts = (totalMass * g * Cr * achievableWalkSpeed) / 0.25;
+          const walkCap = this.maxWalkPowerProp.get(character.properties);
+          if (rawWatts > walkCap && !this.walkAllowPartialPower) {
+            effectiveWalkForce = 0;
+            effectiveTargetSpeed = 0;
+            character.isActivelyWalking = false;
           }
         }
       } else if (!sprintingNow && this.walkConsumesEnergy) {

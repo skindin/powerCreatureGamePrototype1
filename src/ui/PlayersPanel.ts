@@ -201,6 +201,13 @@ export class PlayersPanel {
           .map((p) => {
             const isHolding = p.character.heldObject !== null;
             const holdingTag = isHolding ? `<span class="player-holding-pill">Holding Object</span>` : "";
+            const deviceDesc = p.isTouch
+              ? (this.gameLoop.playerManager.activeTouchSessionDevice === "gamepad"
+                ? `${escapeHtml(p.name)} · 📱 Touch (🎮 Controller Active)`
+                : this.gameLoop.playerManager.activeTouchSessionDevice === "keyboard"
+                  ? `${escapeHtml(p.name)} · 📱 Touch (⌨️ Keyboard Active)`
+                  : `${escapeHtml(p.name)} · 📱 Touch`)
+              : escapeHtml(p.name);
             return `
               <div class="player-card" style="--player-accent: ${p.color}; border-left-color: ${p.color};">
                 <div class="player-card-left">
@@ -211,7 +218,7 @@ export class PlayersPanel {
                       <span class="player-color-label" style="color: ${p.color};">●</span>
                       ${holdingTag}
                     </div>
-                    <div class="player-device-text">${escapeHtml(p.name)}</div>
+                    <div class="player-device-text">${deviceDesc}</div>
                   </div>
                 </div>
                 <button class="btn-remove-player" data-player-id="${p.id}" title="Disconnect this player device">

@@ -110,17 +110,123 @@ export class ThrowCapability {
     // Telekinetic Object Control Mode (holding Alt while floating an object):
     // Draws ballistic throw trajectories starting directly from the floating object's 3D position
     // to the virtual mouse cursor, behaving identically to holding that object in hand.
-    if (char.telekineticTarget && char.isTelekineticObjectControl && char.telekinesisModule?.enabled) {
+    if (char.telekineticTarget && char.isTelekineticObjectControl && char.telekinesisModule?.enabled && !char.telekinesisModule.isMovementSuppressed(char)) {
       const tkObj = char.telekineticTarget;
       const isTkGun = Boolean(tkObj.gunModule && tkObj.gunModule.enabled);
       const isTkThrowOverride = isTkGun && Boolean(
-        char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing
+        char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing || char.isPowerThrowCharging || char.isAimingTrajectory
       );
 
-      if (!isLaserModeActive && (!isTkGun || isTkThrowOverride) && canAimThrow && isAimingInput && aimTargetPos) {
+      if (!isLaserModeActive && (!isTkGun || isTkThrowOverride) && canAimThrow && isAimingInput && (aimTargetPos || char.throwStyleMode === "power")) {
+        const kbmThrowBlkTk = char.controlSchema?.keyboardMouse?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+        const gpThrowBlkTk = char.controlSchema?.gamepad?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+        const touchThrowBlkTk = char.controlSchema?.touch?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+        const throwBlockTk = (char as any)._lastControlDevice === "touch"
+          ? (touchThrowBlkTk || kbmThrowBlkTk || gpThrowBlkTk)
+          : (char as any)._lastControlDevice === "gamepad"
+            ? (gpThrowBlkTk || kbmThrowBlkTk)
+            : (kbmThrowBlkTk || gpThrowBlkTk);
+        const isPowerStyleTk = char.throwStyleMode === "power";
+
+        // Compute power-capped telekinetic launch speed matching TelekinesisCapability.flingTarget
+        const mObj = Math.max(0.2, tkObj.hasMass ? tkObj.mass : 1.0);
+        const capWatts = char.telekinesisModule.getMaxPower(char.properties);
+        const maxBurstJoules = Math.max(400, capWatts * 0.75);
+        const tkConsumesEnergy = Boolean(char.telekinesisModule.consumesEnergy);
+        const eff = Math.max(0.01, char.energyPool ? char.energyPool.getMuscleEfficiency(char.properties) : 0.25);
+        const availJoules = tkConsumesEnergy && char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy
+          ? Math.min(maxBurstJoules, char.energyPool.getCurrentEnergy(char.properties), char.energyPool.getCurrentStamina(char.properties))
+          : maxBurstJoules;
+        const maxEnergySpeed = Math.sqrt(Math.max(1.0, (2.0 * availJoules * eff) / mObj));
+        const maxTkSpeed = Math.min(
+          Math.max(8.0, char.telekinesisModule.getMaxMoveSpeed(char.properties) * 1.45),
+          Math.max(4.0, maxEnergySpeed)
+        );
+
+        if (isPowerStyleTk) {
+          char.isThrowCancelZone = false;
+          char.throwChargingTowards = undefined;
+          const pMode = throwBlockTk?.powerThrowMode ?? "maxForce";
+          let chargeProg = 1.0;
+          if (pMode === "chargeToMax" && char.isPowerThrowCharging) {
+            const chargeSpeedPct = Math.max(10, throwBlockTk?.powerThrowChargeSpeed ?? 150);
+            const now = performance.now();
+            const start = char.powerThrowChargeStartTime ?? now;
+            chargeProg = Math.min(1.0, Math.max(0.0, ((now - start) / 1000) * (chargeSpeedPct / 100)));
+            char.powerThrowChargeProgress = chargeProg;
+          } else {
+            char.powerThrowChargeProgress = 1.0;
+          }
+          const minPowerSpeed = Math.min(maxTkSpeed, Math.max(2.5, maxTkSpeed * 0.22));
+          const launchSpeed = pMode === "chargeToMax"
+            ? minPowerSpeed + (maxTkSpeed - minPowerSpeed) * chargeProg
+            : maxTkSpeed;
+
+          let dirAngle = char.powerThrowAimAngle ?? char.facingAngle ?? 0;
+          if (char.powerThrowAimAngle === null && aimTargetPos) {
+            const hoverScale = arena.visualAltitudeScale ?? 0.5;
+            const adx = aimTargetPos.x - tkObj.position.x;
+            const ady = aimTargetPos.y - (tkObj.position.y - (tkObj.position.z ?? 0) * hoverScale);
+            if (Math.hypot(adx, ady) > 0.05) {
+              dirAngle = Math.atan2(ady, adx);
+            }
+          }
+
+          const g = arena.gravity || 30.0;
+          const groundDecel = ThrowCapability.estimateGroundDecel(tkObj, g);
+          const tkTraj = BallisticTrajectorySolver.simulatePowerThrowTrajectoryForParams(
+            {
+              startX: tkObj.position.x,
+              startY: tkObj.position.y,
+              startZ: Math.max(0.15, tkObj.position.z),
+              colliderRadius: tkObj.colliderRadius > 0 ? tkObj.colliderRadius : 0.25,
+              maxSpeed: launchSpeed,
+              hasGravity: Boolean(tkObj.hasGravity),
+              hasVerticalVelocity: Boolean(tkObj.hasVerticalVelocity),
+              visualShape: tkObj.visualShape,
+            },
+            dirAngle,
+            arena,
+            {
+              entities: entities ?? (arena.entities as GameObject[] | undefined),
+              ignoreEntities: [char, tkObj],
+              restitution: tkObj.bounceModule?.enabled ? tkObj.bounceModule.getBounceMod(tkObj.properties) : 0.2,
+              verticalBounce: tkObj.bounceModule?.enabled ? tkObj.bounceModule.verticalBounce : false,
+              groundDecel,
+              powerChargeProgress: chargeProg,
+              maxPossibleSpeed: maxTkSpeed,
+            }
+          );
+          const tkPool = char.energyPool;
+          if (tkConsumesEnergy && tkPool && tkPool.enabled) {
+            const tkNeedJ = (0.5 * mObj * launchSpeed * launchSpeed) / eff;
+            const tkStam = tkPool.getCurrentStamina(char.properties);
+            const tkCur = tkPool.infiniteEnergy ? Infinity : tkPool.getCurrentEnergy(char.properties);
+            const tkAvail = Math.max(0, Math.min(tkStam, tkCur));
+            if (tkPool.isExhausted) {
+              (tkTraj as any).insufficientEnergy = true;
+              (tkTraj as any).insufficientEnergyReason = "EXHAUSTED";
+              (tkTraj as any).demandedEnergyJ = tkNeedJ;
+              (tkTraj as any).availableEnergyJ = tkAvail;
+            } else if (tkAvail <= 0.5 || !tkPool.canSatisfyFullEnergy(Math.min(maxBurstJoules, Math.max(0.1, tkNeedJ)), 0.08, char.properties)) {
+              (tkTraj as any).insufficientEnergy = true;
+              (tkTraj as any).insufficientEnergyReason = "LOW ENERGY";
+              (tkTraj as any).demandedEnergyJ = tkNeedJ;
+              (tkTraj as any).availableEnergyJ = tkAvail;
+            }
+          }
+          char.activeTrajectory = tkTraj;
+          return;
+        }
+
+        if (!aimTargetPos) {
+          char.activeTrajectory = null;
+          return;
+        }
+        const hoverScale = arena.visualAltitudeScale ?? 0.5;
         const cancelRadius = Math.max(0.55, (tkObj.colliderRadius ?? 0.25) + 0.3);
         const aimDx = aimTargetPos.x - tkObj.position.x;
-        const aimDy = aimTargetPos.y - tkObj.position.y;
+        const aimDy = aimTargetPos.y - (tkObj.position.y - (tkObj.position.z ?? 0) * hoverScale);
         const distToAim = Math.hypot(aimDx, aimDy);
 
         if (distToAim < cancelRadius) {
@@ -129,20 +235,6 @@ export class ThrowCapability {
           return;
         }
         char.isThrowCancelZone = false;
-
-        // Compute power-capped telekinetic launch speed matching TelekinesisCapability.flingTarget
-        const mObj = Math.max(0.2, tkObj.hasMass ? tkObj.mass : 1.0);
-        const capWatts = char.telekinesisModule.getMaxPower(char.properties);
-        const maxBurstJoules = Math.max(400, capWatts * 0.75);
-        const eff = Math.max(0.01, char.energyPool ? char.energyPool.getMuscleEfficiency(char.properties) : 0.25);
-        const availJoules = char.energyPool && !char.energyPool.infiniteEnergy
-          ? Math.min(maxBurstJoules, char.energyPool.getCurrentEnergy(char.properties), char.energyPool.getCurrentStamina(char.properties))
-          : maxBurstJoules;
-        const maxEnergySpeed = Math.sqrt(Math.max(1.0, (2.0 * availJoules * eff) / mObj));
-        const maxTkSpeed = Math.min(
-          Math.max(8.0, char.telekinesisModule.getMaxMoveSpeed(char.properties) * 1.45),
-          Math.max(4.0, maxEnergySpeed)
-        );
 
         const baseParams = {
           startX: tkObj.position.x,
@@ -182,13 +274,13 @@ export class ThrowCapability {
 
           char.activeTrajectory = chargeProgress > 0.001
             ? BallisticTrajectorySolver.calculateTrajectoryFromParams(
-                { ...baseParams, hasUserSetArcRatio: true, savedArcRatio: chargedRatio },
-                aimTargetPos.x,
-                aimTargetPos.y,
-                arena,
-                arena.visualAltitudeScale,
-                lockedAimPos
-              )
+              { ...baseParams, hasUserSetArcRatio: true, savedArcRatio: chargedRatio },
+              aimTargetPos.x,
+              aimTargetPos.y,
+              arena,
+              arena.visualAltitudeScale,
+              lockedAimPos
+            )
             : clearRes.trajectory;
 
           if (char.activeTrajectory) {
@@ -222,8 +314,9 @@ export class ThrowCapability {
       } else {
         char.activeTrajectory = null;
         if (isTkGun && !isTkThrowOverride && isAimingInput && aimTargetPos) {
+          const hoverScale = arena.visualAltitudeScale ?? 0.5;
           const tkGunShootDeadzone = Math.max(1.0, (tkObj.colliderRadius ?? 0.25) + 0.95);
-          const distToAim = Math.hypot(aimTargetPos.x - tkObj.position.x, aimTargetPos.y - tkObj.position.y);
+          const distToAim = Math.hypot(aimTargetPos.x - tkObj.position.x, aimTargetPos.y - (tkObj.position.y - (tkObj.position.z ?? 0) * hoverScale));
           char.isThrowCancelZone = distToAim < tkGunShootDeadzone;
         } else {
           char.isThrowCancelZone = false;
@@ -235,7 +328,7 @@ export class ThrowCapability {
 
     const isHoldingGun = Boolean(char.heldObject?.gunModule && char.heldObject.gunModule.enabled);
     const isThrowOverrideActive = isHoldingGun && Boolean(
-      char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing
+      char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing || char.isPowerThrowCharging || char.isAimingTrajectory
     );
 
     if (
@@ -247,15 +340,129 @@ export class ThrowCapability {
       char.throwModule.enabled &&
       char.hasStrength &&
       isAimingInput &&
-      aimTargetPos
+      (aimTargetPos || char.throwStyleMode === "power")
     ) {
-      const throwBlock = (char.controlSchema?.gamepad?.blocks || char.controlSchema?.keyboardMouse?.blocks)?.find(
-        (b) => b.type === "throw"
-      ) as ThrowControlBlock | undefined;
+      const kbmThrowBlk = char.controlSchema?.keyboardMouse?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+      const gpThrowBlk = char.controlSchema?.gamepad?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+      const touchThrowBlk = char.controlSchema?.touch?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+      const throwBlock = (char as any)._lastControlDevice === "touch"
+        ? (touchThrowBlk || kbmThrowBlk || gpThrowBlk)
+        : (char as any)._lastControlDevice === "gamepad"
+          ? (gpThrowBlk || kbmThrowBlk)
+          : (kbmThrowBlk || gpThrowBlk);
 
+      if (char.throwStyleMode === "power") {
+        if ((char as any)._lastControlDevice === "touch" && char.isThrowCancelZone) {
+          char.activeTrajectory = null;
+          return;
+        }
+        char.isThrowCancelZone = false;
+        char.throwChargingTowards = undefined;
+        char.hasUserSetArcRatio = false;
+        if (char.throwModule) char.throwModule.hasUserSetArcRatio = false;
+
+        const maxSpeed = char.throwModule.calculateMaxLaunchSpeed(char, char.heldObject);
+        const pMode = throwBlock?.powerThrowMode ?? "maxForce";
+        let chargeProg = 1.0;
+        if (pMode === "chargeToMax" && char.isPowerThrowCharging) {
+          const chargeSpeedPct = Math.max(10, throwBlock?.powerThrowChargeSpeed ?? 150);
+          const now = performance.now();
+          const start = char.powerThrowChargeStartTime ?? now;
+          chargeProg = Math.min(1.0, Math.max(0.0, ((now - start) / 1000) * (chargeSpeedPct / 100)));
+          char.powerThrowChargeProgress = chargeProg;
+        } else {
+          char.powerThrowChargeProgress = 1.0;
+        }
+
+        const minPowerSpeed = Math.min(maxSpeed, Math.max(2.5, maxSpeed * 0.22));
+        const launchSpeed = pMode === "chargeToMax"
+          ? minPowerSpeed + (maxSpeed - minPowerSpeed) * chargeProg
+          : maxSpeed;
+
+        let dirAngle = char.powerThrowAimAngle ?? char.facingAngle ?? 0;
+        if (char.powerThrowAimAngle === null && aimTargetPos) {
+          const hoverScale = arena.visualAltitudeScale ?? 0.5;
+          const adx = aimTargetPos.x - char.position.x;
+          const ady = aimTargetPos.y - (char.position.y - (char.position.z ?? 0) * hoverScale);
+          if (Math.hypot(adx, ady) > 0.05) {
+            dirAngle = Math.atan2(ady, adx);
+          }
+        }
+        char.facingAngle = dirAngle;
+
+        const heldPos = ThrowCapability.calculateHeldObjectPosition(char, arena);
+        const g = arena.gravity || 30.0;
+        const groundDecel = ThrowCapability.estimateGroundDecel(char.heldObject, g);
+
+        const powerTraj = BallisticTrajectorySolver.simulatePowerThrowTrajectoryForParams(
+          {
+            startX: heldPos.x,
+            startY: heldPos.y,
+            startZ: heldPos.z,
+            colliderRadius: char.heldObject.colliderRadius > 0 ? char.heldObject.colliderRadius : 0.26,
+            maxSpeed: launchSpeed,
+            hasGravity: Boolean(char.heldObject.hasGravity),
+            hasVerticalVelocity: Boolean(char.heldObject.hasVerticalVelocity),
+            visualShape: char.heldObject.visualShape,
+          },
+          dirAngle,
+          arena,
+          {
+            entities: entities ?? (arena.entities as GameObject[] | undefined),
+            ignoreEntities: [char, char.heldObject],
+            restitution: char.heldObject.bounceModule?.enabled ? char.heldObject.bounceModule.getBounceMod(char.heldObject.properties) : 0.2,
+            verticalBounce: char.heldObject.bounceModule?.enabled ? char.heldObject.bounceModule.verticalBounce : false,
+            groundDecel,
+            powerChargeProgress: chargeProg,
+            maxPossibleSpeed: maxSpeed,
+          }
+        );
+
+        // Mirror ThrowModule.throwHeldObject's exact energy / exhaustion refusal checks
+        if (char.throwModule.consumesEnergy && char.energyPool && char.energyPool.enabled) {
+          const pool = char.energyPool;
+          const throwCap = char.throwModule.maxPowerProp.get(char.properties);
+          const currentStamina = pool.getCurrentStamina(char.properties);
+          const poolEnergy = pool.infiniteEnergy ? Infinity : pool.getCurrentEnergy(char.properties);
+          const maxDeliverable = Math.min(throwCap * (char.strength ?? 1.0), currentStamina, poolEnergy);
+          const heldMass = char.heldObject.hasMass ? Math.max(0.1, char.heldObject.mass) : 1.0;
+          const poolEff = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
+          const mechWork = 0.5 * heldMass * (launchSpeed * launchSpeed);
+          const demandedJ = Math.max(0.1, mechWork / poolEff);
+          const metabolicJ = Math.min(maxDeliverable, demandedJ);
+          const availJ = Math.max(0, Math.min(currentStamina, poolEnergy));
+          if (pool.isExhausted) {
+            (powerTraj as any).insufficientEnergy = true;
+            (powerTraj as any).insufficientEnergyReason = "EXHAUSTED";
+            (powerTraj as any).demandedEnergyJ = demandedJ;
+            (powerTraj as any).availableEnergyJ = availJ;
+          } else if (
+            maxDeliverable <= 0.5 ||
+            !pool.canSatisfyFullEnergy(metabolicJ, 0.08, char.properties)
+          ) {
+            (powerTraj as any).insufficientEnergy = true;
+            (powerTraj as any).insufficientEnergyReason = "LOW ENERGY";
+            (powerTraj as any).demandedEnergyJ = demandedJ;
+            (powerTraj as any).availableEnergyJ = availJ;
+          }
+        }
+        char.activeTrajectory = powerTraj;
+
+        if (char.isSteeringCursor) {
+          char.facingAngle = preservedFacing;
+        }
+        return;
+      }
+
+      if (!aimTargetPos) {
+        char.activeTrajectory = null;
+        return;
+      }
+
+      const hoverScale = arena.visualAltitudeScale ?? 0.5;
       const cancelRadius = throwBlock?.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + (char.heldObject?.colliderRadius ?? 0.26) + 0.3);
       const aimDx = aimTargetPos.x - char.position.x;
-      const aimDy = aimTargetPos.y - char.position.y;
+      const aimDy = aimTargetPos.y - (char.position.y - (char.position.z ?? 0) * hoverScale);
       const distToAim = Math.hypot(aimDx, aimDy);
 
       // Proximity cancel / minimum throw distance: Do not render trajectory when aiming within character body clearance
@@ -308,16 +515,16 @@ export class ThrowCapability {
         // Step 4: Final trajectory calculation with the charged arc ratio
         char.activeTrajectory = (chargeProgress > 0.001)
           ? char.throwModule.calculateTrajectory(
-              char,
-              aimTargetPos.x,
-              aimTargetPos.y,
-              arena,
-              entities ?? arena.entities,
-              arena.visualAltitudeScale,
-              autoLock,
-              lockedAimPos,
-              aimLockDelta
-            )
+            char,
+            aimTargetPos.x,
+            aimTargetPos.y,
+            arena,
+            entities ?? arena.entities,
+            arena.visualAltitudeScale,
+            autoLock,
+            lockedAimPos,
+            aimLockDelta
+          )
           : clearTraj;
 
         if (char.activeTrajectory) {
@@ -379,16 +586,16 @@ export class ThrowCapability {
 
         char.activeTrajectory = (f > 0.001)
           ? char.throwModule.calculateTrajectory(
-              char,
-              aimTargetPos.x,
-              aimTargetPos.y,
-              arena,
-              entities ?? arena.entities,
-              arena.visualAltitudeScale,
-              autoLock,
-              lockedAimPos,
-              aimLockDelta
-            )
+            char,
+            aimTargetPos.x,
+            aimTargetPos.y,
+            arena,
+            entities ?? arena.entities,
+            arena.visualAltitudeScale,
+            autoLock,
+            lockedAimPos,
+            aimLockDelta
+          )
           : clearTraj;
 
         if (char.activeTrajectory) {
@@ -433,6 +640,177 @@ export class ThrowCapability {
           char.heldObject.position.z = heldPos.z;
         }
       }
+    } else if (
+      !isLaserModeActive &&
+      !char.heldObject &&
+      !char.grappledTarget &&
+      !char.telekineticTarget &&
+      char.isAutoBarfPreview &&
+      canAimThrow &&
+      char.throwModule &&
+      char.throwModule.enabled &&
+      char.hasStrength &&
+      isAimingInput &&
+      (aimTargetPos || char.throwStyleMode === "power")
+    ) {
+      const barfSpec = char.autoBarfPreviewSpec;
+      if (!barfSpec) {
+        char.activeTrajectory = null;
+        char.isThrowCancelZone = false;
+        char.throwChargingTowards = undefined;
+        if (char.isSteeringCursor) {
+          char.facingAngle = preservedFacing;
+        }
+        return;
+      }
+
+      const kbmThrowBlk = char.controlSchema?.keyboardMouse?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+      const gpThrowBlk = char.controlSchema?.gamepad?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+      const throwBlock = ((char as any)._lastControlDevice === "gamepad" ? (gpThrowBlk || kbmThrowBlk) : (kbmThrowBlk || gpThrowBlk));
+
+      const virtualBarfObj = {
+        hasMass: true,
+        mass: barfSpec.globMass,
+        colliderRadius: barfSpec.globRadius,
+        hasVerticalPosition: barfSpec.hasVerticalPosition,
+      } as unknown as GameObject;
+
+      const maxSpeed = char.throwModule.calculateMaxLaunchSpeed(char, virtualBarfObj);
+
+      if (char.throwStyleMode === "power") {
+        char.isThrowCancelZone = false;
+        char.throwChargingTowards = undefined;
+        char.hasUserSetArcRatio = false;
+        char.throwModule.hasUserSetArcRatio = false;
+        char.powerThrowChargeProgress = 1.0;
+
+        let dirAngle = char.powerThrowAimAngle ?? char.facingAngle ?? 0;
+        if (char.powerThrowAimAngle === null && aimTargetPos) {
+          const hoverScale = arena.visualAltitudeScale ?? 0.5;
+          const adx = aimTargetPos.x - char.position.x;
+          const ady = aimTargetPos.y - (char.position.y - (char.position.z ?? 0) * hoverScale);
+          if (Math.hypot(adx, ady) > 0.05) {
+            dirAngle = Math.atan2(ady, adx);
+          }
+        }
+        char.facingAngle = dirAngle;
+
+        const heldPos = ThrowCapability.calculateHeldObjectPosition(char, arena, virtualBarfObj);
+        const powerTraj = BallisticTrajectorySolver.simulatePowerThrowTrajectoryForParams(
+          {
+            startX: heldPos.x,
+            startY: heldPos.y,
+            startZ: heldPos.z,
+            colliderRadius: barfSpec.globRadius,
+            maxSpeed,
+            hasGravity: barfSpec.hasGravity,
+            hasVerticalVelocity: barfSpec.hasVerticalVelocity,
+            visualShape: barfSpec.visualShape,
+          },
+          dirAngle,
+          arena,
+          {
+            entities: entities ?? (arena.entities as GameObject[] | undefined),
+            ignoreEntities: [char],
+            restitution: barfSpec.restitution,
+            verticalBounce: barfSpec.verticalBounce,
+            groundDecel: barfSpec.groundDecel,
+            powerChargeProgress: 1.0,
+            maxPossibleSpeed: maxSpeed,
+          }
+        );
+
+        if (powerTraj && char.throwModule.consumesEnergy && char.energyPool && char.energyPool.enabled) {
+          const pool = char.energyPool;
+          const throwCap = char.throwModule.maxPowerProp.get(char.properties);
+          const currentStamina = pool.getCurrentStamina(char.properties);
+          const poolEnergy = pool.infiniteEnergy ? Infinity : pool.getCurrentEnergy(char.properties);
+          const maxDeliverable = Math.min(throwCap * (char.strength ?? 1.0), currentStamina, poolEnergy);
+          const poolEff = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
+          const mechWork = 0.5 * barfSpec.globMass * (maxSpeed * maxSpeed);
+          const demandedJ = Math.max(0.1, mechWork / poolEff);
+          const metabolicJ = Math.min(maxDeliverable, demandedJ);
+          const availJ = Math.max(0, Math.min(currentStamina, poolEnergy));
+          if (pool.isExhausted) {
+            (powerTraj as any).insufficientEnergy = true;
+            (powerTraj as any).insufficientEnergyReason = "EXHAUSTED";
+            (powerTraj as any).demandedEnergyJ = demandedJ;
+            (powerTraj as any).availableEnergyJ = availJ;
+          } else if (
+            maxDeliverable <= 0.5 ||
+            !pool.canSatisfyFullEnergy(metabolicJ, 0.08, char.properties)
+          ) {
+            (powerTraj as any).insufficientEnergy = true;
+            (powerTraj as any).insufficientEnergyReason = "LOW ENERGY";
+            (powerTraj as any).demandedEnergyJ = demandedJ;
+            (powerTraj as any).availableEnergyJ = availJ;
+          }
+        }
+        char.activeTrajectory = powerTraj;
+
+        if (char.isSteeringCursor) {
+          char.facingAngle = preservedFacing;
+        }
+        return;
+      }
+
+      if (!aimTargetPos) {
+        char.activeTrajectory = null;
+        if (char.isSteeringCursor) {
+          char.facingAngle = preservedFacing;
+        }
+        return;
+      }
+
+      const hoverScale = arena.visualAltitudeScale ?? 0.5;
+      const cancelRadius = throwBlock?.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + barfSpec.globRadius + 0.3);
+      const aimDx = aimTargetPos.x - char.position.x;
+      const aimDy = aimTargetPos.y - (char.position.y - (char.position.z ?? 0) * hoverScale);
+      const distToAim = Math.hypot(aimDx, aimDy);
+
+      if (distToAim < cancelRadius) {
+        char.activeTrajectory = null;
+        char.isThrowCancelZone = true;
+        if (char.isSteeringCursor) {
+          char.facingAngle = preservedFacing;
+        }
+        return;
+      }
+      char.isThrowCancelZone = false;
+      char.throwChargingTowards = undefined;
+
+      const faceTarget = lockedAimPos ?? aimTargetPos;
+      const faceDx = faceTarget.x - char.position.x;
+      const faceDy = faceTarget.y - char.position.y;
+      if (Math.hypot(faceDx, faceDy) > 0.05) {
+        char.facingAngle = Math.atan2(faceDy, faceDx);
+      }
+
+      const heldPos = ThrowCapability.calculateHeldObjectPosition(char, arena, virtualBarfObj);
+      char.activeTrajectory = BallisticTrajectorySolver.calculateTrajectoryFromParams(
+        {
+          startX: heldPos.x,
+          startY: heldPos.y,
+          startZ: heldPos.z,
+          colliderRadius: barfSpec.globRadius,
+          maxSpeed,
+          hasGravity: barfSpec.hasGravity,
+          hasVerticalVelocity: barfSpec.hasVerticalVelocity,
+          visualShape: barfSpec.visualShape,
+          hasUserSetArcRatio: char.hasUserSetArcRatio,
+          savedArcRatio: char.savedArcRatio,
+        },
+        aimTargetPos.x,
+        aimTargetPos.y,
+        arena,
+        arena.visualAltitudeScale,
+        lockedAimPos
+      );
+
+      if (char.isSteeringCursor) {
+        char.facingAngle = preservedFacing;
+      }
+      return;
     } else {
       char.activeTrajectory = null;
       char.isThrowCancelZone = false;
@@ -444,15 +822,33 @@ export class ThrowCapability {
     }
   }
 
-  public static calculateHeldObjectPosition(char: Character, arena?: Arena): { x: number; y: number; z: number } {
-    if (!char.heldObject) {
+  public static estimateGroundDecel(obj: GameObject, gravity: number): number {
+    const g = Math.max(1, gravity || 30.0);
+    if (obj.rollModule && obj.rollModule.enabled) {
+      const rr = Math.max(0.02, obj.rollModule.rollResistance ?? 0.25);
+      return g * rr;
+    }
+    if (obj.frictionModule && obj.frictionModule.enabled) {
+      const mu = Math.max(0.05, obj.frictionModule.getDynamicFrictionMod(obj.properties) || obj.frictionModule.getStaticFrictionMod(obj.properties) || 0.42);
+      return g * mu;
+    }
+    return g * 0.3;
+  }
+
+  public static calculateHeldObjectPosition(
+    char: Character,
+    arena?: Arena,
+    targetObjOverride?: GameObject | null
+  ): { x: number; y: number; z: number } {
+    const heldObj = targetObjOverride ?? char.heldObject;
+    if (!heldObj) {
       return { x: char.position.x, y: char.position.y, z: char.position.z };
     }
 
-    const defaultHandDist = char.colliderRadius + char.heldObject.colliderRadius * 0.5 + 0.08;
+    const defaultHandDist = char.colliderRadius + heldObj.colliderRadius * 0.5 + 0.08;
     const dirX = Math.cos(char.facingAngle);
     const dirY = Math.sin(char.facingAngle);
-    const heldZ = char.heldObject.hasVerticalPosition ? (char.position.z + 0.45) : 0;
+    const heldZ = heldObj.hasVerticalPosition ? (char.position.z + 0.45) : 0;
 
     if (!arena || char.position.z >= arena.wallHeight) {
       return {
@@ -462,7 +858,7 @@ export class ThrowCapability {
       };
     }
 
-    const objRadius = char.heldObject.colliderRadius > 0 ? char.heldObject.colliderRadius : 0.26;
+    const objRadius = heldObj.colliderRadius > 0 ? heldObj.colliderRadius : 0.26;
     const safetyMargin = 0.12;
     const requiredClearance = objRadius + safetyMargin;
     const extraThrowClearback = 0.08;

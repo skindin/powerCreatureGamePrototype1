@@ -574,6 +574,84 @@ export class BallisticTrajectorySolver {
   }
 
   /**
+   * Finds the shortest / flattest / hardest unobstructed trajectory that clears obstacles
+   * and reaches (targetX, targetY) at the projectile's maximum affordable speed.
+   * When no obstacle blocks the flattest arc (savedArcRatio = 0.0), returns it directly;
+   * otherwise finds the lowest arcRatio in [0.0, 1.0] that clears all walls.
+   */
+  public static findFlattestWallClearForParams(
+    params: BallisticProjectileParams,
+    targetX: number,
+    targetY: number,
+    arena: Arena,
+    hoverScale?: number
+  ): { trajectory: TrajectoryCalculation | null; bestRatio: number | null; savedArcRatio: number } {
+    const flatTraj = this.calculateTrajectoryFromParams(
+      { ...params, hasUserSetArcRatio: true, savedArcRatio: 0.0 },
+      targetX,
+      targetY,
+      arena,
+      hoverScale
+    );
+    if (!flatTraj) {
+      return { trajectory: null, bestRatio: null, savedArcRatio: 0.0 };
+    }
+
+    const isFlatClear = !flatTraj.isBlockedByWall && !flatTraj.points.some((p) => p.collidesWall);
+    if (isFlatClear) {
+      return { trajectory: flatTraj, bestRatio: 0.0, savedArcRatio: 0.0 };
+    }
+
+    // Scan upward from flattest (0.0) to steepest (1.0) and pick the FIRST unobstructed arc
+    const samples = 25;
+    let firstClearR: number | null = null;
+    let firstClearTraj: TrajectoryCalculation | null = null;
+    for (let i = 1; i <= samples; i++) {
+      const r = i / samples;
+      const candTraj = this.calculateTrajectoryFromParams(
+        { ...params, hasUserSetArcRatio: true, savedArcRatio: r },
+        targetX,
+        targetY,
+        arena,
+        hoverScale
+      );
+      if (candTraj && !candTraj.isBlockedByWall && !candTraj.points.some((p) => p.collidesWall)) {
+        firstClearR = r;
+        firstClearTraj = candTraj;
+        break;
+      }
+    }
+
+    if (firstClearR !== null) {
+      // Binary-refine between (firstClearR - 1/samples) and firstClearR for tightest obstacle clearance
+      let lo = Math.max(0.0, firstClearR - 1 / samples);
+      let hi = firstClearR;
+      let bestR = firstClearR;
+      let bestTraj = firstClearTraj;
+      for (let iter = 0; iter < 6; iter++) {
+        const mid = 0.5 * (lo + hi);
+        const midTraj = this.calculateTrajectoryFromParams(
+          { ...params, hasUserSetArcRatio: true, savedArcRatio: mid },
+          targetX,
+          targetY,
+          arena,
+          hoverScale
+        );
+        if (midTraj && !midTraj.isBlockedByWall && !midTraj.points.some((p) => p.collidesWall)) {
+          hi = mid;
+          bestR = mid;
+          bestTraj = midTraj;
+        } else {
+          lo = mid;
+        }
+      }
+      return { trajectory: bestTraj, bestRatio: bestR, savedArcRatio: bestR };
+    }
+
+    return { trajectory: flatTraj, bestRatio: 0.0, savedArcRatio: 0.0 };
+  }
+
+  /**
    * Finds the lowest-energy wall-clearing trajectory for a character's ThrowModule (held object).
    */
   public static findLowestEnergyWallClearForCharacterThrow(
@@ -701,5 +779,548 @@ export class BallisticTrajectorySolver {
     char.activeTrajectory = baseTraj;
     if (char.isSteeringCursor) char.facingAngle = preservedFacing;
     return baseTraj;
+  }
+
+  /**
+   * Simulates a perfectly horizontal launch (vz = 0) along a 1D direction angle at maxSpeed.
+   * Does not take a 2D landing coordinate; forward-simulates under gravity until touching ground,
+   * hitting a wall side, landing on a wall top, or hitting arena bounds.
+   */
+  public static simulateHorizontalTrajectoryForParams(
+    params: BallisticProjectileParams,
+    dirAngle: number,
+    arena: Arena
+  ): TrajectoryCalculation {
+    const {
+      startX,
+      startY,
+      startZ,
+      colliderRadius,
+      maxSpeed,
+      hasGravity = true,
+      hasVerticalVelocity = true,
+      visualShape = "circle",
+    } = params;
+
+    const radius = colliderRadius > 0 ? colliderRadius : 0.25;
+    const speed = Math.max(1.0, maxSpeed);
+    const dirX = Math.cos(dirAngle);
+    const dirY = Math.sin(dirAngle);
+    const vx = dirX * speed;
+    const vy = dirY * speed;
+    const vz = 0;
+
+    const g = arena.gravity;
+    const dtFixed = 1 / 60;
+    const canFall = hasGravity && hasVerticalVelocity && g > 0.001;
+
+    // Exact touchdown time when z hits 0 under discrete Verlet-stepped gravity:
+    // z(t) = startZ - 0.5 * g * dtFixed * t - 0.5 * g * t^2
+    let maxFlightTime = 1.8;
+    if (canFall) {
+      if (startZ > 0.001) {
+        const disc = 0.25 * dtFixed * dtFixed + (2 * startZ) / g;
+        maxFlightTime = Math.max(0.04, -0.5 * dtFixed + Math.sqrt(Math.max(0, disc)));
+      } else {
+        maxFlightTime = 0.05;
+      }
+    }
+
+    const steps = Math.max(16, Math.min(90, Math.ceil(maxFlightTime * 90)));
+    const dt = maxFlightTime / steps;
+    const points: TrajectoryPoint[] = [];
+
+    let isBlocked = false;
+    let isLandingOnWallTop = false;
+    let blockedWallId: string | null = null;
+    let peakHeight = startZ;
+
+    for (let step = 0; step <= steps; step++) {
+      const t = step * dt;
+      const currentX = startX + vx * t;
+      const currentY = startY + vy * t;
+      const rawZ = canFall
+        ? startZ - 0.5 * g * dtFixed * t - 0.5 * g * t * t
+        : startZ;
+      const currentZ = Math.max(0, rawZ);
+      const currentVz = canFall ? -0.5 * g * dtFixed - g * t : 0;
+
+      if (currentZ > peakHeight) {
+        peakHeight = currentZ;
+      }
+
+      const couldClearWall = currentZ > arena.wallHeight;
+      let isOverWall = false;
+      let collidesWall = false;
+
+      // Arena perimeter bounds check
+      if (
+        step > 0 &&
+        (currentX - radius < 0 ||
+          currentX + radius > arena.width ||
+          currentY - radius < 0 ||
+          currentY + radius > arena.height)
+      ) {
+        collidesWall = true;
+        isBlocked = true;
+      }
+
+      if (!collidesWall) {
+        for (const wall of arena.walls) {
+          if (ThrowModule.testWallIntersection(currentX, currentY, radius, wall)) {
+            isOverWall = true;
+            if (currentZ <= wall.wallHeight + 0.001) {
+              const wasAbove = points.length > 0 && points[points.length - 1].z >= wall.wallHeight - 0.05;
+              if (wasAbove && currentVz <= 0) {
+                isLandingOnWallTop = true;
+                points.push({
+                  x: currentX,
+                  y: currentY,
+                  z: wall.wallHeight,
+                  t,
+                  couldClearWall: false,
+                  isOverWall: true,
+                  collidesWall: false,
+                });
+                const lastPt = points[points.length - 1];
+                return {
+                  points,
+                  landPoint: { x: lastPt.x, y: lastPt.y, z: lastPt.z },
+                  isBlockedByWall: false,
+                  isLandingOnWallTop: true,
+                  blockedAtWallId: null,
+                  targetObject: null,
+                  targetSurfaceHeight: wall.wallHeight,
+                  isAutoLocked: false,
+                  peakHeight,
+                  flightTime: t,
+                  colliderRadius: radius,
+                  visualShape,
+                  launchVel: { vx, vy, vz },
+                  launchPos: { x: startX, y: startY, z: startZ },
+                  lockedTargetPos: null,
+                  maxSpeed: speed,
+                  tMin: t,
+                  tMax: t,
+                  tOpt: t,
+                  optimalRatio: 0,
+                  savedArcRatio: 0,
+                  hasUserSetArcRatio: false,
+                  isHorizontalDirectionOnly: true,
+                  dirAngle,
+                } as any;
+              } else if (step > 0 && currentZ < wall.wallHeight - 0.02) {
+                collidesWall = true;
+                isBlocked = true;
+                blockedWallId = wall.id;
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      points.push({
+        x: currentX,
+        y: currentY,
+        z: currentZ,
+        t,
+        couldClearWall,
+        isOverWall,
+        collidesWall,
+      });
+
+      if (collidesWall) {
+        break;
+      }
+    }
+
+    const lastPoint = points[points.length - 1] ?? { x: startX, y: startY, z: startZ, t: 0 };
+    return {
+      points,
+      landPoint: {
+        x: lastPoint.x,
+        y: lastPoint.y,
+        z: lastPoint.z,
+      },
+      isBlockedByWall: isBlocked,
+      isLandingOnWallTop,
+      blockedAtWallId: blockedWallId,
+      targetObject: null,
+      targetSurfaceHeight: isLandingOnWallTop ? lastPoint.z : 0,
+      isAutoLocked: false,
+      peakHeight,
+      flightTime: lastPoint.t,
+      colliderRadius: radius,
+      visualShape,
+      launchVel: { vx, vy, vz },
+      launchPos: { x: startX, y: startY, z: startZ },
+      lockedTargetPos: null,
+      maxSpeed: speed,
+      tMin: lastPoint.t,
+      tMax: lastPoint.t,
+      tOpt: lastPoint.t,
+      optimalRatio: 0,
+      savedArcRatio: 0,
+      hasUserSetArcRatio: false,
+      isHorizontalDirectionOnly: true,
+      dirAngle,
+    } as any;
+  }
+
+  /**
+   * Simulates a perfectly horizontal Power Throw (vz = 0) that continues AFTER touching the ground
+   * (including vertical bounce and ground rolling/friction deceleration) until it first hits a wall,
+   * world boundary, or another object/character (or rolls to a stop).
+   */
+  public static simulatePowerThrowTrajectoryForParams(
+    params: BallisticProjectileParams,
+    dirAngle: number,
+    arena: Arena,
+    options?: {
+      entities?: GameObject[];
+      ignoreEntities?: (GameObject | null | undefined)[];
+      restitution?: number;
+      verticalBounce?: boolean;
+      groundDecel?: number;
+      powerChargeProgress?: number;
+      maxPossibleSpeed?: number;
+    }
+  ): TrajectoryCalculation | null {
+    const {
+      startX,
+      startY,
+      startZ,
+      colliderRadius,
+      maxSpeed,
+      hasGravity = true,
+      hasVerticalVelocity = true,
+      visualShape = "circle",
+    } = params;
+
+    const g = arena.gravity || 30.0;
+    const radius = colliderRadius > 0 ? colliderRadius : 0.25;
+    const speed = Math.max(0.5, maxSpeed);
+    const dirX = Math.cos(dirAngle);
+    const dirY = Math.sin(dirAngle);
+    const vx0 = dirX * speed;
+    const vy0 = dirY * speed;
+    const vz0 = 0;
+
+    const dt = 1 / 60;
+    const canFall = hasGravity && hasVerticalVelocity && g > 0.001;
+    const restitution = Math.max(0, Math.min(0.95, options?.restitution ?? 0.25));
+    const verticalBounce = options?.verticalBounce ?? true;
+    const groundDecel = Math.max(0.5, options?.groundDecel ?? g * 0.25);
+
+    const ignoreSet = new Set<GameObject>();
+    if (options?.ignoreEntities) {
+      for (const e of options.ignoreEntities) {
+        if (e) ignoreSet.add(e);
+      }
+    }
+
+    const candidateEntities: GameObject[] = [];
+    const seen = new Set<GameObject>();
+    const addList = (list?: GameObject[]) => {
+      if (!Array.isArray(list)) return;
+      for (const ent of list) {
+        if (!ent || seen.has(ent) || ignoreSet.has(ent)) continue;
+        seen.add(ent);
+        if ((ent as any).isDying || ent.isHeld) continue;
+        if (!ent.position || (ent.colliderRadius ?? 0) <= 0.01) continue;
+        candidateEntities.push(ent);
+      }
+    };
+    addList(options?.entities);
+    addList(arena.entities as GameObject[] | undefined);
+    addList((arena as any).worldObjects as GameObject[] | undefined);
+
+    const points: TrajectoryPoint[] = [
+      {
+        x: startX,
+        y: startY,
+        z: startZ,
+        t: 0,
+        couldClearWall: startZ > arena.wallHeight,
+        isOverWall: false,
+        collidesWall: false,
+      },
+    ];
+
+    let x = startX;
+    let y = startY;
+    let z = startZ;
+    let vz = vz0;
+    let horzSpeed = speed;
+    let t = 0;
+    let peakHeight = startZ;
+    let isBlocked = false;
+    let blockedWallId: string | null = null;
+    let hitEntity: GameObject | null = null;
+    let hitType: "wall" | "boundary" | "entity" | "rest" = "rest";
+    let groundTouchPoint: { x: number; y: number; z: number } | null = null;
+
+    const maxSteps = 420; // up to 7 seconds of flight + rollout
+    for (let step = 1; step <= maxSteps; step++) {
+      const prevT = (step - 1) * dt;
+      t = step * dt;
+      const prevX = x;
+      const prevY = y;
+      const prevZ = z;
+      const prevHorzSpeed = horzSpeed;
+      let nextX = x + dirX * horzSpeed * dt;
+      let nextY = y + dirY * horzSpeed * dt;
+
+      // Determine current supporting surface height under (nextX, nextY)
+      let surfaceZ = 0;
+      let isOverWall = false;
+      const hitWalls: (typeof arena.walls)[number][] = [];
+
+      // Vertical integration
+      let nextZ = z;
+      if (canFall) {
+        if (z > 0.002 || Math.abs(vz) > 0.05) {
+          vz -= g * dt;
+          nextZ = z + vz * dt;
+        }
+      }
+      const rawNextZ = nextZ;
+
+      // Check walls at (nextX, nextY)
+      for (const wall of arena.walls) {
+        if (ThrowModule.testWallIntersection(nextX, nextY, radius, wall)) {
+          isOverWall = true;
+          if (nextZ >= wall.wallHeight - 0.02) {
+            surfaceZ = Math.max(surfaceZ, wall.wallHeight);
+          } else if (prevZ >= wall.wallHeight - 0.05 && vz <= 0) {
+            surfaceZ = Math.max(surfaceZ, wall.wallHeight);
+          } else {
+            hitWalls.push(wall);
+          }
+        }
+      }
+
+      // Ground / wall-top landing, bounce, and rolling friction
+      if (canFall) {
+        if (nextZ <= surfaceZ) {
+          if (!groundTouchPoint) {
+            const zSpan = prevZ - rawNextZ;
+            const touchFrac = zSpan > 1e-6 ? Math.max(0, Math.min(1, (prevZ - surfaceZ) / zSpan)) : 1;
+            groundTouchPoint = {
+              x: prevX + (nextX - prevX) * touchFrac,
+              y: prevY + (nextY - prevY) * touchFrac,
+              z: surfaceZ,
+            };
+          }
+          nextZ = surfaceZ;
+          if (verticalBounce && restitution > 0.05 && Math.abs(vz) > 1.2) {
+            vz = -vz * restitution;
+            horzSpeed = Math.max(0, horzSpeed - groundDecel * dt * 2.0);
+          } else {
+            vz = 0;
+            horzSpeed = Math.max(0, horzSpeed - groundDecel * dt);
+          }
+        }
+      } else {
+        horzSpeed = Math.max(0, horzSpeed - groundDecel * dt);
+      }
+
+      // Evaluate exact earliest sub-step hit fraction in [0, 1] across boundary, wall, and entities
+      // so the endpoint marker moves continuously without discrete 1/60s step-overshoot jitter.
+      const segDx = nextX - prevX;
+      const segDy = nextY - prevY;
+      const clampedNextZ = Math.max(0, nextZ);
+
+      let bestHitFrac = Infinity;
+      let bestHitKind: "boundary" | "wall" | "entity" | null = null;
+      let bestWallId: string | null = null;
+      let bestEntity: GameObject | null = null;
+
+      // 1. Exact world boundary intersection fraction
+      const minX = radius;
+      const maxX = Math.max(radius, arena.width - radius);
+      const minY = radius;
+      const maxY = Math.max(radius, arena.height - radius);
+      if (nextX <= minX || nextX >= maxX || nextY <= minY || nextY >= maxY) {
+        let bFrac = 1.0;
+        if (segDx < -1e-7 && nextX <= minX) {
+          bFrac = Math.min(bFrac, Math.max(0, (minX - prevX) / segDx));
+        } else if (segDx > 1e-7 && nextX >= maxX) {
+          bFrac = Math.min(bFrac, Math.max(0, (maxX - prevX) / segDx));
+        }
+        if (segDy < -1e-7 && nextY <= minY) {
+          bFrac = Math.min(bFrac, Math.max(0, (minY - prevY) / segDy));
+        } else if (segDy > 1e-7 && nextY >= maxY) {
+          bFrac = Math.min(bFrac, Math.max(0, (maxY - prevY) / segDy));
+        }
+        if (bFrac < bestHitFrac) {
+          bestHitFrac = bFrac;
+          bestHitKind = "boundary";
+        }
+      }
+
+      // 2. Exact earliest wall face contact fraction via binary search across all intersecting walls
+      for (const wall of hitWalls) {
+        let lo = 0;
+        let hi = 1;
+        for (let iter = 0; iter < 10; iter++) {
+          const mid = (lo + hi) * 0.5;
+          if (ThrowModule.testWallIntersection(prevX + segDx * mid, prevY + segDy * mid, radius, wall)) {
+            hi = mid;
+          } else {
+            lo = mid;
+          }
+        }
+        const wFrac = hi;
+        if (wFrac < bestHitFrac) {
+          bestHitFrac = wFrac;
+          bestHitKind = "wall";
+          bestWallId = wall.id;
+        }
+      }
+
+      // 3. Exact earliest entity / object circle-sweep intersection fraction
+      const segLenSq = segDx * segDx + segDy * segDy;
+      for (const ent of candidateEntities) {
+        const entR = ent.colliderRadius > 0 ? ent.colliderRadius : 0.25;
+        const sumR = radius + entR;
+        const sumRSq = sumR * sumR;
+        const ocX = prevX - ent.position.x;
+        const ocY = prevY - ent.position.y;
+        const ocDistSq = ocX * ocX + ocY * ocY;
+        let eFrac: number | null = null;
+        if (ocDistSq <= sumRSq) {
+          if (ocDistSq <= 1e-8 || ocX * segDx + ocY * segDy < -1e-6) {
+            eFrac = 0;
+          }
+        } else if (segLenSq > 1e-10) {
+          const bHalf = ocX * segDx + ocY * segDy;
+          const cVal = ocDistSq - sumRSq;
+          const disc = bHalf * bHalf - segLenSq * cVal;
+          if (disc >= 0) {
+            const cand = (-bHalf - Math.sqrt(disc)) / segLenSq;
+            if (cand >= 0 && cand <= 1) {
+              eFrac = cand;
+            }
+          }
+        }
+        if (eFrac !== null && eFrac < bestHitFrac) {
+          const hitZAtE = prevZ + (clampedNextZ - prevZ) * eFrac;
+          const entZ = ent.position.z ?? 0;
+          const entHeight = ent.isCharacter ? Math.max(0.8, entR * 2.2) : Math.max(0.45, entR * 2.0);
+          if (hitZAtE <= entZ + entHeight && hitZAtE + radius * 1.6 >= entZ) {
+            bestHitFrac = eFrac;
+            bestHitKind = "entity";
+            bestEntity = ent;
+          }
+        }
+      }
+
+      if (bestHitKind !== null) {
+        const clampedFrac = Math.max(0, Math.min(1, bestHitFrac));
+        const hx = Math.max(minX, Math.min(maxX, prevX + segDx * clampedFrac));
+        const hy = Math.max(minY, Math.min(maxY, prevY + segDy * clampedFrac));
+        const hz = Math.max(0, prevZ + (clampedNextZ - prevZ) * clampedFrac);
+        const ht = prevT + dt * clampedFrac;
+        if (hz > peakHeight) peakHeight = hz;
+
+        points.push({
+          x: hx,
+          y: hy,
+          z: hz,
+          t: ht,
+          couldClearWall: hz > arena.wallHeight,
+          isOverWall: bestHitKind === "wall" ? true : isOverWall,
+          collidesWall: bestHitKind === "wall" || bestHitKind === "boundary",
+        });
+
+        if (bestHitKind === "boundary") {
+          isBlocked = true;
+          hitType = "boundary";
+        } else if (bestHitKind === "wall") {
+          isBlocked = true;
+          blockedWallId = bestWallId;
+          hitType = "wall";
+        } else {
+          hitEntity = bestEntity;
+          hitType = "entity";
+        }
+        break;
+      }
+
+      if (clampedNextZ > peakHeight) {
+        peakHeight = clampedNextZ;
+      }
+
+      // Smooth sub-step stop when horizontal speed decelerates to rest on ground
+      if (horzSpeed <= 0.08 && clampedNextZ <= surfaceZ + 0.01 && Math.abs(vz) <= 0.05) {
+        const stopFrac = prevHorzSpeed > horzSpeed + 1e-6
+          ? Math.max(0, Math.min(1, (prevHorzSpeed - 0.08) / (prevHorzSpeed - horzSpeed)))
+          : 1;
+        const stopX = prevX + segDx * stopFrac * 0.5;
+        const stopY = prevY + segDy * stopFrac * 0.5;
+        points.push({
+          x: stopX,
+          y: stopY,
+          z: clampedNextZ,
+          t: prevT + dt * stopFrac,
+          couldClearWall: clampedNextZ > arena.wallHeight,
+          isOverWall,
+          collidesWall: false,
+        });
+        hitType = "rest";
+        break;
+      }
+
+      points.push({
+        x: nextX,
+        y: nextY,
+        z: clampedNextZ,
+        t,
+        couldClearWall: clampedNextZ > arena.wallHeight,
+        isOverWall,
+        collidesWall: false,
+      });
+
+      x = nextX;
+      y = nextY;
+      z = clampedNextZ;
+    }
+
+    const lastPoint = points[points.length - 1] ?? { x: startX, y: startY, z: startZ, t: 0 };
+    return {
+      points,
+      landPoint: {
+        x: lastPoint.x,
+        y: lastPoint.y,
+        z: lastPoint.z,
+      },
+      isBlockedByWall: isBlocked,
+      isLandingOnWallTop: lastPoint.z > 0.02,
+      blockedAtWallId: blockedWallId,
+      targetObject: hitEntity,
+      targetSurfaceHeight: lastPoint.z,
+      isAutoLocked: false,
+      peakHeight,
+      flightTime: lastPoint.t,
+      colliderRadius: radius,
+      visualShape,
+      launchVel: { vx: vx0, vy: vy0, vz: vz0 },
+      launchPos: { x: startX, y: startY, z: startZ },
+      lockedTargetPos: null,
+      maxSpeed: options?.maxPossibleSpeed ?? speed,
+      tMin: lastPoint.t,
+      tMax: lastPoint.t,
+      tOpt: lastPoint.t,
+      optimalRatio: 0,
+      savedArcRatio: 0,
+      hasUserSetArcRatio: false,
+      isPowerThrow: true,
+      powerThrowHitType: hitType,
+      powerThrowChargeProgress: options?.powerChargeProgress ?? 1.0,
+      groundTouchPoint,
+      dirAngle,
+    } as any;
   }
 }

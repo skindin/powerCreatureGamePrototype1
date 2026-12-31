@@ -11,13 +11,15 @@ import { ControlsInspector } from "../ui/devpanel/inspectors/ControlsInspector.j
 import { ControlSchemaArbiter } from "../input/schema/ControlSchemaArbiter.js";
 import { ModularBlockEvaluator } from "../input/schema/ModularBlockEvaluator.js";
 import { ControlBlockInheritance } from "../input/schema/ControlBlockInheritance.js";
-import { projectStickToViewportEdge } from "../input/schema/RawVectorAimHelper.js";
+import { TouchControlsRuntime } from "../input/touch/TouchControlsRuntime.js";
+import { projectStickToViewportEdge, resolveRawVectorPresetMaxDistance } from "../input/schema/RawVectorAimHelper.js";
 import {
   DefaultControlBlocks,
   DefaultGamepadControlBlocks,
   DEFAULT_RAW_VECTOR_PRESETS,
 } from "../input/schema/presets/DefaultControlSchemas.js";
-import type { ControlExecutionContext, ControlRule } from "../input/schema/ControlSchemaTypes.js";
+import { stepProportionalStickLerp, type ControlExecutionContext, type ControlRule } from "../input/schema/ControlSchemaTypes.js";
+import { getGlobalGamepadStickLerp } from "../input/GamepadStickLerpStore.js";
 import { prefabManager } from "./prefab/PrefabManager.js";
 import { applyCharacterConfig, serializeCharacter } from "../config/WorldConfig.js";
 import { CharacterSelectModal } from "../ui/CharacterSelectModal.js";
@@ -25,14 +27,23 @@ import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.j
 import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
 import { BulletManager } from "./bullet/BulletManager.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./PlayerNamePolicy.js";
+import {
+  BotController,
+  attachBotController,
+  getBotController,
+  detachBotController,
+  type BotProfilePatch,
+} from "../ai/index.js";
 
 export interface PlayerEntry {
   id: string; // "keyboard" | "gamepad-0" | "gamepad-1" | ...
   name: string;
   deviceInfo?: string;
   playerNumber: number; // 1, 2, 3, 4
+  localJoinOrder?: number;
   color: string;
   isKeyboard: boolean;
+  isTouch?: boolean;
   slotIndex?: number;
   character: Character;
   wasCursorVisible?: boolean;
@@ -98,9 +109,27 @@ export class PlayerManager {
   public players: Map<string, PlayerEntry> = new Map();
   public remotePlayers: Map<string, Character> = new Map();
   public dummyCharacters: Character[] = [];
+  public botCharacters: Character[] = [];
+  private botTickCounter = 0;
   public onPlayersChanged?: () => void;
+  public onTouchUiVisibilityChanged?: (visible: boolean) => void;
+  public isTouchPrimarySession: boolean = false;
+  public touchSessionPlayerId: string | null = null;
+  public activeTouchSessionDevice: "touch" | "gamepad" | "keyboard" = "touch";
+  public activeTouchSessionGamepadSlot: number | null = null;
+  public touchControlsRuntime: TouchControlsRuntime = new TouchControlsRuntime();
   public onReliableActionDispatched?: (action: ReliableActionCommand) => void;
   private lastHeldObjectIds: Map<string, string | null> = new Map();
+  private activeSweptGrabSeekers: Array<{
+    playerId: string;
+    entry?: PlayerEntry;
+    char: Character;
+    aimTarget: { x: number; y: number } | null;
+    isKeyboardPlayer: boolean;
+    slotIndex?: number;
+    pktTick: number;
+    isReplay: boolean;
+  }> = [];
   private lastGrappledTargetIds: Map<string, string | null> = new Map();
   private grabSuppressedStates: Map<string, GrabSuppressionState> = new Map();
   public baseCharacter: Character;
@@ -110,6 +139,19 @@ export class PlayerManager {
   public onObjectDepleted?: (objectId: string) => void;
   public isOnlineMode: boolean = false;
   public onPriorityGrabRequested?: (localPlayerId: string, charId: string, targetObjectId: string) => void;
+  public onBeforePromptCharacterSelect?: (info: {
+    playerId: string;
+    localJoinOrder: number;
+    slotIndex?: number;
+    deviceName?: string;
+    proceed: () => void;
+    onCancel: () => void;
+  }) => boolean;
+  public onCharacterSelectCancelled?: (playerId: string) => void;
+  private localJoinOrderByPlayerId: Map<string, number> = new Map();
+  private nextLocalJoinOrder: number = 1;
+  private pendingOnlineUsernames: Map<string, { name: string; isCustom: boolean }> = new Map();
+  private pendingSelectPlayerNumbers: Map<string, number> = new Map();
   private prevKeysPressed: Set<string> = new Set();
   private prevMouseButtons: Set<number> = new Set();
   private prevGamepadButtons: Map<number, Set<number>> = new Map();
@@ -178,15 +220,72 @@ export class PlayerManager {
 
     // Hook input manager on-demand join & disconnect callbacks
     this.inputManager.onKeyboardJoin = () => {
+      if (CharacterSelectModal.getInstance().isOpen("touch")) return;
+      if (this.isTouchPrimarySession) {
+        this.switchTouchSessionToKeyboard();
+        return;
+      }
       this.promptCharacterSelect("keyboard");
     };
 
     this.inputManager.onGamepadJoin = (slotIndex: number) => {
+      if (CharacterSelectModal.getInstance().isOpen("touch")) return;
+      if (this.isTouchPrimarySession) {
+        this.switchTouchSessionToGamepad(slotIndex);
+        return;
+      }
       const slot = this.inputManager.gamepadSlots.get(slotIndex);
       this.promptCharacterSelect(`gamepad-${slotIndex}`, slotIndex, slot?.id);
     };
 
+    this.inputManager.onAuthenticTouch = () => {
+      if (CharacterSelectModal.getInstance().isOpen()) {
+        return;
+      }
+      if (!this.isTouchPrimarySession) {
+        if (this.players.size === 1) {
+          this.adoptSinglePlayerIntoTouchSession();
+          return;
+        }
+        if (this.players.size > 0) {
+          return;
+        }
+        this.promptCharacterSelect("touch");
+      } else {
+        this.switchTouchSessionToTouch();
+      }
+    };
+
+    this.inputManager.onTouchSessionKeyboardInput = () => {
+      if (this.isTouchPrimarySession) {
+        this.switchTouchSessionToKeyboard();
+      }
+    };
+
+    this.inputManager.onTouchSessionGamepadInput = (slotIndex: number) => {
+      if (this.isTouchPrimarySession) {
+        this.switchTouchSessionToGamepad(slotIndex);
+      }
+    };
+
+    this.inputManager.getTouchSessionGamepadSlot = () =>
+      this.isTouchPrimarySession && this.activeTouchSessionDevice === "gamepad"
+        ? this.activeTouchSessionGamepadSlot
+        : null;
+
+    this.inputManager.getTouchSessionCharacter = () =>
+      this.getTouchSessionEntry()?.character ?? null;
+
     this.inputManager.onGamepadDisconnected = (slotIndex: number) => {
+      if (this.isTouchPrimarySession) {
+        const wasActiveSlot = this.activeTouchSessionGamepadSlot === slotIndex;
+        if (wasActiveSlot) {
+          this.switchTouchSessionToTouch();
+        }
+        if (wasActiveSlot || this.touchSessionPlayerId === `gamepad-${slotIndex}`) {
+          return;
+        }
+      }
       this.removeGamepadPlayer(slotIndex);
     };
 
@@ -229,7 +328,101 @@ export class PlayerManager {
     const activeChars = Array.from(this.players.values()).map((p) => p.character);
     const remotes = Array.from(this.remotePlayers.values()).map((r: any) => r.character || r);
     const dummies = this.dummyCharacters;
-    return [...activeChars, ...remotes, ...dummies];
+    return [...activeChars, ...remotes, ...dummies, ...this.botCharacters];
+  }
+
+  public addBotCharacter(char: Character, controller?: BotController): Character {
+    char.controllerType = "ai";
+    char.role = "local_ai";
+    if (controller) {
+      attachBotController(char, controller);
+    } else if (!getBotController(char)) {
+      attachBotController(char, new BotController());
+    }
+    if (!this.botCharacters.includes(char)) {
+      this.botCharacters.push(char);
+    }
+    this.arena.syncEntitiesWithWalls([char]);
+    this.onPlayersChanged?.();
+    return char;
+  }
+
+  public spawnBot(options?: {
+    name?: string;
+    prefabId?: string;
+    scriptId?: string;
+    profile?: BotProfilePatch;
+    x?: number;
+    y?: number;
+    color?: string;
+  }): Character {
+    const index = this.botCharacters.length + 1;
+    const defaultSpawn = HealthModule.getRandomSpawnPosition({
+      existingEntities: this.allCharacters,
+      fallbackSlotIndex: index,
+    });
+    const x = options?.x ?? defaultSpawn.x;
+    const y = options?.y ?? defaultSpawn.y;
+    const color = options?.color ?? "#38bdf8";
+    const name = options?.name ?? `🤖 Bot ${index}`;
+    const botId = `bot_${Date.now()}_${index}`;
+    const resolvedPrefabId = options?.prefabId || "prefab_bot";
+
+    const char = new Character({
+      id: botId,
+      x,
+      y,
+      color,
+      colliderRadius: 0.44,
+      mass: 1.2,
+      strength: 1.0,
+      playerId: botId,
+      playerNumber: 0,
+      name,
+      hasCustomName: true,
+      controllerType: "ai",
+      role: "local_ai",
+    });
+
+    const pf = prefabManager.get(resolvedPrefabId) ?? prefabManager.get("prefab_player");
+    const usedFallbackGoat = Boolean(pf && pf.id === "prefab_player" && resolvedPrefabId === "prefab_bot");
+    if (pf && pf.archetype instanceof Character) {
+      applyCharacterConfig(char, serializeCharacter(pf.archetype, { skipControlSchema: true }));
+    }
+    if (usedFallbackGoat) {
+      char.laserModule = null;
+    }
+    if (char.rigidbodyModule) {
+      char.baseMass = char.rigidbodyModule.mass;
+    }
+    char.prefabId = resolvedPrefabId;
+    char.id = botId;
+    char.playerId = botId;
+    char.name = name;
+    char.hasCustomName = true;
+    char.color = color;
+    char.playerColor = color;
+    char.position.x = x;
+    char.position.y = y;
+    char.position.z = defaultSpawn.z ?? 0;
+
+    const controller = new BotController({
+      scriptId: options?.scriptId,
+      profile: options?.profile,
+    });
+    return this.addBotCharacter(char, controller);
+  }
+
+  public removeBotCharacter(charOrId: Character | string): boolean {
+    const idx = this.botCharacters.findIndex((b) =>
+      typeof charOrId === "string" ? b.id === charOrId || b.playerId === charOrId : b === charOrId
+    );
+    if (idx === -1) return false;
+    const [removed] = this.botCharacters.splice(idx, 1);
+    removed.cleanupBeforeRemoval();
+    detachBotController(removed);
+    this.onPlayersChanged?.();
+    return true;
   }
 
   public get primaryCharacter(): Character {
@@ -438,10 +631,19 @@ export class PlayerManager {
 
   public static readonly MAX_LOCAL_PLAYERS = 4;
 
-  public getNextPlayerNumber(): number {
+  public getNextPlayerNumber(excludePlayerId?: string): number {
     const used = new Set<number>();
     for (const p of this.players.values()) {
       used.add(p.playerNumber);
+    }
+    const modal = CharacterSelectModal.getInstance();
+    for (const [pid, num] of this.pendingSelectPlayerNumbers.entries()) {
+      if (pid === excludePlayerId) continue;
+      if (!modal.isOpen(pid) && !this.players.has(pid)) {
+        this.pendingSelectPlayerNumbers.delete(pid);
+        continue;
+      }
+      used.add(num);
     }
     for (let num = 1; num <= PlayerManager.MAX_LOCAL_PLAYERS; num++) {
       if (!used.has(num)) return num;
@@ -481,21 +683,105 @@ export class PlayerManager {
     }
   }
 
+  public getOrAssignLocalJoinOrder(playerId: string): number {
+    const existing = this.localJoinOrderByPlayerId.get(playerId);
+    if (existing !== undefined) return existing;
+    const assigned = this.nextLocalJoinOrder++;
+    this.localJoinOrderByPlayerId.set(playerId, assigned);
+    return assigned;
+  }
+
+  public getLocalJoinOrder(playerId: string): number {
+    return this.localJoinOrderByPlayerId.get(playerId) ?? this.nextLocalJoinOrder;
+  }
+
+  public getOldestLocalPlayer(): PlayerEntry | null {
+    let oldest: PlayerEntry | null = null;
+    let oldestOrder = Infinity;
+    for (const p of this.players.values()) {
+      const order = p.localJoinOrder ?? this.getLocalJoinOrder(p.id);
+      if (order < oldestOrder) {
+        oldestOrder = order;
+        oldest = p;
+      }
+    }
+    return oldest;
+  }
+
+  public isOldestLocalPlayer(playerId: string | null): boolean {
+    if (this.players.size === 0) return true;
+    if (!playerId) return false;
+    return this.getOldestLocalPlayer()?.id === playerId;
+  }
+
+  public setPendingOnlineUsername(playerId: string, name: string, isCustom: boolean): void {
+    this.pendingOnlineUsernames.set(playerId, { name, isCustom });
+  }
+
+  public clearPendingOnlineUsernames(): void {
+    this.pendingOnlineUsernames.clear();
+  }
+
   public promptCharacterSelect(playerId: string, slotIndex?: number, deviceName?: string): void {
+    if (this.isTouchPrimarySession && playerId !== "touch") {
+      if (playerId === "keyboard") {
+        this.switchTouchSessionToKeyboard();
+      } else if (slotIndex !== undefined) {
+        this.switchTouchSessionToGamepad(slotIndex);
+      }
+      return;
+    }
     if (this.players.has(playerId)) return;
     if (this.players.size >= PlayerManager.MAX_LOCAL_PLAYERS) return;
 
     const modal = CharacterSelectModal.getInstance();
     if (modal.isOpen(playerId)) return;
 
-    const playerNum = this.getNextPlayerNumber();
-    modal.open({
-      playerNumber: playerNum,
-      playerId,
-      onSelect: (prefabId) => {
-        this.spawnPlayerWithPrefab(playerId, prefabId, playerNum, slotIndex, deviceName);
-      },
-    });
+    const hadJoinOrder = this.localJoinOrderByPlayerId.has(playerId);
+    const localJoinOrder = this.getOrAssignLocalJoinOrder(playerId);
+    const cancelJoin = () => {
+      this.pendingSelectPlayerNumbers.delete(playerId);
+      this.pendingOnlineUsernames.delete(playerId);
+      if (!hadJoinOrder && !this.players.has(playerId)) {
+        this.localJoinOrderByPlayerId.delete(playerId);
+        if (this.players.size === 0 && this.localJoinOrderByPlayerId.size === 0) {
+          this.nextLocalJoinOrder = 1;
+        }
+      }
+      this.onCharacterSelectCancelled?.(playerId);
+    };
+    const openModal = () => {
+      if (this.players.has(playerId)) return;
+      if (this.players.size >= PlayerManager.MAX_LOCAL_PLAYERS) return;
+      if (modal.isOpen(playerId)) return;
+
+      const playerNum = this.getNextPlayerNumber(playerId);
+      this.pendingSelectPlayerNumbers.set(playerId, playerNum);
+      modal.open({
+        playerNumber: playerNum,
+        playerId,
+        allowCancel: true,
+        onSelect: (prefabId) => {
+          this.pendingSelectPlayerNumbers.delete(playerId);
+          this.spawnPlayerWithPrefab(playerId, prefabId, playerNum, slotIndex, deviceName);
+        },
+        onCancel: cancelJoin,
+      });
+    };
+
+    if (this.isOnlineMode && this.onBeforePromptCharacterSelect) {
+      const intercepted = this.onBeforePromptCharacterSelect({
+        playerId,
+        localJoinOrder,
+        slotIndex,
+        deviceName,
+        proceed: openModal,
+        onCancel: cancelJoin,
+      });
+      if (intercepted) return;
+    }
+
+    openModal();
   }
 
   public spawnPlayerWithPrefab(
@@ -506,23 +792,41 @@ export class PlayerManager {
     _deviceName?: string
   ): Character {
     const isKeyboard = playerId === "keyboard";
+    const isTouch = playerId === "touch";
     const existing = this.players.get(playerId);
     if (existing) return existing.character;
 
+    this.pendingSelectPlayerNumbers.delete(playerId);
+    const usedPlayerNums = new Set<number>();
+    for (const p of this.players.values()) {
+      usedPlayerNums.add(p.playerNumber);
+    }
+    const assignedPlayerNum = usedPlayerNums.has(playerNum)
+      ? this.getNextPlayerNumber(playerId)
+      : playerNum;
+
     const targetPrefab = prefabManager.get(prefabId);
-    const color = PLAYER_COLORS[(playerNum - 1) % PLAYER_COLORS.length];
-    const slotSpawn = HealthModule.getRandomSpawnPosition({ existingEntities: this.allCharacters, fallbackSlotIndex: playerNum - 1 });
+    const color = PLAYER_COLORS[(assignedPlayerNum - 1) % PLAYER_COLORS.length];
+    const slotSpawn = HealthModule.getRandomSpawnPosition({ existingEntities: this.allCharacters, fallbackSlotIndex: assignedPlayerNum - 1 });
+
+    const localJoinOrder = this.getOrAssignLocalJoinOrder(playerId);
+    const pendingOnline = this.isOnlineMode ? this.pendingOnlineUsernames.get(playerId) : undefined;
+    if (pendingOnline) {
+      this.pendingOnlineUsernames.delete(playerId);
+    }
 
     const isBaseUnassigned = !Array.from(this.players.values()).some((p) => p.character === this.baseCharacter);
-    const defaultHandle = (isKeyboard || isBaseUnassigned)
-      ? (() => {
-        try {
-          const h = localStorage.getItem("pcg_player_handle");
-          if (h && !isReservedOrArchetypeName(h, prefabManager)) return h.trim();
-        } catch { }
-        return `Player ${playerNum}`;
-      })()
-      : `Player ${playerNum}`;
+    const defaultHandle = pendingOnline
+      ? pendingOnline.name
+      : (isKeyboard || isBaseUnassigned)
+        ? (() => {
+          try {
+            const h = localStorage.getItem("pcg_player_handle");
+            if (h && !isReservedOrArchetypeName(h, prefabManager)) return h.trim();
+          } catch { }
+          return `Player ${assignedPlayerNum}`;
+        })()
+        : `Player ${assignedPlayerNum}`;
 
     let char: Character;
     let preservedServerIdentity: {
@@ -536,7 +840,7 @@ export class PlayerManager {
 
     if (isBaseUnassigned) {
       char = this.baseCharacter;
-      if (this.isOnlineMode && char.serverCharId) {
+      if (this.isOnlineMode && char.serverCharId && !usedPlayerNums.has(char.playerNumber)) {
         preservedServerIdentity = {
           serverCharId: char.serverCharId,
           playerNumber: char.playerNumber,
@@ -547,7 +851,7 @@ export class PlayerManager {
         };
       }
       char.playerId = playerId;
-      char.playerNumber = preservedServerIdentity?.playerNumber ?? playerNum;
+      char.playerNumber = preservedServerIdentity?.playerNumber ?? assignedPlayerNum;
       char.playerColor = preservedServerIdentity?.color ?? color;
       char.color = preservedServerIdentity?.color ?? color;
       char.name = preservedServerIdentity?.hasCustomName ? preservedServerIdentity.name : defaultHandle;
@@ -560,23 +864,27 @@ export class PlayerManager {
         mass: 1.2,
         strength: 1.0,
         playerId,
-        playerNumber: playerNum,
+        playerNumber: assignedPlayerNum,
         name: defaultHandle,
         hasCustomName: false,
       });
     }
 
-    const resolvedNum = preservedServerIdentity?.playerNumber ?? playerNum;
-    const preservedHasCustom = preservedServerIdentity
-      ? (preservedServerIdentity.hasCustomName && !isReservedOrArchetypeName(preservedServerIdentity.name, prefabManager))
-      : !isReservedOrArchetypeName(defaultHandle, prefabManager);
-    const preservedName = preservedServerIdentity?.hasCustomName
-      ? resolvePlayerDisplayName(preservedServerIdentity.name, resolvedNum, prefabManager)
-      : resolvePlayerDisplayName(defaultHandle, resolvedNum, prefabManager);
+    const resolvedNum = preservedServerIdentity?.playerNumber ?? assignedPlayerNum;
+    const preservedHasCustom = pendingOnline
+      ? pendingOnline.isCustom
+      : preservedServerIdentity
+        ? (preservedServerIdentity.hasCustomName && !isReservedOrArchetypeName(preservedServerIdentity.name, prefabManager))
+        : !isReservedOrArchetypeName(defaultHandle, prefabManager);
+    const preservedName = pendingOnline
+      ? (pendingOnline.isCustom ? pendingOnline.name.trim() : `Player ${resolvedNum}`)
+      : preservedServerIdentity?.hasCustomName
+        ? resolvePlayerDisplayName(preservedServerIdentity.name, resolvedNum, prefabManager)
+        : resolvePlayerDisplayName(defaultHandle, resolvedNum, prefabManager);
 
     char.resetTransientControlState();
     if (targetPrefab && targetPrefab.archetype instanceof Character) {
-      const config = serializeCharacter(targetPrefab.archetype);
+      const config = serializeCharacter(targetPrefab.archetype, { skipControlSchema: true });
       applyCharacterConfig(char, config);
     }
 
@@ -608,7 +916,15 @@ export class PlayerManager {
 
     this.arena.syncEntitiesWithWalls([char]);
 
-    if (isKeyboard) {
+    if (isTouch) {
+      ControlsInspector.getActiveSchema(char);
+      this.isTouchPrimarySession = true;
+      this.inputManager.isTouchPrimarySession = true;
+      this.touchSessionPlayerId = playerId;
+      this.activeTouchSessionDevice = "touch";
+      this.activeTouchSessionGamepadSlot = null;
+      this.inputManager.notifyTouchActive();
+    } else if (isKeyboard) {
       this.inputManager.isKeyboardActive = true;
       this.inputManager.hasGameViewFocus = true;
       this.inputManager.isKeyboardSuspended = false;
@@ -623,18 +939,23 @@ export class PlayerManager {
     const entry: PlayerEntry = {
       id: playerId,
       name: char.name,
+      ...(isTouch ? { deviceInfo: "Mobile Touch" } : {}),
       playerNumber: char.playerNumber,
+      localJoinOrder,
       color: char.playerColor,
       character: char,
       isKeyboard,
+      ...(isTouch ? { isTouch: true } : {}),
       slotIndex,
     };
 
     this.players.set(playerId, entry);
     this.syncLocalPlayerSlots();
+    if (isTouch) {
+      this.onTouchUiVisibilityChanged?.(true);
+    }
     this.onPlayersChanged?.();
     this.onPlayerJoined?.(entry);
-    this.onPlayerPrefabChanged?.(entry, prefabId);
 
     return char;
   }
@@ -722,6 +1043,7 @@ export class PlayerManager {
       id: "keyboard",
       name: char.name || "Keyboard & Mouse",
       playerNumber: char.playerNumber,
+      localJoinOrder: this.getOrAssignLocalJoinOrder("keyboard"),
       color: char.playerColor,
       isKeyboard: true,
       character: char,
@@ -765,6 +1087,16 @@ export class PlayerManager {
     }
 
     this.players.delete("keyboard");
+    this.localJoinOrderByPlayerId.delete("keyboard");
+    if (this.touchSessionPlayerId === "keyboard") {
+      this.isTouchPrimarySession = false;
+      this.inputManager.isTouchPrimarySession = false;
+      this.touchSessionPlayerId = null;
+      this.activeTouchSessionDevice = "touch";
+      this.activeTouchSessionGamepadSlot = null;
+      this.touchControlsRuntime.clearAllTouches();
+      this.onTouchUiVisibilityChanged?.(false);
+    }
     this.inputManager.isKeyboardActive = false;
     this.syncLocalPlayerSlots();
     this.onPlayersChanged?.();
@@ -860,6 +1192,7 @@ export class PlayerManager {
       name: char.hasCustomName && char.name ? char.name : `Player ${char.playerNumber}`,
       deviceInfo: cleanName,
       playerNumber: char.playerNumber,
+      localJoinOrder: this.getOrAssignLocalJoinOrder(key),
       color: char.playerColor,
       isKeyboard: false,
       slotIndex,
@@ -910,6 +1243,16 @@ export class PlayerManager {
     }
 
     this.players.delete(key);
+    this.localJoinOrderByPlayerId.delete(key);
+    if (this.touchSessionPlayerId === key) {
+      this.isTouchPrimarySession = false;
+      this.inputManager.isTouchPrimarySession = false;
+      this.touchSessionPlayerId = null;
+      this.activeTouchSessionDevice = "touch";
+      this.activeTouchSessionGamepadSlot = null;
+      this.touchControlsRuntime.clearAllTouches();
+      this.onTouchUiVisibilityChanged?.(false);
+    }
 
     const slot = this.inputManager.gamepadSlots.get(slotIndex);
     if (slot) {
@@ -921,8 +1264,183 @@ export class PlayerManager {
     this.onPlayerRemoved?.(key);
   }
 
+  public getTouchSessionEntry(): PlayerEntry | null {
+    if (!this.isTouchPrimarySession) return null;
+    if (this.touchSessionPlayerId) {
+      const byId = this.players.get(this.touchSessionPlayerId);
+      if (byId) return byId;
+    }
+    const direct = this.players.get("touch");
+    if (direct) return direct;
+    for (const p of this.players.values()) {
+      if (p.isTouch) return p;
+    }
+    return null;
+  }
+
+  public adoptSinglePlayerIntoTouchSession(): boolean {
+    if (this.isTouchPrimarySession) {
+      this.switchTouchSessionToTouch();
+      return true;
+    }
+    if (this.players.size !== 1 || CharacterSelectModal.getInstance().isOpen()) {
+      return false;
+    }
+    const soleEntry = this.players.values().next().value;
+    if (!soleEntry) return false;
+    ControlsInspector.getActiveSchema(soleEntry.character);
+    soleEntry.isTouch = true;
+    soleEntry.isKeyboard = false;
+    soleEntry.slotIndex = undefined;
+    this.isTouchPrimarySession = true;
+    this.inputManager.isTouchPrimarySession = true;
+    this.touchSessionPlayerId = soleEntry.id;
+    this.activeTouchSessionDevice = "gamepad";
+    this.activeTouchSessionGamepadSlot = null;
+    this.switchTouchSessionToTouch();
+    return true;
+  }
+
+  public spawnTouchPlayer(): Character {
+    const existing = this.players.get("touch");
+    if (existing) {
+      this.switchTouchSessionToTouch();
+      return existing.character;
+    }
+
+    const char = this.baseCharacter;
+    char.playerId = "touch";
+    if (!char.prefabId) {
+      char.prefabId = "prefab_player";
+    }
+    char.playerNumber = 1;
+    char.playerColor = PLAYER_COLORS[0];
+    char.color = char.playerColor;
+    const savedHandle = (() => {
+      try { return localStorage.getItem("pcg_player_handle") || ""; } catch { return ""; }
+    })();
+    const candidate = !isReservedOrArchetypeName(char.name, prefabManager) ? char.name : savedHandle;
+    char.hasCustomName = !isReservedOrArchetypeName(candidate, prefabManager);
+    char.name = resolvePlayerDisplayName(candidate, 1, prefabManager);
+
+    // Ensure touch schema widgets/blocks are initialized (defaults to Laser Goat)
+    ControlsInspector.getActiveSchema(char);
+
+    this.isTouchPrimarySession = true;
+    this.inputManager.isTouchPrimarySession = true;
+    this.touchSessionPlayerId = "touch";
+    this.activeTouchSessionDevice = "touch";
+    this.activeTouchSessionGamepadSlot = null;
+    this.inputManager.notifyTouchActive();
+
+    const entry: PlayerEntry = {
+      id: "touch",
+      name: char.name || "Touch Player",
+      deviceInfo: "Mobile Touch",
+      playerNumber: char.playerNumber,
+      localJoinOrder: this.getOrAssignLocalJoinOrder("touch"),
+      color: char.playerColor,
+      isKeyboard: false,
+      isTouch: true,
+      character: char,
+    };
+    this.players.set("touch", entry);
+    this.syncLocalPlayerSlots();
+    this.onTouchUiVisibilityChanged?.(true);
+    this.onPlayersChanged?.();
+    this.onPlayerJoined?.(entry);
+    return char;
+  }
+
+  public switchTouchSessionToGamepad(slotIndex: number): void {
+    if (!this.isTouchPrimarySession) return;
+    if (this.activeTouchSessionDevice === "gamepad" && this.activeTouchSessionGamepadSlot === slotIndex) {
+      return;
+    }
+    this.touchControlsRuntime.clearAllTouches();
+    this.inputManager.clearHeldInputs();
+    this.inputManager.isKeyboardActive = false;
+    this.activeTouchSessionDevice = "gamepad";
+    this.activeTouchSessionGamepadSlot = slotIndex;
+    const touchEntry = this.getTouchSessionEntry();
+    if (touchEntry) {
+      touchEntry.slotIndex = slotIndex;
+    }
+    const slot = this.inputManager.gamepadSlots.get(slotIndex);
+    if (slot) {
+      slot.isActive = true;
+      slot.aimOffsetInitialized = false;
+    }
+    this.onTouchUiVisibilityChanged?.(false);
+    this.onPlayersChanged?.();
+  }
+
+  public switchTouchSessionToKeyboard(): void {
+    if (!this.isTouchPrimarySession) return;
+    if (this.activeTouchSessionDevice === "keyboard") return;
+    this.touchControlsRuntime.clearAllTouches();
+    this.inputManager.suppressHeldGamepadButtons();
+    this.activeTouchSessionDevice = "keyboard";
+    this.activeTouchSessionGamepadSlot = null;
+    const touchEntry = this.getTouchSessionEntry();
+    if (touchEntry) {
+      touchEntry.slotIndex = undefined;
+    }
+    this.inputManager.isKeyboardActive = true;
+    this.inputManager.hasGameViewFocus = true;
+    this.inputManager.isKeyboardSuspended = false;
+    this.onTouchUiVisibilityChanged?.(false);
+    this.onPlayersChanged?.();
+  }
+
+  public switchTouchSessionToTouch(): void {
+    if (!this.isTouchPrimarySession) return;
+    if (this.activeTouchSessionDevice === "touch") {
+      this.inputManager.notifyTouchActive();
+      this.onTouchUiVisibilityChanged?.(true);
+      return;
+    }
+    this.inputManager.clearHeldInputs();
+    this.inputManager.suppressHeldGamepadButtons();
+    this.inputManager.notifyTouchActive();
+    this.activeTouchSessionDevice = "touch";
+    this.activeTouchSessionGamepadSlot = null;
+    const touchEntry = this.getTouchSessionEntry();
+    if (touchEntry) {
+      touchEntry.slotIndex = undefined;
+    }
+    this.onTouchUiVisibilityChanged?.(true);
+    this.onPlayersChanged?.();
+  }
+
+  public removeTouchPlayer(): void {
+    const entry = this.players.get("touch") || this.getTouchSessionEntry();
+    if (!entry) return;
+    const removedId = entry.id;
+    this.touchControlsRuntime.clearAllTouches();
+    entry.character.cleanupBeforeRemoval();
+    entry.character.resetTransientControlState();
+    entry.character.velocity.x = 0;
+    entry.character.velocity.y = 0;
+    entry.character.playerId = "";
+    this.baseCharacter = entry.character;
+    this.players.delete(removedId);
+    this.localJoinOrderByPlayerId.delete(removedId);
+    this.isTouchPrimarySession = false;
+    this.inputManager.isTouchPrimarySession = false;
+    this.touchSessionPlayerId = null;
+    this.activeTouchSessionDevice = "touch";
+    this.activeTouchSessionGamepadSlot = null;
+    this.onTouchUiVisibilityChanged?.(false);
+    this.syncLocalPlayerSlots();
+    this.onPlayersChanged?.();
+    this.onPlayerRemoved?.(removedId);
+  }
+
   public removePlayer(playerId: string): void {
-    if (playerId === "keyboard") {
+    if (playerId === "touch") {
+      this.removeTouchPlayer();
+    } else if (playerId === "keyboard") {
       this.removeKeyboardPlayer();
     } else if (playerId.startsWith("gamepad-")) {
       const idx = parseInt(playerId.replace("gamepad-", ""), 10);
@@ -940,10 +1458,18 @@ export class PlayerManager {
     const input = this.inputManager;
 
     // 1. Keyboard & Mouse Input Capture (Fully Schema-Driven via kSchema)
-    const kEntry = this.players.get("keyboard");
-    const isUnassignedKeyboard = !kEntry && this.players.size === 0 && input.isKeyboardActive && !input.isKeyboardSuspended;
+    const tEntry = this.getTouchSessionEntry();
+    const touchUsingKeyboard = Boolean(tEntry && this.isTouchPrimarySession && this.activeTouchSessionDevice === "keyboard");
+    const rawKbEntry = this.players.get("keyboard");
+    const kEntry =
+      rawKbEntry && (!rawKbEntry.isTouch || touchUsingKeyboard)
+        ? rawKbEntry
+        : touchUsingKeyboard
+          ? tEntry ?? undefined
+          : undefined;
+    const isUnassignedKeyboard = !kEntry && !this.isTouchPrimarySession && this.players.size === 0 && input.isKeyboardActive && !input.isKeyboardSuspended;
     const kCharCheck = kEntry ? kEntry.character : this.baseCharacter;
-    if ((kEntry || isUnassignedKeyboard) && !input.isKeyboardSuspended && !kCharCheck.isDying && !(kCharCheck as any).isAwaitingRespawn) {
+    if ((kEntry || isUnassignedKeyboard) && !input.isKeyboardSuspended && !input.isKeyboardMenuBlockingInput?.() && !kCharCheck.isDying && !(kCharCheck as any).isAwaitingRespawn) {
       const kChar = kEntry ? kEntry.character : this.baseCharacter;
       const kSchema = ControlsInspector.getActiveSchema(kChar);
       const isHolding = kChar.heldObject !== null || Boolean(kChar.grappledTarget) || Boolean(kChar.telekineticTarget);
@@ -1019,13 +1545,17 @@ export class PlayerManager {
       }
       if (kSchema.keyboardMouse.blocks && kSchema.keyboardMouse.blocks.length > 0) {
         const packet = ModularBlockEvaluator.evaluateBlocks(kSchema.keyboardMouse.blocks, execCtx, input);
-        map.set("keyboard", packet);
+        const targetId = touchUsingKeyboard ? (tEntry?.id || "touch") : "keyboard";
+        packet.playerId = targetId;
+        map.set(targetId, packet);
         input.aimLockRawDelta = 0;
         input.aimLockRawDx = 0;
         input.aimLockRawDy = 0;
       } else if (kSchema.keyboardMouse.channels) {
         const packet = ControlSchemaArbiter.evaluateChannels(kSchema.keyboardMouse.channels, execCtx, input);
-        map.set("keyboard", packet);
+        const targetId = touchUsingKeyboard ? (tEntry?.id || "touch") : "keyboard";
+        packet.playerId = targetId;
+        map.set(targetId, packet);
         input.aimLockRawDelta = 0;
         input.aimLockRawDx = 0;
         input.aimLockRawDy = 0;
@@ -1262,10 +1792,116 @@ export class PlayerManager {
       }
     }
 
+    // 1b. Mobile Touch Input Capture (mutually exclusive with keyboard/gamepad on the same character)
+    if (tEntry && this.isTouchPrimarySession && this.activeTouchSessionDevice === "touch") {
+      const tChar = tEntry.character;
+      if (!tChar.isDying && !(tChar as any).isAwaitingRespawn) {
+        const tSchema = ControlsInspector.getActiveSchema(tChar);
+        const touchWidgets = tSchema.touch?.widgets || [];
+        const touchBlocks = tSchema.touch?.blocks || [];
+        const touchStates = this.touchControlsRuntime.stepFrame(performance.now(), touchWidgets);
+        const charRings = this.touchControlsRuntime.getActiveCharacterRings(
+          touchWidgets,
+          tSchema.touch?.centerRingScale
+        );
+        (tChar as any)._touchCharacterRings = charRings.length > 0 ? charRings : null;
+        const isHolding = tChar.heldObject !== null || Boolean(tChar.grappledTarget) || Boolean(tChar.telekineticTarget);
+        const isHoldingConsumable = Boolean(tChar.canConsumeHeldObject ? tChar.canConsumeHeldObject() : false);
+
+        // Target discovery: use active grab/consume selection cursor when dragging, otherwise closest target to character for quick-tap pickup
+        let grabTargetObject: GameObject | null = null;
+        if (tChar.pickupModule || tChar.grappleModule || tChar.telekinesisModule) {
+          const candidateEntities = [...this.allCharacters.filter((c) => c !== tChar), ...objects].filter(
+            (c) => c !== tChar.heldObject && c !== (tChar as any).grappledTarget && c !== tChar.telekineticTarget
+          );
+          const touchItemBlk = touchBlocks.find((blk) => blk && blk.enabled && blk.type === "itemInteraction") as any;
+          const getWid = (code?: string | null) =>
+            code && code.startsWith("Touch:") ? (code.split(":")[1] || null) : null;
+          const grabWid = getWid(touchItemBlk?.touchGrabAimVectorCode) || getWid(touchItemBlk?.swap?.code);
+          const consumeWid = getWid(touchItemBlk?.touchConsumeAimVectorCode) || getWid(touchItemBlk?.consume?.code);
+          const grabCursor = (tChar as any)._touchGrabCursorPos as { x: number; y: number; active: boolean } | undefined;
+          const lastGrabCursor = (tChar as any)._touchLastGrabCursorPos as { x: number; y: number } | undefined;
+          const consumeCursor = (tChar as any)._touchConsumeCursorPos as { x: number; y: number; active: boolean } | undefined;
+          const lastConsumeCursor = (tChar as any)._touchLastConsumeCursorPos as { x: number; y: number } | undefined;
+
+          const grabReleased = Boolean(grabWid && touchStates.isDown(`Touch:${grabWid}:dragRelease`));
+          const consumeReleased = Boolean(consumeWid && touchStates.isDown(`Touch:${consumeWid}:dragRelease`));
+
+          const hoverScale = this.arena.visualAltitudeScale ?? 0.5;
+          const charVisualPos = {
+            x: tChar.position.x,
+            y: tChar.position.y - (tChar.position.z ?? 0) * hoverScale,
+          };
+          const queryPos = grabCursor?.active
+            ? { x: grabCursor.x, y: grabCursor.y }
+            : consumeCursor?.active
+              ? { x: consumeCursor.x, y: consumeCursor.y }
+              : (lastGrabCursor && grabReleased)
+                ? lastGrabCursor
+                : (lastConsumeCursor && consumeReleased)
+                  ? lastConsumeCursor
+                  : charVisualPos;
+          grabTargetObject = GrabIntentArbiter.findTarget(
+            tChar,
+            queryPos.x,
+            queryPos.y,
+            candidateEntities,
+            this.arena.wallHeight,
+            Infinity,
+            hoverScale
+          );
+        }
+
+        const tExecCtx: ControlExecutionContext = {
+          character: tChar,
+          arena: this.arena,
+          dt: 1 / 60,
+          schema: tSchema,
+          isHoldingItem: isHolding,
+          heldItemIsEdible: isHoldingConsumable,
+          heldItemHasPrimaryAbility: Boolean(tChar.hasPrimaryItemAbility ? tChar.hasPrimaryItemAbility() : false),
+          targetInReach: grabTargetObject,
+          isGrounded: Boolean(tChar.isRestingOnSurface),
+          isClimbing: Boolean(tChar.isClimbing),
+          stagedAction: tChar.stagedAction,
+          stagedActions: tChar.stagedActions,
+          getStage: (group = "default") => tChar.getStage(group),
+          facingAngle: tChar.facingAngle ?? 0,
+          mouseAimPos: { x: tChar.position.x + Math.cos(tChar.facingAngle ?? 0) * 4, y: tChar.position.y + Math.sin(tChar.facingAngle ?? 0) * 4 },
+          reticleAimPos: { x: tChar.position.x + Math.cos(tChar.facingAngle ?? 0) * 4, y: tChar.position.y + Math.sin(tChar.facingAngle ?? 0) * 4 },
+          isKeyDown: () => false,
+          isMouseButtonDown: () => false,
+          isGamepadButtonDown: () => false,
+          getGamepadAxis: () => ({ x: 0, y: 0 }),
+          touchStates,
+        };
+
+        const packet = ModularBlockEvaluator.evaluateBlocks(touchBlocks, tExecCtx, input);
+        packet.playerId = tEntry.id;
+        packet.playerName = tChar.name;
+        map.set(tEntry.id, packet);
+      } else {
+        (tChar as any)._touchCharacterRings = null;
+        (tChar as any)._touchSuppressGrabHighlight = false;
+        (tChar as any)._touchTkCursorPos = null;
+      }
+    } else if (tEntry) {
+      (tEntry.character as any)._touchCharacterRings = null;
+      (tEntry.character as any)._touchSuppressGrabHighlight = false;
+      (tEntry.character as any)._touchTkCursorPos = null;
+    }
+
     // 2. Gamepads (Fully Schema-Driven via gpSchema)
     for (const entry of this.players.values()) {
-      if (entry.isKeyboard || entry.slotIndex === undefined) continue;
-      const slot = input.gamepadSlots.get(entry.slotIndex);
+      const isTouchUsingGp = Boolean(
+        entry.isTouch &&
+        this.isTouchPrimarySession &&
+        this.activeTouchSessionDevice === "gamepad" &&
+        this.activeTouchSessionGamepadSlot !== null
+      );
+      const effectiveSlotIndex = isTouchUsingGp ? this.activeTouchSessionGamepadSlot! : entry.slotIndex;
+      if ((entry.isKeyboard || (entry.isTouch && !isTouchUsingGp)) || effectiveSlotIndex === undefined) continue;
+      const slot = input.gamepadSlots.get(effectiveSlotIndex);
       if (!slot || !slot.connected) continue;
 
       const cChar = entry.character;
@@ -1282,18 +1918,36 @@ export class PlayerManager {
         const candidateEntities = [...this.allCharacters.filter((c) => c !== cChar), ...objects].filter(
           (c) => c !== cChar.heldObject && c !== (cChar as any).grappledTarget && c !== cChar.telekineticTarget
         );
-        const target = this.findGamepadGrabTarget(cChar, slot, entry.slotIndex, candidateEntities);
+        const target = this.findGamepadGrabTarget(cChar, slot, effectiveSlotIndex, candidateEntities);
         if (target) {
           grabTargetObject = target;
         }
       }
 
       // Gamepad button edge detection accessors
-      const slotIdx = entry.slotIndex;
+      const slotIdx = effectiveSlotIndex;
       let prevGpSet = this.prevGamepadButtons.get(slotIdx);
       if (!prevGpSet) {
         prevGpSet = new Set();
         this.prevGamepadButtons.set(slotIdx, prevGpSet);
+      }
+
+      // Apply global per-stick proportional (exponential) lerp smoothing across all characters & controllers
+      const stickLerpCfg = getGlobalGamepadStickLerp();
+      const leftCfg = stickLerpCfg?.leftStick;
+      const rightCfg = stickLerpCfg?.rightStick;
+      const rawLeft = slot.movementVector;
+      const rawRight = slot.aimStickVector || { x: 0, y: 0 };
+      const leftStick = leftCfg?.enabled
+        ? stepProportionalStickLerp(slot.smoothedMovementVector ?? rawLeft, rawLeft, leftCfg.speed ?? 22, 1 / 60)
+        : { x: rawLeft.x, y: rawLeft.y };
+      const rightStick = rightCfg?.enabled
+        ? stepProportionalStickLerp(slot.smoothedAimStickVector ?? rawRight, rawRight, rightCfg.speed ?? 22, 1 / 60)
+        : { x: rawRight.x, y: rawRight.y };
+      slot.smoothedMovementVector = leftStick;
+      slot.smoothedAimStickVector = rightStick;
+      if (leftCfg?.enabled && Math.hypot(leftStick.x, leftStick.y) > 0.05) {
+        cChar.lastMovementInputAngle = Math.atan2(leftStick.y, leftStick.x);
       }
 
       const gpStates = {
@@ -1302,8 +1956,8 @@ export class PlayerManager {
         justPressed: (btn: number) => Boolean(slot.buttons && slot.buttons[btn] && !prevGpSet.has(btn)),
         justReleased: (btn: number) => Boolean(slot.buttons && !slot.buttons[btn] && prevGpSet.has(btn)),
         getValue: (btn: number) => slot.buttonValues?.[btn] ?? (slot.buttons?.[btn] ? 1.0 : 0.0),
-        leftStick: slot.movementVector,
-        rightStick: slot.aimStickVector,
+        leftStick,
+        rightStick,
       };
 
       const gpExecCtx: ControlExecutionContext = {
@@ -1328,11 +1982,11 @@ export class PlayerManager {
         isGamepadButtonDown: (_sIdx: number, btn: number) => Boolean(slot.buttons && slot.buttons[btn]),
         getGamepadButtonValue: (_sIdx: number, btn: number) => slot.buttonValues?.[btn] ?? (slot.buttons?.[btn] ? 1.0 : 0.0),
         getGamepadAxis: (_sIdx: number, axis: "LeftStick" | "RightStick") =>
-          axis === "LeftStick" ? slot.movementVector : (slot.aimStickVector || { x: 0, y: 0 }),
+          axis === "LeftStick" ? leftStick : rightStick,
         gamepadStates: gpStates,
       };
 
-      gpStates.leftStick = slot.movementVector;
+      gpStates.leftStick = leftStick;
       gpExecCtx.mouseAimPos = { x: aimX, y: aimY };
       gpExecCtx.reticleAimPos = { x: aimX, y: aimY };
 
@@ -1382,7 +2036,12 @@ export class PlayerManager {
     isReplay = false
   ): void {
     const input = this.inputManager;
+    const getBarfBallEnergy = (obj?: GameObject | null): number | undefined => {
+      if (!obj || !obj.id.startsWith("vomit_glob_") || !obj.consumableModule) return undefined;
+      return obj.consumableModule.getRemainingEnergy(obj.properties);
+    };
     (this.arena as any).worldObjects = objects;
+    this.activeSweptGrabSeekers = [];
 
     for (const [playerId, pkt] of inputs) {
       const entry = this.players.get(playerId);
@@ -1461,7 +2120,8 @@ export class PlayerManager {
             vy: droppedObj.velocity.y,
             vz: droppedObj.hasVerticalVelocity ? droppedObj.verticalVelocity : 0,
           },
-          extractRollLaunchState(droppedObj)
+          extractRollLaunchState(droppedObj),
+          getBarfBallEnergy(droppedObj)
         );
         if (this.isOnlineMode) {
           pkt.isDrop = false;
@@ -1602,7 +2262,8 @@ export class PlayerManager {
             Boolean(pkt.isLockHeld),
             executedLaunchVel,
             executedLaunchPos,
-            extractRollLaunchState(thrown)
+            extractRollLaunchState(thrown),
+            getBarfBallEnergy(thrown)
           );
           if (this.isOnlineMode) {
             pkt.isThrow = false;
@@ -1639,6 +2300,9 @@ export class PlayerManager {
         char.isLaserFiring = Boolean((pkt as any).isLaserFiring);
         char.laserAimTarget = (pkt as any).laserAimX !== undefined
           ? { x: (pkt as any).laserAimX, y: (pkt as any).laserAimY }
+          : null;
+        char.laserAimDir = (pkt as any).laserAimDirX !== undefined && (pkt as any).laserAimDirY !== undefined
+          ? { x: (pkt as any).laserAimDirX, y: (pkt as any).laserAimDirY }
           : null;
         char.laserPowerFraction = typeof (pkt as any).laserPowerFraction === "number"
           ? (pkt as any).laserPowerFraction
@@ -1704,6 +2368,72 @@ export class PlayerManager {
         };
       }
 
+      // Set Ground Slam inputs on character before physical capability update
+      if (char.slamModule) {
+        char.isSlamHeld = Boolean((pkt as any).isSlamHeld);
+        if (!char.meleeModule) {
+          char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...(objects || [])];
+        }
+        char.onSlamExecuted = (res) => {
+          const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
+          ClientActionDispatcher.dispatchSlam(
+            this.onReliableActionDispatched,
+            isReplay,
+            actPlayerId,
+            pkt.tick ?? 0,
+            { x: res.originX, y: res.originY, z: res.originZ },
+            res.impactSpeed
+          );
+        };
+      } else {
+        char.isSlamHeld = false;
+        char.isSlamArmed = false;
+      }
+
+      // Wire optimistic mouth-deposited Barf Ball creation to server validation
+      if (char.vomitModule) {
+        if ((pkt as any).isVomitDepositing !== undefined) {
+          char.isVomitDepositing = Boolean((pkt as any).isVomitDepositing);
+        }
+        if (typeof (pkt as any).vomitDepositRateWatts === "number") {
+          char.vomitDepositRateWatts = (pkt as any).vomitDepositRateWatts;
+        }
+        if ((pkt as any).vomitDepositTargetCapEnergy !== undefined) {
+          char.vomitDepositTargetCapEnergy = (pkt as any).vomitDepositTargetCapEnergy;
+        }
+        char.onBarfBallCreated = (glob, initialEnergy, rateWatts) => {
+          const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
+          ClientActionDispatcher.dispatchVomitDeposit(
+            this.onReliableActionDispatched,
+            isReplay,
+            actPlayerId,
+            pkt.tick ?? 0,
+            {
+              globId: glob.id,
+              rateWatts,
+              initialEnergy,
+              targetCapEnergy: char.vomitDepositTargetCapEnergy ?? null,
+            }
+          );
+        };
+      }
+
+      // Wire optimistic Self-Throw Dash execution to authoritative server validation & remote VFX broadcast
+      if (char.flightModule) {
+        char.onSelfThrowExecuted = (res) => {
+          const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
+          ClientActionDispatcher.dispatchSelfThrow(
+            this.onReliableActionDispatched,
+            isReplay,
+            actPlayerId,
+            pkt.tick ?? 0,
+            { x: res.originX, y: res.originY, z: res.originZ },
+            { x: res.dirX, y: res.dirY },
+            res.magnitude
+          );
+        };
+      }
+
       if (pkt.facingAngle !== undefined) {
         char.facingAngle = pkt.facingAngle;
       }
@@ -1716,16 +2446,23 @@ export class PlayerManager {
           char.telekineticTarget.gunModule?.enabled
         );
         if ((char.isTelekineticObjectControl || char.isTelekineticElevationControl || isFiringTkGun) && char.telekineticFrozenPos) {
+          (char as any)._tkFiringFallbackOffset = null;
           char.telekineticAimPos = { x: char.telekineticFrozenPos.x, y: char.telekineticFrozenPos.y };
         } else if (isFiringTkGun) {
-          if (!char.telekineticAimPos) {
-            char.telekineticAimPos = { x: char.telekineticTarget.position.x, y: char.telekineticTarget.position.y };
+          let offset = (char as any)._tkFiringFallbackOffset as { dx: number; dy: number } | null | undefined;
+          if (!offset) {
+            const basePos = char.telekineticAimPos ?? char.telekineticTarget.position;
+            offset = { dx: basePos.x - char.position.x, dy: basePos.y - char.position.y };
+            (char as any)._tkFiringFallbackOffset = offset;
           }
+          char.telekineticAimPos = { x: char.position.x + offset.dx, y: char.position.y + offset.dy };
         } else if (aimTarget) {
+          (char as any)._tkFiringFallbackOffset = null;
           char.telekineticAimPos = { x: aimTarget.x, y: aimTarget.y };
         }
       } else {
         (char as any).isHoldingTkGunFire = false;
+        (char as any)._tkFiringFallbackOffset = null;
         char.telekineticAimPos = aimTarget ? { x: aimTarget.x, y: aimTarget.y } : null;
       }
 
@@ -1742,10 +2479,10 @@ export class PlayerManager {
           relObj ? { x: relObj.position.x, y: relObj.position.y, z: relObj.position.z } : undefined,
           relObj
             ? {
-                vx: relObj.velocity.x,
-                vy: relObj.velocity.y,
-                vz: relObj.hasVerticalVelocity ? relObj.verticalVelocity : 0,
-              }
+              vx: relObj.velocity.x,
+              vy: relObj.velocity.y,
+              vz: relObj.hasVerticalVelocity ? relObj.verticalVelocity : 0,
+            }
             : undefined,
           extractRollLaunchState(relObj)
         );
@@ -1764,12 +2501,13 @@ export class PlayerManager {
           relObj ? { x: relObj.position.x, y: relObj.position.y, z: relObj.position.z } : undefined,
           relObj
             ? {
-                vx: relObj.velocity.x,
-                vy: relObj.velocity.y,
-                vz: relObj.hasVerticalVelocity ? relObj.verticalVelocity : 0,
-              }
+              vx: relObj.velocity.x,
+              vy: relObj.velocity.y,
+              vz: relObj.hasVerticalVelocity ? relObj.verticalVelocity : 0,
+            }
             : undefined,
-          extractRollLaunchState(relObj)
+          extractRollLaunchState(relObj),
+          getBarfBallEnergy(relObj)
         );
       }
       if ((pkt as any).shoveExecuted) {
@@ -1789,15 +2527,16 @@ export class PlayerManager {
           sh.charge,
           shovedObj
             ? {
-                vx: shovedObj.velocity.x,
-                vy: shovedObj.velocity.y,
-                vz: shovedObj.hasVerticalVelocity ? shovedObj.verticalVelocity : 0,
-              }
+              vx: shovedObj.velocity.x,
+              vy: shovedObj.velocity.y,
+              vz: shovedObj.hasVerticalVelocity ? shovedObj.verticalVelocity : 0,
+            }
             : undefined,
           shovedObj
             ? { x: shovedObj.position.x, y: shovedObj.position.y, z: shovedObj.position.z }
             : undefined,
-          extractRollLaunchState(shovedObj)
+          extractRollLaunchState(shovedObj),
+          getBarfBallEnergy(shovedObj)
         );
       }
       if ((pkt as any).firedBullet) {
@@ -1846,6 +2585,12 @@ export class PlayerManager {
             pkt.tick ?? 0
           );
         };
+      }
+
+      if ((pkt as any).rollSteerX !== undefined && (pkt as any).rollSteerY !== undefined) {
+        char.rollSteerDirection = { x: (pkt as any).rollSteerX, y: (pkt as any).rollSteerY };
+      } else if ((pkt as any).fromBlocks) {
+        char.rollSteerDirection = null;
       }
 
       char.updateCharacter(
@@ -1905,14 +2650,14 @@ export class PlayerManager {
           }
         }
         if (currentHeldId) {
-          if (prevHeldId === null) {
+          if (prevHeldId === null || (char as any)._pendingConsumeAfterGrab) {
             char.isUsingItem = false;
             char.eatRateWatts = 0;
             char.isChargingThrow = false;
             char.isAimingWallClear = false;
             char.isHoldingThrowRelease = false;
             char.activeTrajectory = null;
-            if ((char as any)._pendingConsumeAfterGrab && activeHeldOrGrappled && char.hasPrimaryItemAbility()) {
+            if ((char as any)._pendingConsumeAfterGrab && activeHeldOrGrappled && char.canConsumeHeldObject()) {
               (char as any)._pendingConsumeAfterGrab = false;
               (char as any)._pendingConsumeTargetId = null;
               (char as any)._isConsumeToggledOn = true;
@@ -1978,7 +2723,12 @@ export class PlayerManager {
 
       // Primary Item Ability: Actuates held, grappled, or telekinetic object's primary ability (e.g. consuming for consumables)
       const grabState = this.getGrabSuppressionState(char.id);
-      const isUsingItem = Boolean((pkt as any).isUsingItem);
+      const isUsingItem = Boolean((pkt as any).isUsingItem) && !char.isVomitDepositing;
+      if (char.isVomitDepositing) {
+        char.isUsingItem = false;
+        (char as any)._isConsumeToggledOn = false;
+        (char as any)._toggledConsumeItemId = null;
+      }
       const activeConsumable = char.heldObject || char.grappledTarget || char.telekineticTarget;
       if (isUsingItem && activeConsumable && char.hasPrimaryItemAbility()) {
         char.isUsingItem = true;
@@ -2105,6 +2855,8 @@ export class PlayerManager {
         // SWAP REQUIREMENT: If holding/dragging/telekinesing an item, do NOT drop it unless another object is near enough to swap with!
         if (currentlyHeld && !isTargetInReach) {
           // No candidate object in reach: preserve held/grappled/telekinetic object
+          (char as any)._pendingConsumeAfterGrab = false;
+          (char as any)._pendingConsumeTargetId = null;
         } else {
           const droppedObj = currentlyHeld;
           if (droppedObj) {
@@ -2146,7 +2898,9 @@ export class PlayerManager {
                   vx: droppedObj.velocity.x,
                   vy: droppedObj.velocity.y,
                   vz: droppedObj.hasVerticalVelocity ? droppedObj.verticalVelocity : 0,
-                }
+                },
+                undefined,
+                getBarfBallEnergy(droppedObj)
               );
             } else {
               ClientActionDispatcher.dispatchDrop(
@@ -2160,12 +2914,48 @@ export class PlayerManager {
                   vx: droppedObj.velocity.x,
                   vy: droppedObj.velocity.y,
                   vz: droppedObj.hasVerticalVelocity ? droppedObj.verticalVelocity : 0,
-                }
+                },
+                undefined,
+                getBarfBallEnergy(droppedObj)
               );
             }
           }
 
           if (targetObj && isTargetInReach) {
+            const snapCursorToTelekineticTarget = (newTkObj: GameObject) => {
+              const snapX = newTkObj.position.x;
+              const snapY = newTkObj.position.y;
+              char.telekineticAimPos = { x: snapX, y: snapY };
+              char.telekineticFrozenPos = null;
+              (char as any)._tkCursorState = null;
+              char.aimTarget = { x: snapX, y: snapY };
+              if (entry && entry.slotIndex !== undefined) {
+                const slot = input.gamepadSlots.get(entry.slotIndex);
+                if (slot) {
+                  slot.aimPos = { x: snapX, y: snapY };
+                  input.clampWorldPosToView(slot.aimPos, input.getGamepadViewport(entry.slotIndex), 10, this.arena);
+                  input.syncGamepadViewportPosFromWorldPos(entry.slotIndex, slot.aimPos);
+                  slot.aimOffset = {
+                    x: slot.aimPos.x - char.position.x,
+                    y: slot.aimPos.y - char.position.y,
+                  };
+                  slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
+                  slot.aimOffsetInitialized = true;
+                  char.telekineticAimPos = { x: slot.aimPos.x, y: slot.aimPos.y };
+                  char.aimTarget = { x: slot.aimPos.x, y: slot.aimPos.y };
+                }
+              } else if (isKeyboardPlayer && (input.keyboardPlayerCursorVirtualActive || input.telekineticVirtualMouseActive)) {
+                input.actualMousePos.x = snapX;
+                input.actualMousePos.y = snapY;
+                input.clampWorldPosToView(input.actualMousePos, input.keyboardViewport, 10, this.arena);
+                input.mousePos.x = input.actualMousePos.x;
+                input.mousePos.y = input.actualMousePos.y;
+                input.recordedMousePos = { x: input.actualMousePos.x, y: input.actualMousePos.y };
+                char.telekineticAimPos = { x: input.actualMousePos.x, y: input.actualMousePos.y };
+                char.aimTarget = { x: input.actualMousePos.x, y: input.actualMousePos.y };
+              }
+            };
+
             grabState.grabSuppressed = true;
             if (isKeyboardPlayer) {
               grabState.mouseGrabSuppressed = true;
@@ -2191,6 +2981,9 @@ export class PlayerManager {
                 if (!targetObj.isCharacter) {
                   (targetObj as any)._swapIgnoreCharId = char.id;
                 }
+              }
+              if (char.telekinesisModule?.enabled && !expectsGrapple) {
+                snapCursorToTelekineticTarget(targetObj);
               }
               this.onPriorityGrabRequested?.(playerId, char.id, netTargetId);
               if (expectsGrapple) {
@@ -2219,13 +3012,29 @@ export class PlayerManager {
               }
               const grabRes = GrabIntentArbiter.executeGrab(char, itemToHold, this.arena.wallHeight);
               const pickedUp = grabRes.success;
-              if (!pickedUp && itemToHold !== targetObj) {
-                const idx = objects.indexOf(itemToHold);
-                if (idx !== -1) objects.splice(idx, 1);
+              if (!pickedUp) {
+                (char as any)._pendingConsumeAfterGrab = false;
+                (char as any)._pendingConsumeTargetId = null;
+                if (itemToHold !== targetObj) {
+                  const idx = objects.indexOf(itemToHold);
+                  if (idx !== -1) objects.splice(idx, 1);
+                }
               } else if (pickedUp) {
                 this.lastHeldObjectIds.set(char.id, itemToHold.id);
                 char.isUsingItem = false;
                 char.eatRateWatts = 0;
+                if ((char as any)._pendingConsumeAfterGrab) {
+                  (char as any)._pendingConsumeAfterGrab = false;
+                  (char as any)._pendingConsumeTargetId = null;
+                  if (char.canConsumeHeldObject()) {
+                    (char as any)._isConsumeToggledOn = true;
+                    (char as any)._toggledConsumeItemId = itemToHold.id;
+                    char.isUsingItem = true;
+                  }
+                }
+                if (char.telekineticTarget === itemToHold) {
+                  snapCursorToTelekineticTarget(itemToHold);
+                }
                 ClientActionDispatcher.dispatchPickup(
                   this.onReliableActionDispatched,
                   isReplay,
@@ -2254,6 +3063,15 @@ export class PlayerManager {
               char.isAimingWallClear = false;
               char.isHoldingThrowRelease = false;
               char.activeTrajectory = null;
+              if ((char as any)._pendingConsumeAfterGrab) {
+                (char as any)._pendingConsumeAfterGrab = false;
+                (char as any)._pendingConsumeTargetId = null;
+                if (char.canConsumeHeldObject()) {
+                  (char as any)._isConsumeToggledOn = true;
+                  (char as any)._toggledConsumeItemId = held.id;
+                  char.isUsingItem = true;
+                }
+              }
               const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
               ClientActionDispatcher.dispatchPickup(
                 this.onReliableActionDispatched,
@@ -2335,7 +3153,7 @@ export class PlayerManager {
                   if ((char as any)._pendingConsumeAfterGrab) {
                     (char as any)._pendingConsumeAfterGrab = false;
                     (char as any)._pendingConsumeTargetId = null;
-                    if (char.hasPrimaryItemAbility()) {
+                    if (char.canConsumeHeldObject()) {
                       (char as any)._isConsumeToggledOn = true;
                       (char as any)._toggledConsumeItemId = itemToHold.id;
                       char.isUsingItem = true;
@@ -2427,6 +3245,28 @@ export class PlayerManager {
           }
         }
       }
+      if (
+        !isEditMode &&
+        isSeeking &&
+        !char.heldObject &&
+        !char.grappledTarget &&
+        !char.telekineticTarget &&
+        !char.isDying &&
+        !(char as any).isAwaitingRespawn &&
+        (char.pickupModule?.enabled || char.grappleModule?.enabled || char.telekinesisModule?.enabled) &&
+        !this.getGrabSuppressionState(char.id).grabSuppressed
+      ) {
+        this.activeSweptGrabSeekers.push({
+          playerId,
+          entry,
+          char,
+          aimTarget,
+          isKeyboardPlayer,
+          slotIndex: entry?.slotIndex,
+          pktTick: pkt.tick ?? 0,
+          isReplay,
+        });
+      }
     }
 
     // When no player device is connected and no keyboard packet was processed, settle baseCharacter naturally
@@ -2436,6 +3276,7 @@ export class PlayerManager {
           this.baseCharacter.isLaserAiming = false;
           this.baseCharacter.isLaserFiring = false;
           this.baseCharacter.laserAimTarget = null;
+          this.baseCharacter.laserAimDir = null;
           this.baseCharacter.laserCandidateEntities = [];
         }
         if (this.baseCharacter.meleeModule) {
@@ -2479,18 +3320,65 @@ export class PlayerManager {
       }
     }
 
-    // Always update dummy characters physics, health and ground settling (controllerType === 'none')
+    if (!isReplay && !isEditMode) {
+      this.botTickCounter++;
+    }
+    const botNowMs = performance.now();
+    const botAllChars = this.allCharacters;
+
+    // Always update dummy characters physics, health and ground settling (or run attached bot controller)
     for (const dummy of this.dummyCharacters) {
       if (input.draggedEntity !== dummy) {
-        dummy.updateCharacter(
-          dt,
-          { x: 0, y: 0 },
-          false,
-          null,
-          this.arena,
-          false,
-          this.arena.entities
-        );
+        const ctrl = getBotController(dummy);
+        if (ctrl && ctrl.enabled && !isReplay && !isEditMode) {
+          ctrl.stepCharacter({
+            character: dummy,
+            arena: this.arena,
+            characters: botAllChars,
+            objects,
+            tick: this.botTickCounter,
+            dt,
+            nowMs: botNowMs,
+          });
+        } else {
+          dummy.updateCharacter(
+            dt,
+            { x: 0, y: 0 },
+            false,
+            null,
+            this.arena,
+            false,
+            this.arena.entities
+          );
+        }
+      }
+    }
+
+    // Update autonomous bot characters
+    for (const bot of this.botCharacters) {
+      if (input.draggedEntity !== bot) {
+        const ctrl = getBotController(bot);
+        if (ctrl && ctrl.enabled && !isReplay && !isEditMode) {
+          ctrl.stepCharacter({
+            character: bot,
+            arena: this.arena,
+            characters: botAllChars,
+            objects,
+            tick: this.botTickCounter,
+            dt,
+            nowMs: botNowMs,
+          });
+        } else {
+          bot.updateCharacter(
+            dt,
+            { x: 0, y: 0 },
+            false,
+            null,
+            this.arena,
+            false,
+            this.arena.entities
+          );
+        }
       }
     }
   }
@@ -2498,6 +3386,123 @@ export class PlayerManager {
   /**
    * Updates character physics and input integration for all active players
    */
+  public processContinuousSweptGrabs(objects: GameObject[], isEditMode: boolean): void {
+    if (isEditMode || this.activeSweptGrabSeekers.length === 0) {
+      this.activeSweptGrabSeekers = [];
+      return;
+    }
+    const seekers = this.activeSweptGrabSeekers;
+    this.activeSweptGrabSeekers = [];
+
+    for (const seeker of seekers) {
+      const char = seeker.char;
+      if (char.isDying || (char as any).isAwaitingRespawn) continue;
+      if (char.heldObject || char.grappledTarget || char.telekineticTarget) continue;
+      if (this.getGrabSuppressionState(char.id).grabSuppressed) continue;
+
+      const otherEntities = [...this.allCharacters.filter((c) => c !== char), ...objects];
+      let targetObj: GameObject | null = null;
+      if (!seeker.isKeyboardPlayer && seeker.slotIndex !== undefined) {
+        const slot = this.inputManager.gamepadSlots.get(seeker.slotIndex);
+        if (slot && slot.connected) {
+          targetObj = this.findGamepadGrabTarget(char, slot, seeker.slotIndex, otherEntities);
+        }
+      } else if (seeker.aimTarget) {
+        targetObj = GrabIntentArbiter.findTarget(
+          char,
+          seeker.aimTarget.x,
+          seeker.aimTarget.y,
+          otherEntities,
+          this.arena.wallHeight,
+          Infinity,
+          this.arena.visualAltitudeScale ?? 0.5
+        );
+      } else {
+        targetObj = GrabIntentArbiter.findTargetByDirection(
+          char,
+          Math.cos(char.facingAngle),
+          Math.sin(char.facingAngle),
+          false,
+          otherEntities,
+          this.arena.wallHeight
+        );
+      }
+      if (!targetObj) continue;
+
+      const netTargetId = PlayerManager.getNetworkEntityId(targetObj) || targetObj.id;
+      const actPlayerId = seeker.entry?.id || char.playerId || seeker.playerId || "keyboard";
+      if (this.isOnlineMode) {
+        const gState = this.getGrabSuppressionState(char.id);
+        gState.grabSuppressed = true;
+        if (seeker.isKeyboardPlayer) {
+          gState.mouseGrabSuppressed = true;
+          gState.keyEGrabSuppressed = true;
+        } else {
+          gState.rtGrabSuppressed = true;
+          gState.bGrabSuppressed = true;
+        }
+        const expectsGrapple = Boolean(
+          char.grappleModule?.enabled &&
+          (!char.pickupModule?.enabled || !GrabIntentArbiter.canLift(char, targetObj)) &&
+          !char.telekinesisModule?.enabled
+        );
+        this.onPriorityGrabRequested?.(seeker.playerId, char.id, netTargetId);
+        if (expectsGrapple) {
+          ClientActionDispatcher.dispatchGrappleConnect(
+            this.onReliableActionDispatched,
+            seeker.isReplay,
+            actPlayerId,
+            seeker.pktTick,
+            netTargetId
+          );
+        } else {
+          ClientActionDispatcher.dispatchPickup(
+            this.onReliableActionDispatched,
+            seeker.isReplay,
+            actPlayerId,
+            seeker.pktTick,
+            netTargetId
+          );
+        }
+      } else {
+        let itemToHold: GameObject = targetObj;
+        if (targetObj.spawnerModule && targetObj.spawnerModule.enabled) {
+          const clone = targetObj.spawnerModule.triggerClone(targetObj, this.arena, objects);
+          if (clone) itemToHold = clone;
+        }
+        const result = GrabIntentArbiter.executeGrab(char, itemToHold, this.arena.wallHeight);
+        if (!result.success) {
+          (char as any)._pendingConsumeAfterGrab = false;
+          (char as any)._pendingConsumeTargetId = null;
+          if (itemToHold !== targetObj) {
+            const idx = objects.indexOf(itemToHold);
+            if (idx !== -1) objects.splice(idx, 1);
+          }
+        } else {
+          this.lastHeldObjectIds.set(char.id, itemToHold.id);
+          char.isUsingItem = false;
+          char.eatRateWatts = 0;
+          if ((char as any)._pendingConsumeAfterGrab) {
+            (char as any)._pendingConsumeAfterGrab = false;
+            (char as any)._pendingConsumeTargetId = null;
+            if (char.canConsumeHeldObject()) {
+              (char as any)._isConsumeToggledOn = true;
+              (char as any)._toggledConsumeItemId = itemToHold.id;
+              char.isUsingItem = true;
+            }
+          }
+          ClientActionDispatcher.dispatchPickup(
+            this.onReliableActionDispatched,
+            seeker.isReplay,
+            actPlayerId,
+            seeker.pktTick,
+            PlayerManager.getNetworkEntityId(itemToHold) || itemToHold.id
+          );
+        }
+      }
+    }
+  }
+
   public updatePlayers(
     dt: number,
     objects: GameObject[],
@@ -2707,6 +3712,107 @@ export class PlayerManager {
       }
     }
 
+    // Always highlight nearest pickable target for mobile touch players + show active selection/gun aim cursors
+    const touchEntry = this.getTouchSessionEntry();
+    if (touchEntry && this.isTouchPrimarySession && this.activeTouchSessionDevice === "touch") {
+      const tChar = touchEntry.character;
+      const grabCursor = (tChar as any)._touchGrabCursorPos as { x: number; y: number; active: boolean } | undefined;
+      const consumeCursor = (tChar as any)._touchConsumeCursorPos as { x: number; y: number; active: boolean } | undefined;
+      const tkCursor = (tChar as any)._touchTkCursorPos as { x: number; y: number; active: boolean } | undefined;
+      const gunAimPos = (tChar as any)._touchGunAimPos as { x: number; y: number; active: boolean } | undefined;
+
+      if (tkCursor?.active && tChar.telekineticTarget) {
+        activeAimCursors.push({
+          x: tkCursor.x,
+          y: tkCursor.y,
+          color: tChar.playerColor,
+          playerNumber: tChar.playerNumber,
+          character: tChar,
+          isGamepad: true,
+          aimMode: "cursor",
+          boostVisual: null,
+        });
+      }
+
+      if (
+        gunAimPos?.active &&
+        (tChar.heldObject?.gunModule?.enabled || tChar.telekineticTarget?.gunModule?.enabled)
+      ) {
+        activeAimCursors.push({
+          x: gunAimPos.x,
+          y: gunAimPos.y,
+          color: tChar.playerColor,
+          playerNumber: tChar.playerNumber,
+          character: tChar,
+          isGamepad: true,
+          aimMode: "rawVector",
+          boostVisual: null,
+        });
+      }
+
+      if (grabCursor?.active) {
+        activeAimCursors.push({
+          x: grabCursor.x,
+          y: grabCursor.y,
+          color: tChar.playerColor,
+          playerNumber: tChar.playerNumber,
+          character: tChar,
+          isGamepad: true,
+          aimMode: "cursor",
+          boostVisual: null,
+        });
+      } else if (consumeCursor?.active) {
+        activeAimCursors.push({
+          x: consumeCursor.x,
+          y: consumeCursor.y,
+          color: tChar.playerColor,
+          playerNumber: tChar.playerNumber,
+          character: tChar,
+          isGamepad: true,
+          aimMode: "cursor",
+          boostVisual: null,
+        });
+      }
+
+      if (
+        !tChar.isTelekineticObjectControl &&
+        !(tChar as any)._touchSuppressGrabHighlight &&
+        (tChar.pickupModule?.enabled || tChar.grappleModule?.enabled || tChar.telekinesisModule?.enabled)
+      ) {
+        const candidateEntities = [...this.allCharacters.filter((c) => c !== tChar), ...objects].filter(
+          (o) =>
+            o !== tChar.heldObject &&
+            o !== (tChar as any).grappledTarget &&
+            o !== tChar.telekineticTarget &&
+            !o.isHeld &&
+            !(o as any).grappledBy &&
+            !(o as any).telekinesedBy
+        );
+        const hoverScale = this.arena.visualAltitudeScale ?? 0.5;
+        const charVisualPos = {
+          x: tChar.position.x,
+          y: tChar.position.y - (tChar.position.z ?? 0) * hoverScale,
+        };
+        const queryPos = grabCursor?.active
+          ? { x: grabCursor.x, y: grabCursor.y }
+          : consumeCursor?.active
+            ? { x: consumeCursor.x, y: consumeCursor.y }
+            : charVisualPos;
+        const target = GrabIntentArbiter.findTarget(
+          tChar,
+          queryPos.x,
+          queryPos.y,
+          candidateEntities,
+          this.arena.wallHeight,
+          Infinity,
+          hoverScale
+        );
+        if (target) {
+          targetGrabEntities.set(tChar, target);
+        }
+      }
+    }
+
     return { targetGrabEntities, activeAimCursors };
   }
 
@@ -2720,6 +3826,7 @@ export class PlayerManager {
     const ownerPrefabId = char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
     const gpBlocks = ControlBlockInheritance.resolveBlocks(schema?.gamepad?.blocks || [], "gamepad", ownerPrefabId);
     const cursorBlock = gpBlocks.find((b) => b && b.enabled && b.type === "cursor") as any;
+    const cursorBlockForPresets = gpBlocks.find((b) => b && b.type === "cursor") as any;
     const itemBlock = gpBlocks.find((b) => b && b.enabled && b.type === "itemInteraction") as any;
     const facingBlock = gpBlocks.find((b) => b && b.enabled && b.type === "facing") as any;
     const itemOv = itemBlock?.aimInputModeOverride;
@@ -2743,21 +3850,38 @@ export class PlayerManager {
       );
     }
 
-    const aimStick = cursorBlock?.stick === "leftStick" ? slot.movementVector : slot.aimStickVector;
+    const aimStick = cursorBlock?.stick === "leftStick"
+      ? (slot.smoothedMovementVector ?? slot.movementVector)
+      : (slot.smoothedAimStickVector ?? slot.aimStickVector);
     if (aimStick && Math.hypot(aimStick.x, aimStick.y) > 0.02) {
       const rawPresetId = itemBlock?.rawVectorPresetId || facingBlock?.rawVectorPresetId;
-      const rawPool = cursorBlock?.rawVectorPresets && cursorBlock.rawVectorPresets.length > 0
-        ? cursorBlock.rawVectorPresets
-        : DEFAULT_RAW_VECTOR_PRESETS;
-      const activeRawPreset = rawPresetId ? rawPool.find((p: any) => p.id === rawPresetId) : undefined;
+      const rawPresetSource = itemBlock?.rawVectorPresetId ? itemBlock : facingBlock;
+      const effectivePresetCursor = ControlBlockInheritance.resolvePresetCursorBlockForBlock(
+        rawPresetSource,
+        cursorBlockForPresets,
+        "gamepad",
+        ownerPrefabId
+      );
+      const rawPool = effectivePresetCursor?.rawVectorPresets && effectivePresetCursor.rawVectorPresets.length > 0
+        ? effectivePresetCursor.rawVectorPresets
+        : (cursorBlockForPresets?.rawVectorPresets && cursorBlockForPresets.rawVectorPresets.length > 0
+          ? cursorBlockForPresets.rawVectorPresets
+          : DEFAULT_RAW_VECTOR_PRESETS);
+      const activeRawPreset = rawPresetId
+        ? (rawPool.find((p: any) => p.id === rawPresetId)
+          ?? cursorBlockForPresets?.rawVectorPresets?.find((p: any) => p.id === rawPresetId)
+          ?? DEFAULT_RAW_VECTOR_PRESETS.find((p) => p.id === rawPresetId))
+        : undefined;
       const activeVp = this.inputManager.getGamepadViewport(slotIndex) || this.inputManager.keyboardViewport;
-      const rawProj = projectStickToViewportEdge(char.position, aimStick, activeVp, this.arena, {
+      const rawVisualOrigin = {
+        x: char.position.x,
+        y: char.position.y - (char.position.z ?? 0) * hoverScale,
+      };
+      const rawProj = projectStickToViewportEdge(rawVisualOrigin, aimStick, activeVp, this.arena, {
         marginPx: 10,
         deadzone: 0.001,
         mappingMode: activeRawPreset?.mappingMode ?? "warpedViewport",
-        maxDistance: (activeRawPreset?.clampMaxDistance || activeRawPreset?.mappingMode === "circle")
-          ? (activeRawPreset?.maxDistance ?? 0)
-          : 0,
+        maxDistance: resolveRawVectorPresetMaxDistance(activeRawPreset, char),
         minDistance: activeRawPreset?.minDistance ?? 0,
         responseCurve: activeRawPreset?.responseCurve ?? 1.0,
       });

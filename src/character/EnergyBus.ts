@@ -30,9 +30,9 @@ export const ABILITY_METADATA: Record<string, { name: string; color: string }> =
   climb: { name: "🪜", color: "#a855f7" },
   health_regen: { name: "❤️‍🩹", color: "#22c55e" },
   pickup: { name: "✊", color: "#14b8a6" },
-  throw: { name: "🎯", color: "#f43f5e" },
+  throw: { name: "⚾", color: "#f43f5e" },
   instant_burst: { name: "Burst", color: "#ec4899" },
-  laser_blast: { name: "☀️", color: "#06b6d4" },
+  laser_blast: { name: "☢️", color: "#06b6d4" },
   melee: { name: "🥊", color: "#f97316" },
 };
 

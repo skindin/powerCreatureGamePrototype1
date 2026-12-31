@@ -31,6 +31,11 @@ function findEntity(gameLoop: GameLoop, id: string | null | undefined): GameObje
 }
 
 export class RemotePlayerNetReconciler {
+  private static lastSeenVisualSeqs = new Map<
+    string,
+    { punch: number; slam: number; dash: number; telepunch: number }
+  >();
+
   /**
    * Synchronize an inert physical combat dummy character from server state.
    */
@@ -100,14 +105,14 @@ export class RemotePlayerNetReconciler {
     const serverRemoteController = c.heldBy || c.grappledBy || c.telekinesedBy;
     const isServerControlledByLocal = serverRemoteController
       ? Boolean(
-          Array.from(gameLoop.players.values()).some(
-            (p) =>
-              p.id === serverRemoteController ||
-              p.character.playerId === serverRemoteController ||
-              p.character.serverCharId === serverRemoteController ||
-              p.character.id === serverRemoteController
-          )
+        Array.from(gameLoop.players.values()).some(
+          (p) =>
+            p.id === serverRemoteController ||
+            p.character.playerId === serverRemoteController ||
+            p.character.serverCharId === serverRemoteController ||
+            p.character.id === serverRemoteController
         )
+      )
       : false;
 
     // Sync physical coordinates and velocities
@@ -211,14 +216,66 @@ export class RemotePlayerNetReconciler {
   }
 
   /**
+   * Fully removes a remote character that is dead / choosing its next creature so it does not exist
+   * on this client at all (no rendering, collisions, targeting, grabs, or stale interpolation).
+   */
+  public static removeHiddenRemoteCharacter(gameLoop: GameLoop, charId: string): void {
+    const remChar = gameLoop.playerManager.remotePlayers.get(charId);
+    if (remChar) {
+      remChar.isDying = true;
+      (remChar as any).isAwaitingRespawn = true;
+      remChar.isLaserAiming = false;
+      remChar.isLaserFiring = false;
+      if (remChar.laserModule) {
+        remChar.laserModule.isFiring = false;
+        remChar.laserModule.isAiming = false;
+      }
+      if (remChar.flightModule) remChar.flightModule.isActivelyFlying = false;
+      remChar.releaseAllGrabs(gameLoop.arena);
+      gameLoop.playerManager.removeRemoteCharacter(charId);
+      if (remChar.playerId) gameLoop.interpolator.clearEntity(remChar.playerId);
+      if (remChar.serverCharId) gameLoop.interpolator.clearEntity(remChar.serverCharId);
+    }
+    gameLoop.interpolator.clearEntity(charId);
+    const matches = (ent: any) =>
+      Boolean(ent && (ent === remChar || ent.playerId === charId || ent.serverCharId === charId || ent.id === charId));
+    for (const obj of gameLoop.objects) {
+      if (matches(obj.heldBy)) {
+        obj.isHeld = false;
+        obj.heldBy = null;
+        obj.wakeUp();
+      }
+      if (matches((obj as any).grappledBy)) (obj as any).grappledBy = null;
+      if (matches((obj as any).telekinesedBy)) (obj as any).telekinesedBy = null;
+    }
+    for (const ch of gameLoop.allCharacters) {
+      if (matches(ch.heldBy)) {
+        ch.isHeld = false;
+        ch.heldBy = null;
+      }
+      if (matches(ch.heldObject)) ch.heldObject = null;
+      if (matches(ch.grappledBy)) ch.grappledBy = null;
+      if (matches(ch.telekinesedBy)) ch.telekinesedBy = null;
+      if (matches(ch.grappledTarget)) GrappleCapability.releaseGrapple(ch);
+      if (matches(ch.telekineticTarget)) TelekinesisCapability.releaseTarget(ch);
+    }
+  }
+
+  /**
    * Synchronize a remote player character (HP, laser debounce, melee punch sequence, heldObject).
    */
-  public static syncRemoteCharacterState(gameLoop: GameLoop, c: GhostEntityState): void {
+  public static syncRemoteCharacterState(gameLoop: GameLoop, c: GhostEntityState, snapshotSentAt?: number): void {
+    // Dead / choosing remote players must not exist on this client until they spawn again
+    if (c.isDying || c.isAwaitingCharacterSelect) {
+      RemotePlayerNetReconciler.removeHiddenRemoteCharacter(gameLoop, c.id);
+      return;
+    }
     const prevRemChar = gameLoop.playerManager.remotePlayers.get(c.id);
     const wasDying = Boolean(prevRemChar?.isDying);
     gameLoop.playerManager.syncRemoteCharacter(c);
     const remChar = gameLoop.playerManager.remotePlayers.get(c.id);
     if (!remChar) return;
+    const isNewlyCreatedRemote = !prevRemChar || prevRemChar !== remChar;
 
     if (c.name) {
       const resolved = resolvePlayerDisplayName(c.name, c.playerNumber ?? remChar.playerNumber ?? 1, prefabManager);
@@ -319,15 +376,26 @@ export class RemotePlayerNetReconciler {
         remChar.flightModule.isActivelyFlying = Boolean(c.isActivelyFlying);
       }
     }
+    const prevMaxHp = remChar.healthModule
+      ? Math.max(1, remChar.healthModule.getMaxHp(remChar.properties))
+      : 100;
+    const nextMaxHp = c.maxHp !== undefined ? Math.max(1, c.maxHp) : prevMaxHp;
     if (c.maxHp !== undefined && remChar.healthModule) {
       remChar.healthModule.isServerAuthoritativeOnly = true;
-      remChar.healthModule.maxHpProp.set(c.maxHp, remChar.properties);
+      remChar.healthModule.maxHpProp.set(nextMaxHp, remChar.properties);
+      if (remChar.energyGrowthModule?.enabled) {
+        remChar.energyGrowthModule.lastAppliedValues["health.maxHealth"] = nextMaxHp;
+      }
     }
     if (c.currentHp !== undefined && remChar.healthModule) {
       remChar.healthModule.isServerAuthoritativeOnly = true;
       const curHp = remChar.healthModule.getCurrentHp(remChar.properties);
-      const damage = curHp - c.currentHp;
-      if (damage > 0.05) {
+      const maxHpChanged = Math.abs(nextMaxHp - prevMaxHp) > 0.05;
+      const expectedHp = curHp * (nextMaxHp / prevMaxHp);
+      const hpEps = maxHpChanged ? 0.25 : 0.05;
+      const damage = expectedHp - c.currentHp;
+      const healAmt = c.currentHp - expectedHp;
+      if (damage > hpEps) {
         remChar.healthModule.takeDamage(damage, remChar.properties, {
           id: "server_damage",
           name: "💢",
@@ -337,12 +405,12 @@ export class RemotePlayerNetReconciler {
           isHeal: false,
           fromServer: true,
         });
-      } else if (c.currentHp - curHp > 0.05) {
-        remChar.healthModule.heal(c.currentHp - curHp, remChar.properties, {
+      } else if (healAmt > hpEps) {
+        remChar.healthModule.heal(healAmt, remChar.properties, {
           id: "server_heal",
           name: "❤️‍🩹",
           type: "continuous",
-          rate: (c.currentHp - curHp) * 20,
+          rate: healAmt * 20,
           color: "#22c55e",
           isHeal: true,
           fromServer: true,
@@ -374,10 +442,33 @@ export class RemotePlayerNetReconciler {
         remChar.laserPowerFraction = c.laserPowerFraction;
       }
     }
+    let seen = RemotePlayerNetReconciler.lastSeenVisualSeqs.get(c.id);
+    if (!seen) {
+      seen = { punch: 0, slam: 0, dash: 0, telepunch: 0 };
+      RemotePlayerNetReconciler.lastSeenVisualSeqs.set(c.id, seen);
+    }
+    const consumeVisualEvent = (
+      kind: "punch" | "slam" | "dash" | "telepunch",
+      eventTime: number | undefined
+    ): boolean => {
+      if (eventTime === undefined || !Number.isFinite(eventTime) || eventTime <= 0) return false;
+      if (snapshotSentAt !== undefined && seen![kind] > snapshotSentAt + 2000) {
+        seen![kind] = 0; // Server restart detected
+      }
+      if (eventTime <= seen![kind]) return false;
+      seen![kind] = eventTime;
+      if (snapshotSentAt !== undefined && snapshotSentAt - eventTime > 1500) {
+        return false; // Suppress stale historical effect
+      }
+      if (snapshotSentAt === undefined && (isNewlyCreatedRemote || wasDying || epochChanged)) {
+        return false; // Seed baseline on spawn/presence sync without replaying old effect
+      }
+      return true;
+    };
+
     // Sync Melee visual strike on remote character using local clock
     if (remChar.meleeModule && c.lastVisualPunchTime !== undefined) {
-      const prevPunchSeq = (remChar as any)._lastReceivedPunchSeq ?? 0;
-      if (c.lastVisualPunchTime !== prevPunchSeq && c.lastVisualPunchTime > 0) {
+      if (consumeVisualEvent("punch", c.lastVisualPunchTime)) {
         (remChar as any)._lastReceivedPunchSeq = c.lastVisualPunchTime;
         remChar.meleeModule.lastVisualPunchTime = performance.now();
         remChar.meleeModule.lastVisualPunchReach = remChar.meleeModule.getReach(remChar.properties);
@@ -387,20 +478,52 @@ export class RemotePlayerNetReconciler {
         }
       }
     }
+    // Sync Ground Slam visual shockwave ring & armed indicator on remote character using local clock
+    remChar.isSlamArmed = Boolean(c.isSlamArmed);
+    if (remChar.slamModule && c.lastSlamTime !== undefined) {
+      if (consumeVisualEvent("slam", c.lastSlamTime)) {
+        (remChar as any)._lastReceivedSlamSeq = c.lastSlamTime;
+        remChar.slamModule.lastVisualSlamTime = performance.now();
+        remChar.slamModule.lastVisualSlamPos = {
+          x: c.slamOriginX ?? remChar.position.x,
+          y: c.slamOriginY ?? remChar.position.y,
+          z: c.slamOriginZ ?? remChar.position.z,
+        };
+        remChar.slamModule.lastVisualSlamRadius = c.slamRadius ?? 2.4;
+      }
+    }
+    // Sync Self-Throw / Telekinetic Dash visual launch burst on remote character using local clock
+    if (remChar.flightModule && c.lastDashTime !== undefined) {
+      if (consumeVisualEvent("dash", c.lastDashTime)) {
+        (remChar as any)._lastReceivedDashSeq = c.lastDashTime;
+        remChar.flightModule.lastVisualDashTime = performance.now();
+        remChar.flightModule.lastVisualDashPos = {
+          x: c.dashOriginX ?? remChar.position.x,
+          y: c.dashOriginY ?? remChar.position.y,
+          z: c.dashOriginZ ?? remChar.position.z,
+        };
+        remChar.flightModule.lastVisualDashDir = {
+          x: c.dashDirX ?? Math.cos(remChar.facingAngle ?? 0),
+          y: c.dashDirY ?? Math.sin(remChar.facingAngle ?? 0),
+        };
+        remChar.flightModule.lastVisualDashSpeed = c.dashSpeed ?? 18.0;
+      }
+    }
+    // Sync Emergency Telepathy link-only low-power indicator so remote clients see the calm dashed aura & trickle
+    (remChar as any).isTkLowPowerRemote = Boolean(c.isTkLowPower);
     // Sync Telepunch visual wave & client bullet deflection on remote character using local clock
     if (remChar.telepunchModule && c.lastTelepunchTime !== undefined) {
-      const prevTpSeq = (remChar as any)._lastReceivedTelepunchSeq ?? 0;
-      if (c.lastTelepunchTime !== prevTpSeq && c.lastTelepunchTime > 0) {
+      if (consumeVisualEvent("telepunch", c.lastTelepunchTime)) {
         (remChar as any)._lastReceivedTelepunchSeq = c.lastTelepunchTime;
         const dirX = c.telepunchDirX ?? Math.cos(remChar.facingAngle ?? 0);
         const dirY = c.telepunchDirY ?? Math.sin(remChar.facingAngle ?? 0);
         const originOverride =
           c.telepunchOriginX !== undefined && c.telepunchOriginY !== undefined
             ? {
-                x: c.telepunchOriginX,
-                y: c.telepunchOriginY,
-                z: c.telepunchOriginZ ?? remChar.position.z,
-              }
+              x: c.telepunchOriginX,
+              y: c.telepunchOriginY,
+              z: c.telepunchOriginZ ?? remChar.position.z,
+            }
             : undefined;
         remChar.telepunchBulletManager = BulletManager.getInstance();
         const wave = remChar.telepunchModule.fire(
@@ -499,6 +622,11 @@ export class RemotePlayerNetReconciler {
    * Prune disconnected remote players that are no longer in the authoritative snapshot.
    */
   public static pruneDisconnectedRemotePlayers(gameLoop: GameLoop, activeCharIds: Set<string>): void {
+    for (const remId of RemotePlayerNetReconciler.lastSeenVisualSeqs.keys()) {
+      if (!activeCharIds.has(remId)) {
+        RemotePlayerNetReconciler.lastSeenVisualSeqs.delete(remId);
+      }
+    }
     for (const remId of gameLoop.playerManager.remotePlayers.keys()) {
       if (!activeCharIds.has(remId)) {
         gameLoop.playerManager.removeRemoteCharacter(remId);
@@ -525,7 +653,7 @@ export class RemotePlayerNetReconciler {
   ): void {
     const samples: any[] = [];
     for (const gc of ghostChars) {
-      if (gc.isDying) continue;
+      if (gc.isDying || gc.isAwaitingCharacterSelect) continue;
       samples.push({
         id: gc.id,
         x: gc.x,

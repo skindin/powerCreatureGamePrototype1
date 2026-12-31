@@ -11,6 +11,8 @@ export interface GamepadSlotState {
   isActive: boolean;
   movementVector: Vector2D;
   aimStickVector?: Vector2D;
+  smoothedMovementVector?: Vector2D;
+  smoothedAimStickVector?: Vector2D;
   buttons?: boolean[];
   buttonValues?: number[];
   aimPos: Vector2D;
@@ -63,6 +65,9 @@ export interface GamepadSlotState {
   effectiveAimInputMode?: "rawVector" | "cursor";
   rawAimTargetPos?: Vector2D | null;
   showRawAimReticle?: boolean;
+  suppressedButtonsUntilRelease?: Set<number>;
+  wasInputBlocked?: boolean;
+  touchSwitchAxisBaseline?: [number, number, number, number];
 }
 
 export interface CanvasViewport {
@@ -153,6 +158,16 @@ export class InputManager {
   public isKeyboardDropRequested = false;
   public isKeyboardJumpRequested = false;
 
+  // Authentic touch detection & single-character touch session switching
+  public lastAuthenticTouchTime = 0;
+  public isTouchPrimarySession = false;
+  public isDevMobilePreview = false;
+  public onAuthenticTouch?: (e: TouchEvent) => void;
+  public onTouchSessionKeyboardInput?: () => void;
+  public onTouchSessionGamepadInput?: (slotIndex: number) => void;
+  public getTouchSessionGamepadSlot?: () => number | null;
+  public getTouchSessionCharacter?: () => Character | null;
+
   public mousePos: Vector2D = { x: 0, y: 0 };
   public actualMousePos: Vector2D = { x: 0, y: 0 };
   public lastMouseMoveTime = 0;
@@ -175,10 +190,13 @@ export class InputManager {
   public isGameRunning?: () => boolean;
   public onGamepadMenuPressed?: (slotIndex: number) => void;
   public onGamepadControlMapPressed?: (slotIndex: number) => void;
-  public isControllerMenuBlockingInput?: () => boolean;
+  public isControllerMenuBlockingInput?: (slotIndex?: number) => boolean;
+  public isKeyboardMenuBlockingInput?: () => boolean;
   public isGamepadCancelSuppressed?: (slotIndex: number) => boolean;
   private prevMenuButtons: Map<number, boolean> = new Map();
   private prevSelectButtons: Map<number, boolean> = new Map();
+  private pendingSuppressedButtonsBySlot: Map<number, Set<number>> = new Map();
+  private suppressedKeysUntilRelease: Set<string> = new Set();
 
   // Whether the user has clicked inside the game view (canvas) and not clicked outside / pressed Escape
   public hasGameViewFocus: boolean = false;
@@ -187,8 +205,95 @@ export class InputManager {
   // until the user clicks the game view again
   public isKeyboardSuspended = false;
 
+  public isWindowFocused(): boolean {
+    if (typeof document === "undefined") return true;
+    return !document.hidden && document.hasFocus();
+  }
+
+  /**
+   * Latches all currently physically pressed buttons on the specified gamepad slot
+   * (or all connected gamepad slots if omitted) so they cannot trigger gameplay actions
+   * (e.g. Jump on A) until physically released.
+   */
+  public suppressHeldGamepadButtons(slotIndex?: number): void {
+    const gamepads = typeof navigator !== "undefined" && navigator.getGamepads
+      ? navigator.getGamepads()
+      : [];
+    const suppressOne = (idx: number, gp: Gamepad | null | undefined) => {
+      const slot = this.gamepadSlots.get(idx);
+      let targetSet: Set<number>;
+      if (slot) {
+        if (!slot.suppressedButtonsUntilRelease) {
+          slot.suppressedButtonsUntilRelease = new Set<number>();
+        }
+        targetSet = slot.suppressedButtonsUntilRelease;
+      } else {
+        let pending = this.pendingSuppressedButtonsBySlot.get(idx);
+        if (!pending) {
+          pending = new Set<number>();
+          this.pendingSuppressedButtonsBySlot.set(idx, pending);
+        }
+        targetSet = pending;
+      }
+      if (gp && gp.connected) {
+        for (let bIdx = 0; bIdx < gp.buttons.length; bIdx++) {
+          const b = gp.buttons[bIdx];
+          if (!b) continue;
+          const down = typeof b === "object" ? b.pressed || b.value > 0.15 : (b as unknown as number) > 0.15;
+          if (down) {
+            targetSet.add(bIdx);
+          }
+        }
+      }
+      if (!slot) return;
+      slot.movementVector.x = 0;
+      slot.movementVector.y = 0;
+      slot.aimStickVector = { x: 0, y: 0 };
+      slot.smoothedMovementVector = { x: 0, y: 0 };
+      slot.smoothedAimStickVector = { x: 0, y: 0 };
+      slot.isClimbHeld = false;
+      slot.rtHeld = false;
+      slot.bHeld = false;
+      slot.isJumpRequested = false;
+      slot.isThrowRequested = false;
+      slot.isDropRequested = false;
+      slot.isMeleeRequested = false;
+      slot.buttons = gp ? gp.buttons.map(() => false) : [];
+      slot.buttonValues = gp ? gp.buttons.map(() => 0) : [];
+      slot.prevButtons = gp ? gp.buttons.map(() => false) : [];
+      if (gp && gp.connected) {
+        slot.touchSwitchAxisBaseline = [
+          gp.axes[0] ?? 0,
+          gp.axes[1] ?? 0,
+          gp.axes[2] ?? 0,
+          gp.axes[3] ?? 0,
+        ];
+      }
+    };
+
+    if (typeof slotIndex === "number") {
+      suppressOne(slotIndex, gamepads[slotIndex]);
+      return;
+    }
+    const maxLen = Math.max(gamepads.length, ...Array.from(this.gamepadSlots.keys()).map((k) => k + 1), 0);
+    for (let idx = 0; idx < maxLen; idx++) {
+      if (gamepads[idx] || this.gamepadSlots.has(idx)) {
+        suppressOne(idx, gamepads[idx]);
+      }
+    }
+  }
+
+  public suppressKeysUntilRelease(codes: string[]): void {
+    for (const c of codes) {
+      this.suppressedKeysUntilRelease.add(c);
+      this.keysPressed.delete(c);
+    }
+    this.updateMovementVector();
+  }
+
   public clearHeldInputs(): void {
     this.keysPressed.clear();
+    this.suppressedKeysUntilRelease.clear();
     this.isEKeyDepressed = false;
     this.isQKeyDepressed = false;
     this.isKeyboardSprintActive = false;
@@ -218,6 +323,13 @@ export class InputManager {
 
   public requestPointerLock(): void {
     if (typeof document === "undefined" || !this.canvas) return;
+    if (
+      this.activeInputDevice !== "keyboard" ||
+      this.isDevMobilePreview ||
+      (this.isTouchPrimarySession && !this.isKeyboardActive)
+    ) {
+      return;
+    }
     try {
       const p = (this.canvas as any).requestPointerLock?.();
       if (p && typeof p.catch === "function") {
@@ -243,7 +355,20 @@ export class InputManager {
   public isGamepadClimbHeld = false;
   public isGamepadAiming = false;
   public isGamepadAimActive = false;
-  public activeInputDevice: "keyboard" | "gamepad" = "keyboard";
+  public activeInputDevice: "keyboard" | "gamepad" | "touch" = "keyboard";
+
+  public notifyTouchActive(): void {
+    this.activeInputDevice = "touch";
+    this.isGamepadAiming = false;
+    this.isGamepadAimActive = false;
+    this.isKeyboardActive = false;
+    this.isRawDragging = false;
+    this.telekineticVirtualMouseActive = false;
+    this.keyboardPlayerCursorVirtualActive = false;
+    this.wantsKeyboardPlayerCursorLock = false;
+    this.exitPointerLock();
+    this.lastAuthenticTouchTime = performance.now();
+  }
   public gamepadAimPos: Vector2D = { x: 0, y: 0 };
   public gamepadAimOffset: Vector2D = { x: 0, y: 0 };
   public lockedAimPos: Vector2D | null = null;
@@ -254,6 +379,9 @@ export class InputManager {
   public aimLockRawDx: number = 0; // Raw physical horizontal mouse delta during lock
   public aimLockRawDy: number = 0; // Raw physical vertical mouse delta during lock
   public arcModulationDeltaY: number = 0; // Accumulated vertical mouse delta for trajectory modulation
+  public wheelNotchDelta: number = 0; // Discrete scroll-wheel notches pending consumption by stage cycling
+  private _wheelStepAccum: number = 0;
+  private _lastWheelEventTime: number = 0;
   public arcModulationCursor: Vector2D | null = null; // Screen-space position of modulation cursor during right-click lock
   public arcDetentSide: "lower" | "higher" | null = null; // Active side of the efficiency detent threshold
   public isRawDragging: boolean = false;
@@ -268,6 +396,12 @@ export class InputManager {
   public wantsKeyboardPlayerCursorLock: boolean = false;
   public keyboardPlayerCursorVirtualActive: boolean = false;
   public keyboardCursorSensitivity: number = 1.0;
+
+  public consumeWheelNotchDelta(): number {
+    const val = this.wheelNotchDelta;
+    this.wheelNotchDelta = 0;
+    return val;
+  }
 
   public setKeyboardPlayerCursorMode(active: boolean, sensitivity: number = 1.0): void {
     this.wantsKeyboardPlayerCursorLock = active;
@@ -481,6 +615,8 @@ export class InputManager {
     this.rawDragLastClientY = null;
     this.arcModulationCursor = null;
     this.arcModulationDeltaY = 0;
+    this.wheelNotchDelta = 0;
+    this._wheelStepAccum = 0;
     this.arcDetentSide = null;
     if (typeof document !== "undefined") {
       document.body.classList.remove("pointer-locked");
@@ -782,6 +918,10 @@ export class InputManager {
         return;
       }
 
+      if (this.isKeyboardMenuBlockingInput?.()) {
+        return;
+      }
+
       if (e.code === "Escape") {
         this.isKeyboardSuspended = true;
         this.hasGameViewFocus = false;
@@ -802,6 +942,16 @@ export class InputManager {
         e.preventDefault();
       }
 
+      if (this.suppressedKeysUntilRelease.has(e.code)) {
+        if (e.repeat) {
+          return;
+        }
+        this.suppressedKeysUntilRelease.delete(e.code);
+      }
+
+      if (this.isTouchPrimarySession) {
+        this.onTouchSessionKeyboardInput?.();
+      }
       this.activeInputDevice = "keyboard";
       this.keysPressed.add(e.code);
       this.updateMovementVector();
@@ -809,6 +959,7 @@ export class InputManager {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
+      this.suppressedKeysUntilRelease.delete(e.code);
       this.syncModifierStates(e);
       if (this.isTextInputFocused() || this.isTargetTextInput(e.target)) {
         this.keysPressed.delete(e.code);
@@ -870,6 +1021,7 @@ export class InputManager {
       this.isKeyboardSprintActive = false;
       this.onStopKeyboardSprint?.();
       this.updateMovementVector();
+      this.suppressHeldGamepadButtons();
     });
 
     document.addEventListener("visibilitychange", () => {
@@ -890,11 +1042,14 @@ export class InputManager {
         this.isKeyboardSprintActive = false;
         this.onStopKeyboardSprint?.();
         this.updateMovementVector();
+        this.suppressHeldGamepadButtons();
       }
     });
 
     window.addEventListener("focus", () => {
       // Do not auto-enable game view focus on window focus; user must click inside the game view.
+      // Also latch any gamepad buttons held during refocus until physically released.
+      this.suppressHeldGamepadButtons();
       this.updateCanvasCursorClass();
     });
 
@@ -1083,9 +1238,22 @@ export class InputManager {
     });
 
     this.canvas.addEventListener("mousedown", (e) => {
+      // Ignore synthetic mouse events generated right after an authentic touch
+      if (performance.now() - this.lastAuthenticTouchTime < 750 && !this.devPanel?.isEditMode) {
+        return;
+      }
+      if (this.isDevMobilePreview && !this.devPanel?.isEditMode) {
+        if (e.button === 0 && (!this.isGameRunning || this.isGameRunning())) {
+          this.onAuthenticTouch?.(e as unknown as TouchEvent);
+        }
+        return;
+      }
       this.syncModifierStates(e);
       this.lastClientX = e.clientX;
       this.lastClientY = e.clientY;
+      if (this.isTouchPrimarySession && !this.devPanel?.isEditMode) {
+        this.onTouchSessionKeyboardInput?.();
+      }
       this.activeInputDevice = "keyboard";
       this.lastMouseMoveTime = performance.now();
 
@@ -1115,7 +1283,11 @@ export class InputManager {
 
         // On-demand join if keyboard player is not yet active (only when game is running & clicked inside game view)
         if (!this.isKeyboardActive) {
-          this.onKeyboardJoin?.();
+          if (this.isTouchPrimarySession) {
+            this.onTouchSessionKeyboardInput?.();
+          } else {
+            this.onKeyboardJoin?.();
+          }
           return;
         }
 
@@ -1141,19 +1313,17 @@ export class InputManager {
       }
 
       if (e.button === 1) {
+        e.preventDefault();
         this.isMiddleMouseDown = true;
         return;
       }
       if (e.button === 2) {
+        e.preventDefault();
         this.isRightMouseDown = true;
         this.isKeyboardMeleeRequested = false;
         if (this.onRightMouseDown) {
           this.onRightMouseDown(this.mousePos.x, this.mousePos.y);
         }
-        return;
-      }
-      if (e.button === 1) {
-        this.isMiddleMouseDown = false;
         return;
       }
       if (e.button !== 0) return; // Only primary left click
@@ -1180,8 +1350,27 @@ export class InputManager {
       }
     });
 
+    this.canvas.addEventListener("auxclick", (e) => {
+      if (e.button === 1 || e.button === 2) {
+        e.preventDefault();
+      }
+    });
+
+    // Capture-phase guard so right-click / Shift+right-click over the canvas or canvas HUD overlays never opens a browser context menu
+    window.addEventListener("contextmenu", (e) => {
+      const target = e.target as Node | null;
+      const isCanvasOrOverlay =
+        target === this.canvas ||
+        (target instanceof Node && this.canvas.contains(target)) ||
+        (this.hasGameViewFocus && !this.isKeyboardSuspended && !(target instanceof HTMLElement && target.closest("#dev-panel, .modal-overlay, input, textarea, select")));
+      if (isCanvasOrOverlay) {
+        e.preventDefault();
+      }
+    }, { capture: true });
+
     this.canvas.addEventListener("contextmenu", (e) => {
       e.preventDefault(); // Prevent browser context menu
+      e.stopPropagation();
       if (this.isEditPanning) return;
       // Do not hijack mouse during virtual-mouse object control mode or unlock
       if (this.telekineticVirtualMouseActive) return;
@@ -1212,9 +1401,12 @@ export class InputManager {
       if (this.isRawDragging) {
         this.endRawDrag();
       }
+      if (e.button === 1) {
+        this.isMiddleMouseDown = false;
+        return;
+      }
       if (e.button === 2) {
         this.isRightMouseDown = false;
-        this.isMiddleMouseDown = false;
         this.isKeyboardMeleeRequested = false;
         this.aimLockRawDelta = 0;
         this.aimLockRawDx = 0;
@@ -1306,33 +1498,61 @@ export class InputManager {
         const step = isShift ? dir * (this.laserScrollSensitivity * 3.0) : dir * this.laserScrollSensitivity;
         this.onLaserWheelAdjust?.(step);
       } else {
-        // Change throw trajectory height:
-        // Scroll UP (negative deltaY) = higher/steeper arc
-        // Scroll DOWN (positive deltaY) = flatter/lower arc
+        // Change throw trajectory height & emit discrete scroll notches for stage cycling
         const sign = Math.sign(e.deltaY);
         const notchDelta = (sign !== 0 ? sign : (e.deltaY < 0 ? -1 : 1)) * 15;
         this.arcModulationDeltaY += notchDelta;
+
+        const deltaPx = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
+        const nowWheel = performance.now();
+        if (nowWheel - this._lastWheelEventTime > 250 || (this._wheelStepAccum !== 0 && Math.sign(deltaPx) !== Math.sign(this._wheelStepAccum))) {
+          this._wheelStepAccum = 0;
+        }
+        this._lastWheelEventTime = nowWheel;
+        this._wheelStepAccum += deltaPx;
+        const WHEEL_NOTCH_THRESHOLD = 50;
+        if (Math.abs(this._wheelStepAccum) >= WHEEL_NOTCH_THRESHOLD) {
+          const dir = Math.sign(this._wheelStepAccum);
+          this.wheelNotchDelta += dir;
+          if (Math.abs(deltaPx) >= 80) {
+            this._wheelStepAccum = 0;
+          } else {
+            this._wheelStepAccum -= dir * WHEEL_NOTCH_THRESHOLD;
+          }
+        }
       }
     }, { passive: false });
 
-    // Touch support for mobile / touchscreens
-    this.canvas.addEventListener("touchstart", (e) => {
-      if (e.touches.length > 0) {
-        const gameRunning = !this.isGameRunning || this.isGameRunning();
-        const isEditMode = Boolean(this.devPanel?.isEditMode);
-        if (!isEditMode && !gameRunning) {
-          return;
-        }
-        if (!isEditMode) {
-          this.hasGameViewFocus = true;
-          this.isKeyboardSuspended = false;
-          this.updateCanvasCursorClass();
-          if (!this.isKeyboardActive) {
-            this.updateTouchPos(e.touches[0]);
-            this.onKeyboardJoin?.();
-            return;
-          }
-        }
+    // Authentic touch detection for mobile controls (play mode) + edit mode touch dragging
+    const touchTargetEl = this.canvas.parentElement || this.canvas;
+    const isExcludedTouchUiTarget = (target: HTMLElement | null): boolean =>
+      Boolean(
+        target &&
+        target.closest(
+          "#dev-sidebar, .top-bar, .view-settings-panel, #mobile-expanded-menu, #mobile-menu-btn, #mobile-fullscreen-btn, #mobile-reload-float-btn, #mobile-reconnect-float-btn, .character-select-modal, .char-select-viewport-overlay, .controller-quick-menu-overlay, #controls-modal-overlay, #mouse-stick-hud, #arena-join-banner"
+        )
+      );
+
+    touchTargetEl.addEventListener("touchstart", (e: TouchEvent) => {
+      if (!e.isTrusted || e.touches.length === 0) return;
+      const target = e.target as HTMLElement | null;
+      if (isExcludedTouchUiTarget(target)) {
+        return;
+      }
+
+      const gameRunning = !this.isGameRunning || this.isGameRunning();
+      const isEditMode = Boolean(this.devPanel?.isEditMode);
+      if (!isEditMode && !gameRunning) {
+        return;
+      }
+      if (!isEditMode) {
+        this.lastAuthenticTouchTime = performance.now();
+        this.onAuthenticTouch?.(e);
+        return;
+      }
+
+      // Edit mode entity dragging via touch
+      if (target === this.canvas) {
         this.isMouseDown = true;
         this.lastMouseMoveTime = performance.now();
         this.updateTouchPos(e.touches[0]);
@@ -1343,9 +1563,22 @@ export class InputManager {
           this.handleClick(this.mousePos.x, this.mousePos.y);
         }
       }
-    }, { passive: false });
+    }, { passive: false, capture: true });
+
+    touchTargetEl.addEventListener("pointerdown", (e: PointerEvent) => {
+      if (!e.isTrusted || e.pointerType !== "touch") return;
+      if (performance.now() - this.lastAuthenticTouchTime < 80) return;
+      const target = e.target as HTMLElement | null;
+      if (isExcludedTouchUiTarget(target)) return;
+      const gameRunning = !this.isGameRunning || this.isGameRunning();
+      const isEditMode = Boolean(this.devPanel?.isEditMode);
+      if (isEditMode || !gameRunning) return;
+      this.lastAuthenticTouchTime = performance.now();
+      this.onAuthenticTouch?.(e as unknown as TouchEvent);
+    }, { capture: true });
 
     this.canvas.addEventListener("touchmove", (e) => {
+      if (!this.devPanel?.isEditMode) return;
       if (e.touches.length > 0) {
         this.lastMouseMoveTime = performance.now();
         this.updateTouchPos(e.touches[0]);
@@ -1356,6 +1589,7 @@ export class InputManager {
     }, { passive: false });
 
     window.addEventListener("touchend", () => {
+      if (!this.devPanel?.isEditMode) return;
       this.isMouseDown = false;
       this.justPickedUp = false;
       this.isThrowingPress = false;
@@ -1653,7 +1887,7 @@ export class InputManager {
   public pollGamepadMenuButton(): void {
     if (!navigator.getGamepads) return;
     const gamepads = navigator.getGamepads();
-    const blocking = Boolean(this.isControllerMenuBlockingInput?.());
+    const focused = this.isWindowFocused();
     for (let i = 0; i < gamepads.length; i++) {
       const gp = gamepads[i];
       if (!gp || !gp.connected) {
@@ -1667,10 +1901,6 @@ export class InputManager {
         : false;
       const prevMenu = this.prevMenuButtons.get(i) === true;
       this.prevMenuButtons.set(i, menuDown);
-      if (menuDown && !prevMenu && !blocking) {
-        this.activeInputDevice = "gamepad";
-        this.onGamepadMenuPressed?.(i);
-      }
 
       const b8 = gp.buttons[8];
       const selectDown = b8
@@ -1678,6 +1908,13 @@ export class InputManager {
         : false;
       const prevSelect = this.prevSelectButtons.get(i) === true;
       this.prevSelectButtons.set(i, selectDown);
+
+      if (!focused) continue;
+      const blocking = Boolean(this.isControllerMenuBlockingInput?.(i));
+      if (menuDown && !prevMenu && !blocking) {
+        this.activeInputDevice = "gamepad";
+        this.onGamepadMenuPressed?.(i);
+      }
       if (selectDown && !prevSelect && !blocking) {
         this.activeInputDevice = "gamepad";
         this.onGamepadControlMapPressed?.(i);
@@ -1691,7 +1928,7 @@ export class InputManager {
    * If a gamepad is active, processes analog movement, virtual aim reticle travel, climbing, sprint, grab, and throw.
    */
   public pollGamepadSlots(
-    playersMap: Map<string, { character: Character; slotIndex?: number; isKeyboard?: boolean }>,
+    playersMap: Map<string, { character: Character; slotIndex?: number; isKeyboard?: boolean; isTouch?: boolean }>,
     _objects: GameObject[],
     arena: Arena,
     _allCharacters?: Character[],
@@ -1700,6 +1937,7 @@ export class InputManager {
     if (!navigator.getGamepads) return;
     const gamepads = navigator.getGamepads();
     const deadzone = 0.18;
+    const windowFocused = this.isWindowFocused();
     let anyConnected = false;
 
     for (let i = 0; i < gamepads.length; i++) {
@@ -1748,25 +1986,74 @@ export class InputManager {
         slot.id = gp.id;
       }
 
-      const isButtonPressed = (btnIndex: number, threshold = 0.3): boolean => {
+      const isRawButtonPressed = (btnIndex: number, threshold = 0.3): boolean => {
         const b = gp.buttons[btnIndex];
         if (!b) return false;
         return typeof b === "object" ? b.pressed || b.value > threshold : (b as unknown as number) > threshold;
       };
 
-      const isPrevPressed = (btnIndex: number): boolean => slot.prevButtons[btnIndex] === true;
+      const getRawButtonValue = (btnIndex: number): number => {
+        const b = gp.buttons[btnIndex];
+        if (!b) return 0;
+        return typeof b === "object" ? (typeof b.value === "number" ? b.value : (b.pressed ? 1.0 : 0.0)) : (typeof b === "number" ? b : 0);
+      };
+
+      if (!slot.suppressedButtonsUntilRelease) {
+        slot.suppressedButtonsUntilRelease = new Set<number>();
+      }
+      const pendingSuppressed = this.pendingSuppressedButtonsBySlot.get(i);
+      if (pendingSuppressed && pendingSuppressed.size > 0) {
+        for (const bIdx of pendingSuppressed) {
+          slot.suppressedButtonsUntilRelease.add(bIdx);
+        }
+        this.pendingSuppressedButtonsBySlot.delete(i);
+      }
+
+      const latchAllCurrentlyPressedButtons = () => {
+        for (let bIdx = 0; bIdx < gp.buttons.length; bIdx++) {
+          if (isRawButtonPressed(bIdx, 0.15)) {
+            slot!.suppressedButtonsUntilRelease!.add(bIdx);
+          }
+        }
+      };
+
+      const clearSlotGameplayOutputs = () => {
+        slot!.movementVector.x = 0;
+        slot!.movementVector.y = 0;
+        slot!.aimStickVector = { x: 0, y: 0 };
+        slot!.smoothedMovementVector = { x: 0, y: 0 };
+        slot!.smoothedAimStickVector = { x: 0, y: 0 };
+        slot!.isClimbHeld = false;
+        slot!.rtHeld = false;
+        slot!.bHeld = false;
+        slot!.isJumpRequested = false;
+        slot!.isThrowRequested = false;
+        slot!.isDropRequested = false;
+        slot!.isMeleeRequested = false;
+        slot!.prevButtons = gp.buttons.map(() => false);
+        slot!.buttons = gp.buttons.map(() => false);
+        slot!.buttonValues = gp.buttons.map(() => 0);
+      };
 
       // Controller Menu / Burger / Start button (Standard Gamepad API button index 9)
-      const menuButtonDown = isButtonPressed(9, 0.35);
+      const menuButtonDown = isRawButtonPressed(9, 0.35);
       const prevMenuButtonDown = this.prevMenuButtons.get(i) === true;
       this.prevMenuButtons.set(i, menuButtonDown);
 
       // Controller Left Center / View / Back / Select button (Standard Gamepad API button index 8)
-      const selectButtonDown = isButtonPressed(8, 0.35);
+      const selectButtonDown = isRawButtonPressed(8, 0.35);
       const prevSelectButtonDown = this.prevSelectButtons.get(i) === true;
       this.prevSelectButtons.set(i, selectButtonDown);
 
-      const wasMenuBlocking = Boolean(this.isControllerMenuBlockingInput?.());
+      // Completely ignore controller input when the browser window is not focused or hidden
+      if (!windowFocused) {
+        latchAllCurrentlyPressedButtons();
+        clearSlotGameplayOutputs();
+        slot.wasInputBlocked = true;
+        continue;
+      }
+
+      const wasMenuBlocking = Boolean(this.isControllerMenuBlockingInput?.(i));
       if (menuButtonDown && !prevMenuButtonDown && !wasMenuBlocking) {
         this.activeInputDevice = "gamepad";
         this.onGamepadMenuPressed?.(i);
@@ -1775,19 +2062,83 @@ export class InputManager {
         this.activeInputDevice = "gamepad";
         this.onGamepadControlMapPressed?.(i);
       }
-      if (wasMenuBlocking || Boolean(this.isControllerMenuBlockingInput?.())) {
-        slot.movementVector.x = 0;
-        slot.movementVector.y = 0;
-        slot.aimStickVector = { x: 0, y: 0 };
-        slot.prevButtons = slot.buttons ? slot.buttons.map(() => false) : [];
-        slot.buttons = gp.buttons.map(() => false);
-        slot.buttonValues = gp.buttons.map(() => 0);
+      if (wasMenuBlocking || Boolean(this.isControllerMenuBlockingInput?.(i))) {
+        latchAllCurrentlyPressedButtons();
+        clearSlotGameplayOutputs();
+        slot.wasInputBlocked = true;
         continue;
       }
 
+      // Transitioning out of a menu / character selector / unfocused state:
+      // latch any button still physically held so releasing A / B / Start / etc. never leaks into gameplay (e.g. jump).
+      if (slot.wasInputBlocked) {
+        slot.wasInputBlocked = false;
+        latchAllCurrentlyPressedButtons();
+      }
+
+      // Clear suppression for each button once physically released
+      if (slot.suppressedButtonsUntilRelease.size > 0) {
+        for (const bIdx of Array.from(slot.suppressedButtonsUntilRelease)) {
+          if (!isRawButtonPressed(bIdx, 0.15)) {
+            slot.suppressedButtonsUntilRelease.delete(bIdx);
+          }
+        }
+      }
+
+      const isButtonPressed = (btnIndex: number, threshold = 0.3): boolean => {
+        if (slot!.suppressedButtonsUntilRelease!.has(btnIndex)) return false;
+        return isRawButtonPressed(btnIndex, threshold);
+      };
+
+      const isPrevPressed = (btnIndex: number): boolean => slot!.prevButtons[btnIndex] === true;
+
       // Check if this controller currently has an active character in arena
       const playerEntry = playersMap.get(`gamepad-${i}`);
-      const char = playerEntry ? playerEntry.character : null;
+      const touchSessionSlot = this.isTouchPrimarySession ? (this.getTouchSessionGamepadSlot?.() ?? null) : null;
+      const touchSessionChar = this.isTouchPrimarySession ? (this.getTouchSessionCharacter?.() ?? null) : null;
+      const anyNonSuppressedBtnDown = gp.buttons.some((_, bIdx) => isButtonPressed(bIdx, 0.3));
+
+      if (this.isTouchPrimarySession) {
+        if (touchSessionSlot === i) {
+          slot.touchSwitchAxisBaseline = undefined;
+        } else {
+          const lx = gp.axes[0] ?? 0;
+          const ly = gp.axes[1] ?? 0;
+          const rx = gp.axes[2] ?? 0;
+          const ry = gp.axes[3] ?? 0;
+          const lMag = Math.hypot(lx, ly);
+          const rMag = Math.hypot(rx, ry);
+          if (!slot.touchSwitchAxisBaseline) {
+            slot.touchSwitchAxisBaseline = [lx, ly, rx, ry];
+          }
+          const base = slot.touchSwitchAxisBaseline;
+          if (lMag < 0.15) {
+            base[0] = 0;
+            base[1] = 0;
+          }
+          if (rMag < 0.15) {
+            base[2] = 0;
+            base[3] = 0;
+          }
+          const lDelta = Math.hypot(lx - base[0], ly - base[1]);
+          const rDelta = Math.hypot(rx - base[2], ry - base[3]);
+          const anyStickDeflected =
+            (lMag > 0.30 && lDelta > 0.22) ||
+            (rMag > 0.30 && rDelta > 0.22);
+
+          if ((anyNonSuppressedBtnDown || anyStickDeflected) && (!this.isGameRunning || this.isGameRunning())) {
+            this.activeInputDevice = "gamepad";
+            this.onTouchSessionGamepadInput?.(i);
+          }
+        }
+      }
+
+      const isTouchManagedEntry = Boolean(
+        playerEntry && playerEntry.isTouch && this.isTouchPrimarySession
+      );
+      const char = isTouchManagedEntry
+        ? (touchSessionSlot === i ? touchSessionChar : null)
+        : (playerEntry ? playerEntry.character : (touchSessionSlot === i ? touchSessionChar : null));
       slot.isActive = char !== null;
 
       // Helper to test if any button in an array is pressed
@@ -1849,12 +2200,17 @@ export class InputManager {
 
       // 1. Controller is connected but its character is NOT currently in the arena:
       // Pressing A (Xbox button 0 / Cross) or Right Under-Paddle adds their character back in!
+      // If a touch-primary session already owns the character, never spawn a second character here.
       if (!slot.isActive || !char) {
-        if (rightPaddleJustPressed && (!this.isGameRunning || this.isGameRunning())) {
+        if (!this.isTouchPrimarySession && rightPaddleJustPressed && (!this.isGameRunning || this.isGameRunning())) {
+          // Latch currently held join buttons (especially A / button 0) so the newly spawned character does NOT immediately jump
+          latchAllCurrentlyPressedButtons();
+          clearSlotGameplayOutputs();
           this.onGamepadJoin?.(i);
+          continue;
         }
-        slot.prevButtons = gp.buttons.map((b) => (typeof b === "object" ? b.pressed || b.value > 0.3 : (b as unknown as number) > 0.3));
-        slot.buttonValues = gp.buttons.map((b) => (typeof b === "object" ? (typeof b.value === "number" ? b.value : (b.pressed ? 1.0 : 0.0)) : (typeof b === "number" ? b : 0)));
+        slot.prevButtons = gp.buttons.map((_, bIdx) => isButtonPressed(bIdx, 0.3));
+        slot.buttonValues = gp.buttons.map((_, bIdx) => (slot!.suppressedButtonsUntilRelease!.has(bIdx) ? 0 : getRawButtonValue(bIdx)));
         continue;
       }
 
@@ -1864,8 +2220,8 @@ export class InputManager {
       const rx = gp.axes[2] ?? 0;
       const ry = gp.axes[3] ?? 0;
       slot.prevButtons = slot.buttons ? [...slot.buttons] : [];
-      slot.buttons = gp.buttons.map((b) => (typeof b === "object" ? b.pressed || b.value > 0.3 : (b as unknown as number) > 0.3));
-      slot.buttonValues = gp.buttons.map((b) => (typeof b === "object" ? (typeof b.value === "number" ? b.value : (b.pressed ? 1.0 : 0.0)) : (typeof b === "number" ? b : 0)));
+      slot.buttons = gp.buttons.map((_, bIdx) => isButtonPressed(bIdx, 0.3));
+      slot.buttonValues = gp.buttons.map((_, bIdx) => (slot!.suppressedButtonsUntilRelease!.has(bIdx) ? 0 : getRawButtonValue(bIdx)));
       if (this.isGamepadCancelSuppressed?.(i)) {
         if (slot.buttons.length > 1) slot.buttons[1] = false;
         if (slot.buttonValues.length > 1) slot.buttonValues[1] = 0;
@@ -1874,7 +2230,7 @@ export class InputManager {
       const lMag = Math.hypot(lx, ly);
       const rMag = Math.hypot(rx, ry);
 
-      if (lMag > deadzone || rMag > deadzone || gp.buttons.some((b) => (typeof b === "object" ? b.pressed || b.value > 0.25 : (b as unknown as number) > 0.25))) {
+      if (lMag > deadzone || rMag > deadzone || slot.buttons.some((b) => b)) {
         this.activeInputDevice = "gamepad";
       }
 

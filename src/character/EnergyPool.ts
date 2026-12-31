@@ -43,12 +43,13 @@ export const ABILITY_METADATA: Record<string, { name: string; color: string }> =
   climb: { name: "🪜", color: "#a855f7" },
   health_regen: { name: "❤️‍🩹", color: "#22c55e" },
   pickup: { name: "✊", color: "#14b8a6" },
-  throw: { name: "🎯", color: "#f43f5e" },
+  throw: { name: "⚾", color: "#f43f5e" },
   instant_burst: { name: "Burst", color: "#ec4899" },
-  laser_blast: { name: "☀️", color: "#06b6d4" },
+  laser_blast: { name: "☢️", color: "#06b6d4" },
   melee: { name: "🥊", color: "#f97316" },
   grapple: { name: "🥌", color: "#f97316" },
-  vomit: { name: "🤮", color: "#84cc16" },
+  vomit: { name: "🤮", color: "#65a30d" },
+  vomit_launch: { name: "🤮", color: "#65a30d" },
   flight: { name: "🦅", color: "#38bdf8" },
   telekinesis: { name: "🔮", color: "#a855f7" },
   telepunch: { name: "🔮", color: "#c084fc" },
@@ -239,6 +240,7 @@ export class EnergyPool {
     this.currentStaminaProp.set(clamped, registry);
     if (clamped <= 0.0001) {
       this.isExhausted = true;
+      (this as any)._lastExhaustedAtMs = typeof performance !== "undefined" ? performance.now() : Date.now();
     } else if (this.isExhausted && clamped >= max * this.recoveryThresholdRatio - 0.0001) {
       this.isExhausted = false;
       this.clearStaminaInsufficientAlert();
@@ -583,7 +585,7 @@ export class EnergyPool {
       if (effectiveAbilityId) {
         this.registerDemand(effectiveAbilityId, requestedPowerWatts, allowPartialPower);
         const meta = ABILITY_METADATA[effectiveAbilityId] || {
-          name: effectiveAbilityId.charAt(0).toUpperCase() + effectiveAbilityId.slice(1),
+          name: effectiveAbilityId.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
           color: "#06b6d4",
         };
         this._activeAllocations.set(effectiveAbilityId, {
@@ -636,6 +638,7 @@ export class EnergyPool {
 
     if (targetWatts <= 0.0001) {
       this.isExhausted = true;
+      (this as any)._lastExhaustedAtMs = typeof performance !== "undefined" ? performance.now() : Date.now();
       if (effectiveAbilityId) {
         this._activeAllocations.delete(effectiveAbilityId);
         this.notifyInsufficientEnergy({ abilityId: effectiveAbilityId, demandedAmount: requestedPowerWatts, isBurst: false, unit: "W/s", registry });
@@ -681,6 +684,7 @@ export class EnergyPool {
 
       if (nextS <= 0.0001) {
         this.isExhausted = true;
+        (this as any)._lastExhaustedAtMs = typeof performance !== "undefined" ? performance.now() : Date.now();
       } else if (!this.isExhausted) {
         this.lastInsufficientAlert = null;
       }
@@ -689,7 +693,7 @@ export class EnergyPool {
     if (effectiveAbilityId) {
       if (grantedWatts > 0.001) {
         const meta = ABILITY_METADATA[effectiveAbilityId] || {
-          name: effectiveAbilityId.charAt(0).toUpperCase() + effectiveAbilityId.slice(1),
+          name: effectiveAbilityId.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
           color: "#06b6d4",
         };
         this._activeAllocations.set(effectiveAbilityId, {
@@ -751,7 +755,7 @@ export class EnergyPool {
       if (demandedJoules > 0.001) {
         this._nextOrderId++;
         const meta = ABILITY_METADATA[abilityId] || {
-          name: abilityId ? abilityId.charAt(0).toUpperCase() + abilityId.slice(1) : "Burst",
+          name: abilityId ? abilityId.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Burst",
           color: "#ec4899",
         };
         this._activeAllocations.set(abilityId, {
@@ -777,6 +781,7 @@ export class EnergyPool {
 
     if (curStamina <= 0.0001) {
       this.isExhausted = true;
+      (this as any)._lastExhaustedAtMs = typeof performance !== "undefined" ? performance.now() : Date.now();
       this.notifyInsufficientEnergy({ abilityId, demandedAmount: demandedJoules, isBurst: true, registry });
       return { granted: false, grantedJoules: 0, fraction: 0, peakWatts: 0 };
     }
@@ -803,10 +808,13 @@ export class EnergyPool {
     this.consumePartial(grantedJoules, registry);
 
     // Deduct stamina directly in Joules
+    const nowBurstMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    (this as any)._lastBurstAtMs = nowBurstMs;
     const nextStamina = Math.max(0, curStamina - grantedJoules);
     this.currentStaminaProp.set(nextStamina, registry);
     if (nextStamina <= 0.0001) {
       this.isExhausted = true;
+      (this as any)._lastExhaustedAtMs = nowBurstMs;
     } else if (!this.isExhausted) {
       this.lastInsufficientAlert = null;
     }
@@ -824,7 +832,7 @@ export class EnergyPool {
     if (grantedJoules > 0.001) {
       this._nextOrderId++;
       const meta = ABILITY_METADATA[abilityId] || {
-        name: abilityId ? abilityId.charAt(0).toUpperCase() + abilityId.slice(1) : "Burst",
+        name: abilityId ? abilityId.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Burst",
         color: "#ec4899",
       };
       this._activeAllocations.set(abilityId, {
@@ -872,6 +880,31 @@ export class EnergyPool {
       order: this._nextOrderId,
       isBurst: true,
       burstTimer: 0.55,
+      lastTick: this._currentTick,
+    });
+  }
+
+  /**
+   * Records a continuous caloric energy drain (Watts, e.g. depositing energy into a held vomit ball)
+   * on the HUD power allocations list without draining stamina.
+   */
+  public recordContinuousConsumption(abilityId: string, watts: number): void {
+    if (watts <= 0.01) return;
+    const existing = this._activeAllocations.get(abilityId);
+    const meta = ABILITY_METADATA[abilityId] || {
+      name: abilityId ? abilityId.charAt(0).toUpperCase() + abilityId.slice(1) : "Drain",
+      color: "#84cc16",
+    };
+    this._activeAllocations.set(abilityId, {
+      id: abilityId,
+      name: meta.name,
+      color: meta.color,
+      demandedWatts: watts,
+      grantedWatts: watts,
+      fraction: 1.0,
+      allowPartialPower: true,
+      order: existing ? existing.order : ++this._nextOrderId,
+      isBurst: false,
       lastTick: this._currentTick,
     });
   }
@@ -970,12 +1003,16 @@ export class EnergyPool {
     const maxS = this.getMaxStamina(registry);
     this.currentStaminaProp.set(maxS, registry);
     this.isExhausted = false;
+    (this as any)._lastBurstAtMs = 0;
+    (this as any)._lastExhaustedAtMs = 0;
     this.lastInsufficientAlert = null;
   }
 
   public reset(registry?: ObjectPropertiesRegistry): void {
     this.refill(registry);
     this.lastInsufficientAlert = null;
+    (this as any)._lastBurstAtMs = 0;
+    (this as any)._lastExhaustedAtMs = 0;
     this.livePowerDraw = 0;
     this.currentWattageProp.set(0.0, registry);
     this.recentPeakWattage = 0;

@@ -61,15 +61,13 @@ export class SpawnerModule {
     let cloneConsumableModule: ConsumableModule | null = null;
     const srcConsumable = spawnerEntity.consumableModule;
     if (srcConsumable) {
-      const totalEnergy = srcConsumable.totalEnergyJoulesProp.literalValue;
       cloneConsumableModule = new ConsumableModule({
         tag: srcConsumable.tag,
-        totalEnergyJoules: totalEnergy,
-        remainingEnergyJoules: totalEnergy,
-        consumeRateWatts: srcConsumable.consumeRateWattsProp.literalValue,
-        healRate: srcConsumable.healRateProp.literalValue,
+        effects: srcConsumable.cloneEffects(spawnerEntity.properties, true),
         minScaleFloor: srcConsumable.minScaleFloor,
         minRadiusFloor: srcConsumable.minRadiusFloor,
+        enabled: srcConsumable.enabled,
+        unlimited: srcConsumable.unlimited,
       });
       cloneConsumableModule.initialColliderRadius = srcConsumable.initialColliderRadius;
     }

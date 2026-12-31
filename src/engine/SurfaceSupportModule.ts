@@ -62,7 +62,10 @@ export class SurfaceSupportModule {
     if (entity.standingWall) {
       // Character standing on wall top:
       // Check if entity.standingWall still exists in arena (was not deleted)
-      const wallStillExists = arena.walls.find((w) => w.id === entity.standingWall!.id);
+      const wallStillExists =
+        typeof arena.getWallById === "function"
+          ? arena.getWallById(entity.standingWall!.id)
+          : arena.walls.find((w) => w.id === entity.standingWall!.id);
       const touchesCurrent = wallStillExists
         ? arena.testWallOverlap(entity.position.x, entity.position.y, supportRadius, wallStillExists)
         : false;
@@ -75,16 +78,36 @@ export class SurfaceSupportModule {
         return { surfaceHeight: wallStillExists.wallHeight, standingWall: wallStillExists };
       }
 
-      // Check for contiguous wall platform transition
+      // Check for contiguous wall platform transition using local spatial bounds
       let nextSupport: Wall | null = null;
       if (wallStillExists) {
-        for (const wall of arena.walls) {
-          if (
-            arena.areWallsContiguous(wallStillExists, wall) &&
-            arena.testWallOverlap(entity.position.x, entity.position.y, supportRadius, wall)
-          ) {
-            nextSupport = wall;
-            break;
+        const pad = supportRadius + 0.05;
+        if (typeof arena.forEachWallInBounds === "function") {
+          arena.forEachWallInBounds(
+            entity.position.x - pad,
+            entity.position.y - pad,
+            entity.position.x + pad,
+            entity.position.y + pad,
+            (wall) => {
+              if (
+                arena.areWallsContiguous(wallStillExists, wall) &&
+                arena.testWallOverlap(entity.position.x, entity.position.y, supportRadius, wall)
+              ) {
+                nextSupport = wall;
+                return true;
+              }
+              return false;
+            }
+          );
+        } else {
+          for (const wall of arena.walls) {
+            if (
+              arena.areWallsContiguous(wallStillExists, wall) &&
+              arena.testWallOverlap(entity.position.x, entity.position.y, supportRadius, wall)
+            ) {
+              nextSupport = wall;
+              break;
+            }
           }
         }
       } else {

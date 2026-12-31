@@ -10,24 +10,53 @@ import { FeedbackPanel } from "./ui/FeedbackPanel.js";
 import { GameLoop } from "./engine/GameLoop.js";
 import { RelayClient } from "./network/RelayClient.js";
 import { OnlineRoomClient } from "./network/OnlineRoomClient.js";
-import { OnlineSessionManager } from "./network/OnlineSessionManager.js";
+import { OnlineSessionManager, type OnlineSessionDOMElements } from "./network/OnlineSessionManager.js";
+import { OnlineHudController } from "./network/OnlineHudController.js";
+import type { LeaderboardEntry } from "./network/RelayClient.js";
+import { OnlineUsernamePrompt } from "./ui/OnlineUsernamePrompt.js";
 import { DeployNotifier } from "./ui/DeployNotifier.js";
 import { EnergyHud } from "./ui/EnergyHud.js";
+import { TouchControlsOverlay } from "./ui/touch/TouchControlsOverlay.js";
 import QRCode from "qrcode";
 import { quarryPreset, QUARRY_DUMMY_SPAWN, createQuarryStones } from "./engine/maps/QuarryMap.js";
+import {
+  MAP_DEFINITIONS,
+  DEFAULT_MAP_ID,
+  getCachedMapId,
+  getMapDefinition,
+  renderMapPreviewSvg,
+  setCachedMapId,
+} from "./engine/maps/MapRegistry.js";
 import { HealthModule } from "./character/HealthModule.js";
 import initialWorldConfig from "./config/worldConfig.json";
 import { deserializeGameObject, applyCharacterConfig, serializeCharacter } from "./config/WorldConfig.js";
 import { prefabManager } from "./engine/prefab/PrefabManager.js";
 import { sceneSpawnerManager } from "./engine/spawner/SceneSpawnerManager.js";
 import { ControlsInspector } from "./ui/devpanel/inspectors/ControlsInspector.js";
-import { buildDynamicControlLegend, renderLegendItemsHtml } from "./input/schema/ControlLegendBuilder.js";
+import {
+  buildDynamicControlLegend,
+  renderLegendItemsHtml,
+  subscribeControlSchemaRevision,
+} from "./input/schema/ControlLegendBuilder.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./engine/PlayerNamePolicy.js";
-import { ControllerQuickMenu } from "./ui/ControllerQuickMenu.js";
+import {
+  ControllerQuickMenu,
+  type QuickMenuLocalPlayer,
+  type QuickMenuMapItem,
+  type QuickMenuLivePermissions,
+} from "./ui/ControllerQuickMenu.js";
 import { CharacterSelectModal } from "./ui/CharacterSelectModal.js";
 import { ControlMapOverlay } from "./ui/ControlMapOverlay.js";
 import { registerViewportLayoutGameLoop } from "./ui/ViewportLayout.js";
 import { ClientActionDispatcher } from "./network/ClientActionDispatcher.js";
+import { BulletManager } from "./engine/bullet/BulletManager.js";
+import {
+  type GameModeType,
+  parseGameModeFromSearch,
+  buildUrlWithGameMode,
+  syncBrowserUrlGameMode,
+} from "./network/GameModeUrl.js";
+import { loadGlobalGamepadStickLerpFromWorldConfig } from "./input/GamepadStickLerpStore.js";
 
 // Prevent Vite from triggering full browser reloads when worldConfig.json is updated on disk
 if ((import.meta as any).hot) {
@@ -62,34 +91,63 @@ async function bootstrap(): Promise<void> {
       worldConfig = await resp.json();
     }
   } catch { }
+  loadGlobalGamepadStickLerpFromWorldConfig(worldConfig);
 
-  // 1. Initialize Arena from worldConfig (or fallback to default Quarry map)
-  const arenaW = worldConfig.arena?.width ?? 20;
-  const arenaH = worldConfig.arena?.height ?? 14;
-  const arenaWallH = worldConfig.arena?.wallHeight ?? 1.0;
+  // 1. Initialize Arena from cached local map (defaults to Quarry / worldConfig)
+  let activeLocalMapId: string = getCachedMapId();
+  let activeMapId: string = activeLocalMapId;
+  const bootMapDef = getMapDefinition(activeLocalMapId);
+  const useWorldConfigArena = activeLocalMapId === DEFAULT_MAP_ID;
+  const arenaW = useWorldConfigArena ? (worldConfig.arena?.width ?? bootMapDef.width) : bootMapDef.width;
+  const arenaH = useWorldConfigArena ? (worldConfig.arena?.height ?? bootMapDef.height) : bootMapDef.height;
+  const arenaWallH = useWorldConfigArena ? (worldConfig.arena?.wallHeight ?? bootMapDef.wallHeight) : bootMapDef.wallHeight;
   const arena = new Arena(arenaW, arenaH, arenaWallH);
-  if (worldConfig.arena?.tileGrid && worldConfig.arena.tileGrid.length > 0) {
-    arena.tileGrid = worldConfig.arena.tileGrid.map((row: any) => [...row]);
-    arena.rebuildWalls();
-  } else if (worldConfig.arena?.presetId) {
-    arena.loadWallPreset(worldConfig.arena.presetId);
+  if (useWorldConfigArena) {
+    if (worldConfig.arena?.tileGrid && worldConfig.arena.tileGrid.length > 0) {
+      arena.tileGrid = worldConfig.arena.tileGrid.map((row: any) => [...row]);
+      arena.currentPresetId = worldConfig.arena?.presetId || quarryPreset.id;
+      arena.rebuildWalls();
+    } else if (worldConfig.arena?.presetId) {
+      arena.loadWallPreset(worldConfig.arena.presetId);
+    } else {
+      arena.loadWallPreset(quarryPreset.id);
+    }
   } else {
-    arena.loadWallPreset(quarryPreset.id);
+    arena.currentPresetId = bootMapDef.id;
+    arena.tileGrid = bootMapDef.generateGrid();
+    arena.rebuildWalls();
   }
+  HealthModule.setActiveRespawnSpawns(bootMapDef.playerSpawns);
   if (worldConfig.globalPhysics) {
     arena.gravity = worldConfig.globalPhysics.gravity ?? 30.0;
     GameObject.globalWorldCollisionDamageScale = worldConfig.globalPhysics.collisionDamageScale ?? 0.1;
   }
-  canvas.width = 1000;
-  canvas.height = 700;
+  const baseCanvasW = 1000;
+  const baseCanvasH = 700;
+  canvas.width = baseCanvasW;
+  canvas.height = baseCanvasH;
 
-  // Size the canvas CSS dimensions to exactly fit the visible wrapper at 20:14 ratio.
+  let getSplitScreenLayoutMode: () => "single" | "split2" | "quad" = () => "single";
+
+  // Size the canvas CSS dimensions to fit the visible wrapper (widening dynamically in split-screen
+  // while Renderer keeps each split pane at a fixed world-unit width).
   // Syncs --app-vw / --app-vh from visualViewport so mobile browser toolbars and bottom
   // gesture bars never push the bottom of the arena or HUD off-screen.
+  let baselineViewportHeight = Math.max(window.innerHeight, window.visualViewport?.height ?? 0);
+
   const fitCanvas = () => {
     const vv = window.visualViewport;
+    const isKbdActive = document.documentElement.classList.contains("mobile-kbd-active");
     const visibleW = Math.floor(vv ? Math.min(window.innerWidth, vv.width) : window.innerWidth);
-    const visibleH = Math.floor(vv ? Math.min(window.innerHeight, vv.height) : window.innerHeight);
+    let visibleH = Math.floor(vv ? Math.min(window.innerHeight, vv.height) : window.innerHeight);
+    if (isKbdActive) {
+      const kbdH = parseFloat(document.documentElement.style.getPropertyValue("--mobile-kbd-vh"));
+      if (Number.isFinite(kbdH) && kbdH > 0) {
+        visibleH = Math.min(visibleH, Math.floor(kbdH));
+      }
+    } else if (visibleH > 0) {
+      baselineViewportHeight = Math.max(window.innerHeight, vv?.height ?? 0);
+    }
     if (visibleW > 0) {
       document.documentElement.style.setProperty("--app-vw", `${visibleW}px`);
     }
@@ -107,16 +165,129 @@ async function bootstrap(): Promise<void> {
     const maxVisibleH = visibleH > 0 ? Math.max(70, visibleH - Math.max(0, rect.top) - padY) : Infinity;
     const availW = Math.max(100, Math.min(wrapper.clientWidth - padX, maxVisibleW));
     const availH = Math.max(70, Math.min(wrapper.clientHeight - padY, maxVisibleH));
+
+    const splitMode = getSplitScreenLayoutMode();
+    let targetCanvasW = baseCanvasW;
+    if (splitMode !== "single") {
+      const maxSplitW = splitMode === "quad" ? 1600 : 2000;
+      const targetAspect = availW / Math.max(1, availH);
+      targetCanvasW = Math.round(Math.max(baseCanvasW, Math.min(maxSplitW, baseCanvasH * targetAspect)) / 2) * 2;
+    }
+    if (canvas.width !== targetCanvasW) {
+      canvas.width = targetCanvasW;
+    }
+    if (canvas.height !== baseCanvasH) {
+      canvas.height = baseCanvasH;
+    }
+    canvas.style.setProperty("--canvas-aspect-ratio", `${canvas.width} / ${canvas.height}`);
+    canvas.classList.toggle("split-screen-wide", splitMode !== "single");
+
     const scale = Math.max(0.1, Math.min(availW / canvas.width, availH / canvas.height));
     canvas.style.width = `${Math.floor(canvas.width * scale)}px`;
     canvas.style.height = `${Math.floor(canvas.height * scale)}px`;
   };
+
+  // Mobile Soft-Keyboard Top-Third Scrunch Controller:
+  // Combines standard visualViewport tracking with a guaranteed top-third layout ceiling
+  // whenever a text-editable field is focused in mobile/touch mode so the on-screen keyboard
+  // never covers the active input.
+  const NON_TEXT_INPUT_TYPES = new Set([
+    "checkbox",
+    "radio",
+    "range",
+    "button",
+    "submit",
+    "reset",
+    "color",
+    "file",
+    "hidden",
+    "image",
+  ]);
+  const isMobileTypingEnv = (): boolean =>
+    Boolean(
+      window.matchMedia?.("(pointer: coarse)").matches ||
+      "ontouchstart" in window ||
+      navigator.maxTouchPoints > 0 ||
+      window.innerHeight <= 560 ||
+      window.innerWidth <= 960
+    );
+  const isTextEditable = (target: EventTarget | null): target is HTMLElement => {
+    if (!(target instanceof HTMLElement)) return false;
+    if (target instanceof HTMLTextAreaElement) return true;
+    if (target.isContentEditable) return true;
+    if (target instanceof HTMLInputElement) {
+      return !NON_TEXT_INPUT_TYPES.has((target.type || "text").toLowerCase());
+    }
+    return false;
+  };
+  let mobileKbdBlurTimer: number | null = null;
+  const syncMobileKeyboardScrunch = (activeEl?: HTMLElement | null) => {
+    const vv = window.visualViewport;
+    const vvH = vv ? vv.height : window.innerHeight;
+    const vvTop = vv ? Math.max(0, vv.offsetTop) : 0;
+    const baseH = Math.max(baselineViewportHeight, vvH);
+    const topThirdH = Math.max(120, Math.round(baseH * 0.35));
+    const scrunchH = Math.max(110, Math.min(Math.floor(vvH), topThirdH));
+    document.documentElement.style.setProperty("--mobile-kbd-vh", `${scrunchH}px`);
+    document.documentElement.style.setProperty("--mobile-kbd-top", `${Math.floor(vvTop)}px`);
+    document.documentElement.classList.add("mobile-kbd-active");
+    fitCanvas();
+    if (activeEl) {
+      try {
+        activeEl.scrollIntoView({ block: "center", inline: "nearest" });
+      } catch {
+        // Ignore browsers that reject options object
+      }
+    }
+  };
+  const clearMobileKeyboardScrunch = () => {
+    document.documentElement.classList.remove("mobile-kbd-active");
+    document.documentElement.style.removeProperty("--mobile-kbd-vh");
+    document.documentElement.style.removeProperty("--mobile-kbd-top");
+    baselineViewportHeight = Math.max(window.innerHeight, window.visualViewport?.height ?? 0);
+    fitCanvas();
+  };
+  document.addEventListener("focusin", (e) => {
+    if (!isMobileTypingEnv() || !isTextEditable(e.target)) return;
+    if (mobileKbdBlurTimer !== null) {
+      window.clearTimeout(mobileKbdBlurTimer);
+      mobileKbdBlurTimer = null;
+    }
+    const targetEl = e.target;
+    syncMobileKeyboardScrunch(targetEl);
+    window.setTimeout(() => {
+      if (document.activeElement === targetEl) syncMobileKeyboardScrunch(targetEl);
+    }, 120);
+    window.setTimeout(() => {
+      if (document.activeElement === targetEl) syncMobileKeyboardScrunch(targetEl);
+    }, 320);
+  });
+  document.addEventListener("focusout", () => {
+    if (mobileKbdBlurTimer !== null) {
+      window.clearTimeout(mobileKbdBlurTimer);
+    }
+    mobileKbdBlurTimer = window.setTimeout(() => {
+      mobileKbdBlurTimer = null;
+      if (!isTextEditable(document.activeElement)) {
+        clearMobileKeyboardScrunch();
+      }
+    }, 120);
+  });
+  const onViewportChangeForKeyboard = () => {
+    if (document.documentElement.classList.contains("mobile-kbd-active")) {
+      syncMobileKeyboardScrunch(isTextEditable(document.activeElement) ? document.activeElement : null);
+    } else {
+      baselineViewportHeight = Math.max(window.innerHeight, window.visualViewport?.height ?? 0);
+      fitCanvas();
+    }
+  };
+
   const canvasResizeObserver = new ResizeObserver(fitCanvas);
   canvasResizeObserver.observe(canvas.parentElement!);
-  window.addEventListener("resize", fitCanvas);
+  window.addEventListener("resize", onViewportChangeForKeyboard);
   if (window.visualViewport) {
-    window.visualViewport.addEventListener("resize", fitCanvas);
-    window.visualViewport.addEventListener("scroll", fitCanvas);
+    window.visualViewport.addEventListener("resize", onViewportChangeForKeyboard);
+    window.visualViewport.addEventListener("scroll", onViewportChangeForKeyboard);
   }
   window.addEventListener("orientationchange", () => {
     setTimeout(fitCanvas, 60);
@@ -137,10 +308,15 @@ async function bootstrap(): Promise<void> {
   // Mobile & Gamepad Browser Back Prevention:
   // Intercept history popstate and navigation keys (such as LB on mobile controllers or Android back gestures)
   // so pressing Left Bumper never leaves the game.
+  const initialUrlGameMode = parseGameModeFromSearch(window.location.search);
+  const bootGameMode: GameModeType = initialUrlGameMode ?? "local";
+  let currentAppUrl = initialUrlGameMode
+    ? syncBrowserUrlGameMode(bootGameMode)
+    : window.location.href;
   try {
-    history.pushState(null, "", window.location.href);
+    history.pushState(null, "", currentAppUrl);
     window.addEventListener("popstate", () => {
-      history.pushState(null, "", window.location.href);
+      history.pushState(null, "", currentAppUrl);
     });
   } catch { }
 
@@ -173,10 +349,26 @@ async function bootstrap(): Promise<void> {
     );
   };
 
+  const isInstalledPwa = (): boolean => {
+    try {
+      return Boolean(
+        (window.navigator as any).standalone === true ||
+        window.matchMedia?.("(display-mode: standalone)").matches ||
+        window.matchMedia?.("(display-mode: fullscreen)").matches ||
+        window.matchMedia?.("(display-mode: minimal-ui)").matches ||
+        document.referrer.startsWith("android-app://")
+      );
+    } catch {
+      return false;
+    }
+  };
+
   const updateFullscreenUI = () => {
     const isFs = isFullscreenActive();
+    const isPwa = isInstalledPwa();
     document.documentElement.classList.toggle("fullscreen-active", isFs);
     document.body.classList.toggle("fullscreen-active", isFs);
+    document.documentElement.classList.toggle("pwa-standalone", isPwa);
 
     if (btnMaximize) {
       if (isFs) {
@@ -205,11 +397,7 @@ async function bootstrap(): Promise<void> {
       }
     }
     if (mobileFloatingFsBtn) {
-      if (isFs) {
-        mobileFloatingFsBtn.classList.add("hidden");
-      } else {
-        mobileFloatingFsBtn.classList.remove("hidden");
-      }
+      mobileFloatingFsBtn.classList.toggle("hidden", isFs || isPwa);
     }
   };
 
@@ -265,6 +453,7 @@ async function bootstrap(): Promise<void> {
   document.addEventListener("webkitfullscreenchange", handleFsChange);
   document.addEventListener("mozfullscreenchange", handleFsChange);
   document.addEventListener("MSFullscreenChange", handleFsChange);
+  window.matchMedia?.("(display-mode: standalone)")?.addEventListener?.("change", updateFullscreenUI);
 
   updateFullscreenUI();
 
@@ -281,9 +470,11 @@ async function bootstrap(): Promise<void> {
     prefabManager.loadFromConfig(worldConfig.prefabs);
   }
 
-  // 1c. Load Scene Spawners from worldConfig if present
-  if (worldConfig.spawners && Array.isArray(worldConfig.spawners)) {
+  // 1c. Load Scene Spawners from worldConfig (for Quarry) or configure for cached custom map
+  if (useWorldConfigArena && worldConfig.spawners && Array.isArray(worldConfig.spawners)) {
     sceneSpawnerManager.loadFromConfig(worldConfig.spawners);
+  } else {
+    sceneSpawnerManager.configureForMap(bootMapDef);
   }
 
   // 2. Initialize Base Character in unit coordinates (spawn at one of the indicated clearing spawn locations)
@@ -317,10 +508,11 @@ async function bootstrap(): Promise<void> {
   }
 
   // 2b. Initialize Sparring Dummy Character (inert, untied to player input, with HP & Damage Solver)
+  const bootDummySpawn = useWorldConfigArena ? QUARRY_DUMMY_SPAWN : bootMapDef.dummySpawn;
   const dummyCharacter = new Character({
     id: "dummy-1",
-    x: QUARRY_DUMMY_SPAWN.x,
-    y: QUARRY_DUMMY_SPAWN.y,
+    x: bootDummySpawn.x,
+    y: bootDummySpawn.y,
     color: "#64748b", // Neutral slate gray
     colliderRadius: 0.44,
     mass: 1.5,
@@ -329,15 +521,21 @@ async function bootstrap(): Promise<void> {
     controllerType: "none",
     role: "dummy",
   });
+  dummyCharacter.position.z = (bootDummySpawn as any).z ?? 0;
 
-  // 3. Initialize Initial Freebody Objects in unit coordinates (from worldConfig.json or createQuarryStones fallback)
-  const objects: GameObject[] = Array.isArray(worldConfig.objects)
-    ? worldConfig.objects.map((o: any) => {
-      const obj = deserializeGameObject(o);
-      obj.isRuntimeSpawned = false;
-      return obj;
-    })
-    : createQuarryStones();
+  // 3. Initialize Initial Freebody Objects in unit coordinates
+  const objects: GameObject[] = useWorldConfigArena
+    ? (Array.isArray(worldConfig.objects)
+      ? worldConfig.objects.map((o: any) => {
+        const obj = deserializeGameObject(o);
+        obj.isRuntimeSpawned = false;
+        return obj;
+      })
+      : createQuarryStones())
+    : bootMapDef.createInitialObjects();
+  if (!useWorldConfigArena) {
+    sceneSpawnerManager.prefillAll(arena, objects);
+  }
 
   // Synchronize initial entities with the arena walls so any entity placed on a wall starts at wall elevation (Layer 2)
   arena.syncEntitiesWithWalls([character, dummyCharacter, ...objects]);
@@ -484,9 +682,97 @@ async function bootstrap(): Promise<void> {
 
   // 6d. Initialize Energy & Power Bus Screen HUD (Phase 11.18)
   registerViewportLayoutGameLoop(gameLoop);
+  getSplitScreenLayoutMode = () => {
+    if (!gameLoop.isSplitScreen) return "single";
+    return gameLoop.playerManager.players.size >= 3 ? "quad" : "split2";
+  };
+  fitCanvas();
   const energyHud = new EnergyHud(gameLoop, devPanel);
   gameLoop.energyHud = energyHud;
   (window as any).energyHud = energyHud;
+
+  let refreshJoinBanner: (() => void) | null = null;
+  const canvasWrapperEl = canvas.parentElement || document.body;
+  const touchControlsOverlay = new TouchControlsOverlay(canvasWrapperEl, gameLoop.playerManager.touchControlsRuntime);
+  gameLoop.playerManager.onTouchUiVisibilityChanged = (visible) => {
+    document.documentElement.classList.toggle("mobile-touch-active", visible);
+    touchControlsOverlay.setVisible(visible);
+    refreshJoinBanner?.();
+  };
+  gameLoop.onTouchFrame = () => {
+    if (!touchControlsOverlay.isVisible()) return;
+    const tChar = gameLoop.playerManager.getTouchSessionEntry()?.character ?? null;
+    if (!tChar) return;
+    const schema = tChar.controlSchema;
+    const widgets = schema?.touch?.widgets || [];
+    touchControlsOverlay.renderFrame(widgets, tChar, null);
+  };
+
+  // Dev Tools Mobile Preview Mode (19.5:9 phone frame + mouse clicks drive touch controls)
+  let isDevMobilePreview = false;
+  const btnTopMobileTestMode = document.getElementById("btn-mobile-test-mode");
+  const topMobileTestModeText = document.getElementById("mobile-test-mode-text");
+
+  const syncMobilePreviewButtons = () => {
+    const devMobileBtn = document.getElementById("btn-dev-mobile-mode");
+    if (devMobileBtn) {
+      devMobileBtn.classList.toggle("active", isDevMobilePreview);
+      devMobileBtn.textContent = isDevMobilePreview ? "📱 Mobile: ON" : "📱 Mobile";
+      devMobileBtn.title = isDevMobilePreview
+        ? "Exit Mobile Preview Mode and return to desktop controls"
+        : "Toggle Mobile Preview Mode (19.5:9 phone frame + mouse clicks test touch controls)";
+    }
+    if (btnTopMobileTestMode) {
+      btnTopMobileTestMode.classList.toggle("active", isDevMobilePreview);
+      if (topMobileTestModeText) {
+        topMobileTestModeText.textContent = isDevMobilePreview ? "Mobile: ON" : "Mobile Mode";
+      }
+      btnTopMobileTestMode.title = isDevMobilePreview
+        ? "Exit Mobile Preview Mode and return to desktop controls"
+        : "Toggle Mobile Preview Mode (19.5:9 phone frame + mouse clicks test touch controls)";
+    }
+  };
+
+  const setDevMobilePreview = (enabled: boolean) => {
+    if (isDevMobilePreview === enabled) return;
+    isDevMobilePreview = enabled;
+    document.documentElement.classList.toggle("dev-mobile-preview", enabled);
+    inputManager.isDevMobilePreview = enabled;
+    touchControlsOverlay.setMouseEmulation(enabled);
+
+    if (enabled) {
+      if (devPanel.isEditMode) {
+        devPanel.setMode(false);
+      }
+      const existingTouch = gameLoop.playerManager.getTouchSessionEntry();
+      if (existingTouch) {
+        gameLoop.playerManager.switchTouchSessionToTouch();
+      } else if (gameLoop.playerManager.players.size === 1) {
+        gameLoop.playerManager.adoptSinglePlayerIntoTouchSession();
+      } else if (gameLoop.playerManager.players.size === 0) {
+        gameLoop.playerManager.promptCharacterSelect("touch");
+      } else {
+        gameLoop.playerManager.spawnTouchPlayer();
+      }
+    } else {
+      if (gameLoop.playerManager.isTouchPrimarySession || gameLoop.playerManager.players.has("touch")) {
+        const touchId = gameLoop.playerManager.getTouchSessionEntry()?.id || "touch";
+        gameLoop.playerManager.removePlayer(touchId);
+        gameLoop.playerManager.spawnKeyboardPlayer();
+      }
+    }
+
+    syncMobilePreviewButtons();
+    refreshJoinBanner?.();
+    fitCanvas();
+    setTimeout(fitCanvas, 60);
+    setTimeout(fitCanvas, 180);
+  };
+
+  btnTopMobileTestMode?.addEventListener("click", () => {
+    setDevMobilePreview(!isDevMobilePreview);
+  });
+  syncMobilePreviewButtons();
 
   // Keep dev selector synced across dynamic character spawns/removals
   const joinBanner = document.createElement("div");
@@ -499,9 +785,18 @@ async function bootstrap(): Promise<void> {
     canvasWrapper.appendChild(joinBanner);
   }
 
+  const isMobileUiActive = (): boolean =>
+    isDevMobilePreview ||
+    document.documentElement.classList.contains("mobile-touch-active") ||
+    Boolean(gameLoop?.playerManager?.isTouchPrimarySession) ||
+    window.matchMedia(
+      "(pointer: coarse) and (orientation: landscape), (max-height: 600px) and (orientation: landscape), (max-width: 1000px) and (max-height: 600px), (max-height: 520px)"
+    ).matches;
+
   const updateJoinBanner = () => {
     if (!gameLoop) return;
     const count = gameLoop.playerManager.players.size;
+    const mobileMode = isMobileUiActive();
     if (gameLoop.isPhysicsPaused) {
       if (count === 0) {
         joinBanner.style.display = "flex";
@@ -516,11 +811,16 @@ async function bootstrap(): Promise<void> {
     }
     if (count === 0) {
       joinBanner.style.display = "flex";
-      joinBanner.innerHTML = `
-        <span style="font-size: 0.82rem; opacity: 0.85;">🎮</span>
-        <span style="color: #cbd5e1;">Click inside the Game View to Join (or press Controller Button)</span>
-      `;
-    } else if (count === 1) {
+      joinBanner.innerHTML = mobileMode
+        ? `
+          <span style="font-size: 0.82rem; opacity: 0.85;">📱</span>
+          <span style="color: #cbd5e1;">Tap Screen to Join</span>
+        `
+        : `
+          <span style="font-size: 0.82rem; opacity: 0.85;">🎮</span>
+          <span style="color: #cbd5e1;">Click inside the Game View to Join (or press Controller Button)</span>
+        `;
+    } else if (count === 1 && !mobileMode) {
       joinBanner.style.display = "flex";
       joinBanner.innerHTML = `
         <span style="font-size: 0.82rem; opacity: 0.85;">🎮</span>
@@ -530,19 +830,51 @@ async function bootstrap(): Promise<void> {
       joinBanner.style.display = "none";
     }
   };
+  refreshJoinBanner = updateJoinBanner;
   updateJoinBanner();
 
   const originalOnPlayersChanged = gameLoop.onPlayersChanged;
+  const knownActivePlayerIds = new Set<string>(
+    Array.from(gameLoop.players.values()).map((p) => p.character.id)
+  );
+  const autoSelectMostRecentPlayerIfUnpinned = (): boolean => {
+    if (!gameLoop) return false;
+    const playerEntries = Array.from(gameLoop.players.values());
+    const playerChars = playerEntries.map((p) => p.character);
+    const newlyAddedPlayers = playerChars.filter((c) => !knownActivePlayerIds.has(c.id));
+    knownActivePlayerIds.clear();
+    for (const c of playerChars) knownActivePlayerIds.add(c.id);
+
+    const mostRecentPlayer =
+      (newlyAddedPlayers.length > 0 ? newlyAddedPlayers[newlyAddedPlayers.length - 1] : null) ||
+      (playerChars.length > 0 ? playerChars[playerChars.length - 1] : null);
+
+    if (!devPanel.hasManualSelection && mostRecentPlayer && devPanel.selectedEntity !== mostRecentPlayer) {
+      devPanel.setSelectedEntity(mostRecentPlayer, false);
+      return true;
+    }
+
+    const allChars = gameLoop.allCharacters;
+    if (devPanel.selectedEntity instanceof Character && !allChars.includes(devPanel.selectedEntity as Character)) {
+      devPanel.setSelectedEntity(
+        mostRecentPlayer || gameLoop.primaryCharacter || allChars[0] || objects[0] || (null as any),
+        false
+      );
+      return true;
+    }
+    return false;
+  };
+  // Initially auto-select the most recent active player (if any) before manual user selection
+  autoSelectMostRecentPlayerIfUnpinned();
   gameLoop.onPlayersChanged = () => {
     originalOnPlayersChanged?.();
+    fitCanvas();
     updateJoinBanner();
-    devPanel.updateSelectorOptions();
-    if (gameLoop) {
-      const allChars = gameLoop.allCharacters;
-      if (devPanel.selectedEntity instanceof Character && !allChars.includes(devPanel.selectedEntity as Character)) {
-        devPanel.setSelectedEntity(gameLoop.primaryCharacter || allChars[0] || objects[0] || (null as any));
-      }
+    const didSelectEntity = autoSelectMostRecentPlayerIfUnpinned();
+    if (!didSelectEntity) {
+      devPanel.scheduleUiRefresh();
     }
+    ControllerQuickMenu.getInstance().refreshOpenMenus();
   };
 
   // Sprint interaction
@@ -588,7 +920,6 @@ async function bootstrap(): Promise<void> {
     }
   } catch { }
 
-  type GameModeType = "local" | "boomerang" | "online";
   let activeGameMode: GameModeType = "local";
 
   const tabModeLocal = document.getElementById("tab-mode-local");
@@ -655,7 +986,7 @@ async function bootstrap(): Promise<void> {
   }
 
   // Encapsulated Online Session Manager
-  const onlineSession = new OnlineSessionManager(onlineClient, {
+  const onlineSessionDom: OnlineSessionDOMElements = {
     badgeStatus: onlineBadgeStatus,
     connectBtn: onlineConnectBtn,
     statusPill: onlineStatusPill,
@@ -678,14 +1009,286 @@ async function bootstrap(): Promise<void> {
     mobileReconnectBtn,
     mobileReconnectBtnText,
     mobileMenuReconnectBtn,
-  });
+  };
+  const onlineSession = new OnlineSessionManager(onlineClient, onlineSessionDom);
+  const applyMapToWorld = (
+    mapId: string,
+    options?: {
+      isOnlineAuthoritative?: boolean;
+      cachePreference?: boolean;
+      arenaOverride?: { width: number; height: number; wallHeight: number; tileGrid: number[][] };
+      relocatedPlayers?: Array<{
+        serverCharId: string;
+        localPlayerId?: string;
+        clientId?: string;
+        x: number;
+        y: number;
+        z: number;
+        spawnEpoch?: number;
+      }>;
+    }
+  ): void => {
+    const mapDef = getMapDefinition(mapId);
+    activeMapId = mapDef.id;
+    if (options?.cachePreference) {
+      activeLocalMapId = mapDef.id;
+      setCachedMapId(mapDef.id);
+    }
+
+    // Release held/grappled/telekinesed references before rebuilding arena & objects
+    for (const ch of gameLoop.allCharacters) {
+      ch.releaseAllGrabs(arena);
+      ch.velocity.x = 0;
+      ch.velocity.y = 0;
+      ch.verticalVelocity = 0;
+      if (ch.rollModule) {
+        ch.rollModule.angularVelocity.x = 0;
+        ch.rollModule.angularVelocity.y = 0;
+        ch.rollModule.angularVelocity.z = 0;
+      }
+      ch.isClimbing = false;
+      (ch as any).standingWall = null;
+      ch.supportingSurfaceHeight = 0;
+      (ch as any)._lastReconciledAckedTick = 0;
+      ch.resetTransientControlState();
+    }
+    BulletManager.getInstance().clear();
+
+    const targetW = options?.arenaOverride?.width ?? mapDef.width;
+    const targetH = options?.arenaOverride?.height ?? mapDef.height;
+    const targetWallH = options?.arenaOverride?.wallHeight ?? mapDef.wallHeight;
+    arena.width = targetW;
+    arena.height = targetH;
+    arena.tileSize = 1.0;
+    arena.cols = Math.floor(targetW / arena.tileSize);
+    arena.rows = Math.floor(targetH / arena.tileSize);
+    arena.wallHeight = targetWallH;
+    arena.currentPresetId = mapDef.id;
+    if (Array.isArray(options?.arenaOverride?.tileGrid) && options.arenaOverride.tileGrid.length > 0) {
+      arena.tileGrid = options.arenaOverride.tileGrid.map((row) => [...row]);
+      arena.rows = arena.tileGrid.length;
+      arena.cols = arena.tileGrid[0]?.length ?? Math.floor(targetW / arena.tileSize);
+    } else {
+      arena.tileGrid = mapDef.generateGrid();
+    }
+    arena.rebuildWalls();
+
+    HealthModule.setActiveRespawnSpawns(mapDef.playerSpawns);
+
+    if (!options?.isOnlineAuthoritative) {
+      const freshObjects = mapDef.createInitialObjects();
+      objects.splice(0, objects.length, ...freshObjects);
+      sceneSpawnerManager.configureForMap(mapDef);
+      sceneSpawnerManager.prefillAll(arena, objects);
+    } else {
+      sceneSpawnerManager.configureForMap(mapDef);
+      objects.splice(0, objects.length);
+    }
+
+    dummyCharacter.position.x = mapDef.dummySpawn.x;
+    dummyCharacter.position.y = mapDef.dummySpawn.y;
+    dummyCharacter.position.z = mapDef.dummySpawn.z ?? 0;
+
+    const spawns = mapDef.playerSpawns.length > 0
+      ? mapDef.playerSpawns
+      : [{ x: arena.width / 2, y: arena.height / 2, z: 0 }];
+
+    if (options?.relocatedPlayers && options.relocatedPlayers.length > 0) {
+      for (const loc of options.relocatedPlayers) {
+        if (loc.clientId && onlineClient.clientId && loc.clientId !== onlineClient.clientId) continue;
+        const entry = loc.localPlayerId ? gameLoop.playerManager.players.get(loc.localPlayerId) : undefined;
+        const ch = entry?.character;
+        if (!ch) continue;
+        ch.position.x = loc.x;
+        ch.position.y = loc.y;
+        ch.position.z = loc.z ?? 0;
+        ch.supportingSurfaceHeight = loc.z ?? 0;
+        ch.velocity.x = 0;
+        ch.velocity.y = 0;
+        if (ch.hasVerticalVelocity) ch.verticalVelocity = 0;
+        if (ch.rollModule) {
+          ch.rollModule.angularVelocity.x = 0;
+          ch.rollModule.angularVelocity.y = 0;
+          ch.rollModule.angularVelocity.z = 0;
+        }
+        (ch as any)._lastReconciledAckedTick = 0;
+        if (typeof loc.spawnEpoch === "number") {
+          (ch as any).confirmedSpawnEpoch = loc.spawnEpoch;
+        }
+        (ch as any).awaitingServerSpawnConfirm = false;
+      }
+    } else if (options?.isOnlineAuthoritative) {
+      // Never overwrite server-authoritative spawn positions with local spawns[0] on online join!
+      for (const p of gameLoop.playerManager.players.values()) {
+        const reg = onlineClient.localPlayers.get(p.id);
+        if (!reg?.spawnPos) continue;
+        p.character.position.x = reg.spawnPos.x;
+        p.character.position.y = reg.spawnPos.y;
+        p.character.position.z = reg.spawnPos.z ?? 0;
+        p.character.supportingSurfaceHeight = reg.spawnPos.z ?? 0;
+        p.character.velocity.x = 0;
+        p.character.velocity.y = 0;
+        if (p.character.hasVerticalVelocity) p.character.verticalVelocity = 0;
+        if (p.character.rollModule) {
+          p.character.rollModule.angularVelocity.x = 0;
+          p.character.rollModule.angularVelocity.y = 0;
+          p.character.rollModule.angularVelocity.z = 0;
+        }
+        (p.character as any)._lastReconciledAckedTick = 0;
+      }
+    } else {
+      let spawnIdx = 0;
+      for (const p of gameLoop.playerManager.players.values()) {
+        const sp = spawns[spawnIdx % spawns.length];
+        spawnIdx++;
+        p.character.position.x = sp.x;
+        p.character.position.y = sp.y;
+        p.character.position.z = sp.z ?? 0;
+      }
+      if (gameLoop.playerManager.players.size === 0 && character) {
+        const sp = spawns[0];
+        character.position.x = sp.x;
+        character.position.y = sp.y;
+        character.position.z = sp.z ?? 0;
+      }
+    }
+
+    gameLoop.historyBuffer.clear();
+    arena.syncEntitiesWithWalls([...gameLoop.allCharacters, ...objects]);
+    arena.entities = [...gameLoop.allCharacters, ...objects];
+    devPanel.updateSelectorOptions();
+    devPanel.scheduleUiRefresh();
+    fitCanvas();
+    ControllerQuickMenu.getInstance().refreshOpenMenus();
+  };
+
+  onlineSession.getPreferredLocalMapId = () => activeLocalMapId;
+  onlineSession.onAuthoritativeMapSync = (info) => {
+    applyMapToWorld(info.mapId, {
+      isOnlineAuthoritative: true,
+      cachePreference: false,
+      arenaOverride: info.arena,
+      relocatedPlayers: info.relocatedPlayers,
+    });
+  };
+  onlineSession.onRoomHostChanged = () => {
+    ControllerQuickMenu.getInstance().refreshOpenMenus();
+  };
   onlineSession.setGameLoop(gameLoop, character);
+
+  const localPlayerKills = new Map<string, number>();
+
+  const wipeLocalLeaderboard = () => {
+    localPlayerKills.clear();
+    OnlineHudController.clearLeaderboardUI(onlineSessionDom, false);
+  };
+
+  const refreshLocalLeaderboard = () => {
+    if (activeGameMode !== "local") return;
+    const activeIds = new Set<string>();
+    const rawEntries: Array<Omit<LeaderboardEntry, "rank">> = [];
+    for (const p of gameLoop.playerManager.players.values()) {
+      activeIds.add(p.id);
+      if (!localPlayerKills.has(p.id)) {
+        localPlayerKills.set(p.id, 0);
+      }
+      if (
+        (p.character as any).isAwaitingCharacterSelect ||
+        (p.character.isDying && (p.character as any).isAwaitingRespawn)
+      ) {
+        continue;
+      }
+      const pNum = p.playerNumber || 1;
+      const displayName = resolvePlayerDisplayName(p.name || p.character.name, pNum, prefabManager);
+      rawEntries.push({
+        id: p.id,
+        playerNumber: pNum,
+        name: displayName,
+        color: p.color || p.character.playerColor || p.character.color || "#38bdf8",
+        kills: localPlayerKills.get(p.id) ?? 0,
+      });
+    }
+    for (const key of Array.from(localPlayerKills.keys())) {
+      if (!activeIds.has(key)) {
+        localPlayerKills.delete(key);
+      }
+    }
+    rawEntries.sort(
+      (a, b) =>
+        b.kills - a.kills ||
+        a.playerNumber - b.playerNumber ||
+        a.id.localeCompare(b.id)
+    );
+    const entries: LeaderboardEntry[] = rawEntries.map((entry, idx) => ({
+      rank: idx + 1,
+      ...entry,
+    }));
+    OnlineHudController.updateLocalLeaderboardUI(onlineSessionDom, entries);
+  };
+
+  window.addEventListener("local-character-death", (evt: Event) => {
+    if (activeGameMode !== "local") return;
+    const detail = (evt as CustomEvent<{ victim?: Character; killerId?: string | null }>).detail;
+    const victim = detail?.victim;
+    const killerId = detail?.killerId;
+    if (!victim) return;
+
+    let victimEntryId: string | null = null;
+    let killerEntryId: string | null = null;
+    for (const p of gameLoop.playerManager.players.values()) {
+      if (p.character === victim || p.id === victim.playerId) {
+        victimEntryId = p.id;
+      } else if (
+        killerId &&
+        (p.id === killerId || p.character.id === killerId || p.character.playerId === killerId)
+      ) {
+        killerEntryId = p.id;
+      }
+    }
+
+    if (killerEntryId && killerEntryId !== victimEntryId) {
+      localPlayerKills.set(killerEntryId, (localPlayerKills.get(killerEntryId) ?? 0) + 1);
+    }
+    if (victimEntryId) {
+      localPlayerKills.set(victimEntryId, 0);
+    }
+    refreshLocalLeaderboard();
+  });
+
+  window.addEventListener("local-character-respawn", () => {
+    if (activeGameMode !== "local") return;
+    refreshLocalLeaderboard();
+  });
 
   // Player Name Prompt Modal
   const playerNameModal = document.getElementById("player-name-modal");
   const btnCloseNameModal = document.getElementById("btn-close-name-modal");
   const inputPlayerHandle = document.getElementById("input-player-handle") as HTMLInputElement | null;
   const btnSavePlayerHandle = document.getElementById("btn-save-player-handle");
+  const nameModalTitle = document.getElementById("name-modal-title");
+  const nameModalStepBadge = document.getElementById("name-modal-step-badge");
+  const nameModalMeta = document.getElementById("name-modal-player-meta");
+  const nameModalColorDot = document.getElementById("name-modal-color-dot");
+  const nameModalConnectionBadge = document.getElementById("name-modal-connection-badge");
+  const nameModalLocalDetail = document.getElementById("name-modal-local-detail");
+  const nameModalDesc = document.getElementById("name-modal-desc");
+  const nameModalHint = document.getElementById("name-modal-hint");
+
+  const onlineUsernamePrompt = new OnlineUsernamePrompt({
+    modal: playerNameModal,
+    closeBtn: btnCloseNameModal,
+    input: inputPlayerHandle,
+    submitBtn: btnSavePlayerHandle,
+    titleEl: nameModalTitle,
+    stepBadgeEl: nameModalStepBadge,
+    metaEl: nameModalMeta,
+    colorDotEl: nameModalColorDot,
+    connectionBadgeEl: nameModalConnectionBadge,
+    localDetailEl: nameModalLocalDetail,
+    descEl: nameModalDesc,
+    hintEl: nameModalHint,
+  });
+  onlineSession.setUsernamePrompt(onlineUsernamePrompt);
 
   const toggleRelayHudMinimize = (forceState?: boolean) => {
     if (!relayHudCard) return;
@@ -762,68 +1365,91 @@ async function bootstrap(): Promise<void> {
   });
 
   btnCopyOnlineUrl?.addEventListener("click", () => {
-    copyPublicLink(btnCopyOnlineUrl);
+    copyPublicLink(btnCopyOnlineUrl, "online");
   });
 
-  // Name Modal Interactions
+  // Name Modal Interactions (manual Edit Name / Rename trigger)
   const openNameModal = () => {
-    if (!playerNameModal) return;
-    if (inputPlayerHandle) {
-      inputPlayerHandle.value = onlineClient.playerName;
+    const activePlayers = Array.from(gameLoop.playerManager.players.values()).sort(
+      (a, b) => gameLoop.playerManager.getOrAssignLocalJoinOrder(a.id) - gameLoop.playerManager.getOrAssignLocalJoinOrder(b.id)
+    );
+
+    if (activeGameMode === "online" && activePlayers.length > 0) {
+      onlineUsernamePrompt.enqueueBatch(
+        activePlayers.map((p) => {
+          const localJoinOrder = gameLoop.playerManager.getOrAssignLocalJoinOrder(p.id);
+          const reg = onlineClient.localPlayers.get(p.id);
+          const onlineConnectionOrder = reg?.playerNumber ?? p.playerNumber ?? onlineClient.playerNumber ?? 1;
+          const assignedColor = reg?.color ?? p.color ?? onlineClient.assignedColor;
+          const targetGamepadIndex = p.isKeyboard ? null : (p.slotIndex ?? null);
+          const deviceLabel = p.isKeyboard
+            ? "Keyboard & Mouse"
+            : targetGamepadIndex !== null
+              ? `Controller #${targetGamepadIndex + 1}`
+              : undefined;
+          return {
+            key: `rename:${p.id}`,
+            localPlayerId: p.id,
+            localJoinOrder,
+            onlineConnectionOrder,
+            assignedColor,
+            deviceLabel,
+            defaultUsername: p.name || `Player ${localJoinOrder}`,
+            targetGamepadIndex,
+            title: "Edit Username",
+            onSubmit: (rawName, isCustom) => {
+              onlineSession.applyOnlineUsername(p.id, rawName, isCustom, onlineConnectionOrder);
+            },
+          };
+        })
+      );
+      return;
     }
-    playerNameModal.classList.remove("hidden");
-    inputPlayerHandle?.focus();
-  };
 
-  const closeNameModal = () => {
-    playerNameModal?.classList.add("hidden");
-  };
+    const primary = activePlayers[0];
+    const localJoinOrder = primary ? gameLoop.playerManager.getOrAssignLocalJoinOrder(primary.id) : 1;
+    const onlineConnectionOrder = primary?.playerNumber ?? onlineClient.playerNumber ?? 1;
+    const assignedColor = primary?.color ?? onlineClient.assignedColor;
+    const currentHandle = primary?.name || onlineClient.playerName || `Player ${localJoinOrder}`;
 
-  const saveNameHandle = () => {
-    if (!inputPlayerHandle) return;
-    const trimmed = inputPlayerHandle.value.trim();
-    if (trimmed) {
-      const isCustom = !isReservedOrArchetypeName(trimmed, prefabManager);
-      const pNum = gameLoop?.playerManager?.primaryCharacter?.playerNumber || onlineClient.playerNumber || 1;
-      const resolved = resolvePlayerDisplayName(trimmed, pNum, prefabManager);
-      onlineClient.renamePlayer(resolved, "keyboard");
-      try { localStorage.setItem("pcg_player_handle", resolved); } catch (_) { }
-      if (gameLoop) {
-        gameLoop.playerManager.renamePlayer("keyboard", resolved);
-        for (const p of gameLoop.players.values()) {
-          if (p.isKeyboard || p.id === "keyboard") {
-            p.name = resolved;
-            p.character.name = resolved;
-            p.character.hasCustomName = isCustom;
-          }
+    onlineUsernamePrompt.enqueue({
+      key: "rename:primary",
+      localPlayerId: primary?.id ?? "keyboard",
+      localJoinOrder,
+      onlineConnectionOrder,
+      assignedColor,
+      defaultUsername: currentHandle,
+      targetGamepadIndex: primary && !primary.isKeyboard ? (primary.slotIndex ?? null) : null,
+      title: "Player Name",
+      onSubmit: (rawName, isCustom) => {
+        if (activeGameMode === "online") {
+          onlineSession.applyOnlineUsername(primary?.id ?? "keyboard", rawName, isCustom, onlineConnectionOrder);
+          return;
         }
-        if (gameLoop.playerManager.baseCharacter) {
+        const resolved = resolvePlayerDisplayName(rawName, onlineConnectionOrder, prefabManager);
+        onlineClient.renamePlayer(resolved, primary?.id ?? "keyboard");
+        try {
+          if (isCustom) localStorage.setItem("pcg_player_handle", resolved);
+          else localStorage.removeItem("pcg_player_handle");
+        } catch { }
+        if (primary) {
+          gameLoop.playerManager.renamePlayer(primary.id, resolved);
+          primary.name = resolved;
+          primary.character.name = resolved;
+          primary.character.hasCustomName = isCustom;
+        } else if (gameLoop.playerManager.baseCharacter) {
           gameLoop.playerManager.baseCharacter.name = resolved;
           gameLoop.playerManager.baseCharacter.hasCustomName = isCustom;
         }
-      }
-      if (character) {
-        character.name = resolved;
-        character.hasCustomName = isCustom;
-      }
-      if (onlineNameDisplay) {
-        onlineNameDisplay.textContent = resolved;
-      }
-      if (onlineMyName) {
-        onlineMyName.textContent = resolved;
-      }
-    }
-    closeNameModal();
+        if (onlineNameDisplay) onlineNameDisplay.textContent = resolved;
+        if (onlineMyName) onlineMyName.textContent = resolved;
+        refreshLocalLeaderboard();
+      },
+    });
   };
 
   btnPromptRename?.addEventListener("click", openNameModal);
   onlineBtnEditName?.addEventListener("click", openNameModal);
-  btnCloseNameModal?.addEventListener("click", closeNameModal);
-  btnSavePlayerHandle?.addEventListener("click", saveNameHandle);
-  inputPlayerHandle?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") saveNameHandle();
-    if (e.key === "Escape") closeNameModal();
-  });
 
   // Setup Inspector Sidebar & Dev Tools Accessibility Controls
   const toggleSidebarBtn = document.getElementById("toggle-sidebar-btn");
@@ -839,6 +1465,7 @@ async function bootstrap(): Promise<void> {
       devContainer.classList.remove("collapsed");
       toggleSidebarBtn?.classList.add("active");
       quickSidebarTab?.classList.add("hidden");
+      devPanel.flushPendingUiRefresh();
     } else {
       devContainer.classList.add("collapsed");
       toggleSidebarBtn?.classList.remove("active");
@@ -882,6 +1509,7 @@ async function bootstrap(): Promise<void> {
 
   const setGameMode = (mode: GameModeType) => {
     activeGameMode = mode;
+    currentAppUrl = syncBrowserUrlGameMode(mode);
     if (gameLoop) {
       gameLoop.activeMode = mode;
       gameLoop.isMultiplayerMode = (mode === "boomerang");
@@ -900,7 +1528,6 @@ async function bootstrap(): Promise<void> {
 
     if (mode === "local") {
       persistentPingHud?.classList.add("hidden");
-      onlineLeaderboardHud?.classList.add("hidden");
       onlineSession.disconnect();
       onlineHud?.classList.add("hidden");
       onlineStatusPill?.classList.add("hidden");
@@ -914,9 +1541,15 @@ async function bootstrap(): Promise<void> {
         // In local mode, ensure all active local players retain their distinct slot numbers & colors
         gameLoop.playerManager.syncLocalPlayerSlots();
       }
+      wipeLocalLeaderboard();
+      refreshLocalLeaderboard();
+      if (activeMapId !== activeLocalMapId) {
+        applyMapToWorld(activeLocalMapId, { cachePreference: false });
+      }
     } else if (mode === "boomerang") {
       persistentPingHud?.classList.remove("hidden");
-      onlineLeaderboardHud?.classList.add("hidden");
+      localPlayerKills.clear();
+      OnlineHudController.clearLeaderboardUI(onlineSessionDom, true);
       onlineSession.disconnect();
       onlineHud?.classList.add("hidden");
       onlineStatusPill?.classList.add("hidden");
@@ -928,17 +1561,20 @@ async function bootstrap(): Promise<void> {
       relayClient.connect();
     } else if (mode === "online") {
       persistentPingHud?.classList.remove("hidden");
+      localPlayerKills.clear();
+      OnlineHudController.clearLeaderboardUI(onlineSessionDom, true);
       relayClient.disconnect();
       relayHud?.classList.add("hidden");
       relayStatusPill?.classList.add("hidden");
 
-      onlineHud?.classList.remove("hidden");
+      onlineHud?.classList.add("hidden");
       onlineStatusPill?.classList.remove("hidden");
       gameLoop?.setPhysicsPaused(false);
 
       onlineSession.connect();
     }
     onlineSession.refreshHud();
+    fitCanvas();
   };
 
   tabModeLocal?.addEventListener("click", () => setGameMode("local"));
@@ -949,78 +1585,413 @@ async function bootstrap(): Promise<void> {
   mobileModeOnlineBtn?.addEventListener("click", () => setGameMode("online"));
 
   // Controller Menu / Burger button (button 9) quick menu for Online/Local switching & Respawn
-  inputManager.isControllerMenuBlockingInput = () =>
-    ControllerQuickMenu.getInstance().isSuppressingGameplayInput();
+  const isAnyDomMenuOverlayOpen = (): boolean => {
+    if (typeof document === "undefined") return false;
+    if (document.getElementById("controls-modal-overlay")) return true;
+    const mobileMenu = document.getElementById("mobile-expanded-menu");
+    if (mobileMenu && !mobileMenu.classList.contains("hidden")) return true;
+    // Floating menu panels (View Settings, Players, Phone Connect, Player Name, Feedback, etc.)
+    const openFloatingPanel = document.querySelector(".view-settings-panel:not(.hidden)");
+    if (openFloatingPanel) return true;
+    return false;
+  };
+  inputManager.isControllerMenuBlockingInput = (slotIndex?: number) => {
+    const quickMenu = ControllerQuickMenu.getInstance();
+    if (typeof slotIndex === "number") {
+      const isSoloOrUnbound =
+        gameLoop.playerManager.players.size <= 1 ||
+        !gameLoop.playerManager.players.has(`gamepad-${slotIndex}`);
+      if (
+        quickMenu.isSuppressingGameplayInputForGamepad(slotIndex) ||
+        (isSoloOrUnbound && quickMenu.isSuppressingGameplayInput())
+      ) {
+        return true;
+      }
+    } else {
+      if (quickMenu.isSuppressingGameplayInput()) return true;
+    }
+    if (isAnyDomMenuOverlayOpen()) return true;
+    const charSelect = CharacterSelectModal.getInstance();
+    const controlMap = ControlMapOverlay.getInstance();
+    const isSoloOrUnbound =
+      typeof slotIndex !== "number" ||
+      gameLoop.playerManager.players.size <= 1 ||
+      !gameLoop.playerManager.players.has(`gamepad-${slotIndex}`);
+    if (typeof slotIndex === "number") {
+      if (
+        charSelect.isSuppressingGameplayInputForGamepad(slotIndex) ||
+        onlineUsernamePrompt.isSuppressingGameplayInputForGamepad(slotIndex) ||
+        (isSoloOrUnbound && charSelect.isOpen())
+      ) {
+        return true;
+      }
+      if (controlMap.isOpenForGamepad(slotIndex) || (isSoloOrUnbound && controlMap.isOpen())) return true;
+    } else {
+      if (charSelect.isOpen() || controlMap.isOpen()) return true;
+    }
+    return false;
+  };
+  inputManager.isKeyboardMenuBlockingInput = () =>
+    ControllerQuickMenu.getInstance().isSuppressingGameplayInputForKeyboard() ||
+    CharacterSelectModal.getInstance().isSuppressingGameplayInputForKeyboard() ||
+    onlineUsernamePrompt.isSuppressingGameplayInputForKeyboard();
+  // Immediately suppress held gamepad/keyboard/mouse inputs when confirming a character in CharacterSelectModal
+  // so pressing A / Space or clicking to choose a character never causes an immediate jump or action.
+  window.addEventListener("character-select-confirmed", (evt: Event) => {
+    const detail = (evt as CustomEvent<{ targetGamepadIndex?: number | null; confirmKey?: string | null }>).detail;
+    if (typeof detail?.targetGamepadIndex === "number") {
+      inputManager.suppressHeldGamepadButtons(detail.targetGamepadIndex);
+    } else {
+      inputManager.suppressHeldGamepadButtons();
+      inputManager.clearHeldInputs();
+      if (detail?.confirmKey) {
+        inputManager.suppressKeysUntilRelease([detail.confirmKey]);
+      }
+    }
+  });
+  window.addEventListener("online-username-confirmed", (evt: Event) => {
+    const detail = (evt as CustomEvent<{ targetGamepadIndex?: number | null; confirmKey?: string | null }>).detail;
+    if (typeof detail?.targetGamepadIndex === "number") {
+      inputManager.suppressHeldGamepadButtons(detail.targetGamepadIndex);
+    } else {
+      inputManager.suppressHeldGamepadButtons();
+      inputManager.clearHeldInputs();
+      if (detail?.confirmKey) {
+        inputManager.suppressKeysUntilRelease([detail.confirmKey]);
+      }
+    }
+  });
+  const handleJoinPromptCancelled = (evt: Event) => {
+    const detail = (evt as CustomEvent<{ targetGamepadIndex?: number | null; cancelKey?: string | null }>).detail;
+    if (typeof detail?.targetGamepadIndex === "number") {
+      inputManager.suppressHeldGamepadButtons(detail.targetGamepadIndex);
+    } else {
+      inputManager.clearHeldInputs();
+      if (detail?.cancelKey) {
+        inputManager.suppressKeysUntilRelease([detail.cancelKey]);
+      }
+    }
+  };
+  window.addEventListener("character-select-cancelled", handleJoinPromptCancelled);
+  window.addEventListener("online-username-cancelled", handleJoinPromptCancelled);
   inputManager.isGamepadCancelSuppressed = (slotIndex: number) =>
-    ControlMapOverlay.getInstance().isSuppressingCancelButton(slotIndex);
-  inputManager.onGamepadMenuPressed = (slotIndex: number) => {
+    ControlMapOverlay.getInstance().isSuppressingCancelButton(slotIndex) ||
+    CharacterSelectModal.getInstance().isSuppressingCancelButton(slotIndex) ||
+    onlineUsernamePrompt.isSuppressingCancelButton(slotIndex);
+  const removeLocalPlayerCleanly = (playerId: string): void => {
+    ControlMapOverlay.getInstance().close(playerId);
+    CharacterSelectModal.getInstance().close(playerId);
+    ControllerQuickMenu.getInstance().closeByPlayerId(playerId);
+    if (playerId === "keyboard") {
+      inputManager.clearHeldInputs();
+      inputManager.suppressKeysUntilRelease(["Enter", "NumpadEnter", "Space", "Escape"]);
+    } else if (playerId.startsWith("gamepad-")) {
+      const idx = parseInt(playerId.replace("gamepad-", ""), 10);
+      if (!isNaN(idx)) {
+        inputManager.suppressHeldGamepadButtons(idx);
+      }
+    }
+    gameLoop.removePlayer(playerId);
+  };
+
+  const buildLocalPlayersList = (selfPlayerId: string | null): QuickMenuLocalPlayer[] => {
+    return Array.from(gameLoop.playerManager.players.values())
+      .sort((a, b) => a.playerNumber - b.playerNumber)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        playerNumber: p.playerNumber,
+        color: p.color,
+        deviceLabel: p.isKeyboard
+          ? "Keyboard & Mouse"
+          : p.deviceInfo || `Controller #${(p.slotIndex ?? 0) + 1}`,
+        isSelf: selfPlayerId === p.id,
+      }));
+  };
+
+  const handleQuickMenuRespawn = (targetChar: Character | null, fallbackPlayerId: string): void => {
+    if (!targetChar || targetChar.isDying || (targetChar as any).isAwaitingRespawn) return;
+    if (activeGameMode === "online" && onlineClient.status === "connected") {
+      if (targetChar.onZeroEnergyDeath) {
+        targetChar.onZeroEnergyDeath();
+      } else {
+        ClientActionDispatcher.dispatchZeroEnergyDeath(
+          (act) => onlineClient.queueReliableAction(act),
+          false,
+          targetChar.playerId || fallbackPlayerId,
+          gameLoop.currentTick
+        );
+      }
+      targetChar.dieAndRespawn(arena, undefined, 0);
+    } else {
+      targetChar.dieAndRespawn(arena, undefined, 0);
+    }
+  };
+
+  const buildQuickMenuMapItems = (): QuickMenuMapItem[] => {
+    return MAP_DEFINITIONS.map((m) => ({
+      id: m.id,
+      shortTitle: m.shortTitle,
+      icon: m.icon,
+      sizeLabel: m.sizeLabel,
+      badge: m.badge,
+      description: m.description,
+      accent: m.accent,
+      previewSvg: renderMapPreviewSvg(m),
+      isActive: m.id === activeMapId,
+    }));
+  };
+
+  const buildQuickMenuLivePermissions = (
+    selfPlayerId: string | null,
+    targetChar: Character | null
+  ): QuickMenuLivePermissions => {
+    const activePlayers = Array.from(gameLoop.playerManager.players.values());
+    const oldestLocal = gameLoop.playerManager.getOldestLocalPlayer();
+    const isOldestLocal =
+      !oldestLocal || (selfPlayerId !== null && oldestLocal.id === selfPlayerId);
+    const oldestLocalLabel = oldestLocal?.name || "Player 1";
+
+    const canRemovePlayers = activePlayers.length > 0 && isOldestLocal;
+    const removePlayersBlockedReason = canRemovePlayers
+      ? undefined
+      : `Only ${oldestLocalLabel} (oldest local player) can remove other players.`;
+
+    let canChangeMap = isOldestLocal;
+    let changeMapBlockedReason: string | undefined;
+    if (activeGameMode === "online" && onlineClient.status === "connected") {
+      const isOnlineHost = onlineClient.isRoomHost();
+      canChangeMap = isOnlineHost && isOldestLocal;
+      if (!isOnlineHost) {
+        const hostLabel = onlineClient.hostName || "the room host";
+        changeMapBlockedReason = `Only ${hostLabel} (oldest connected player) can change the map.`;
+      } else if (!isOldestLocal) {
+        changeMapBlockedReason = `Only ${oldestLocalLabel} (oldest local player) can change the map.`;
+      }
+    } else if (!isOldestLocal) {
+      changeMapBlockedReason = `Only ${oldestLocalLabel} (oldest local player) can change the map.`;
+    }
+
+    const canRespawn = Boolean(
+      targetChar && !targetChar.isDying && !(targetChar as any).isAwaitingRespawn
+    );
+
+    return {
+      currentMode: activeGameMode,
+      currentMapTitle: getMapDefinition(activeMapId).shortTitle,
+      canChangeMap,
+      changeMapBlockedReason,
+      canRemovePlayers,
+      removePlayersBlockedReason,
+      canRemoveSelf: Boolean(selfPlayerId && gameLoop.playerManager.players.has(selfPlayerId)),
+      canRespawn,
+    };
+  };
+
+  const handleQuickMenuSelectMap = (mapId: string): void => {
+    if (activeGameMode === "online" && onlineClient.status === "connected") {
+      setCachedMapId(mapId);
+      activeLocalMapId = mapId;
+      onlineClient.requestMapChange(mapId);
+    } else {
+      applyMapToWorld(mapId, { cachePreference: true });
+    }
+  };
+
+  const openQuickMenuForGamepad = (slotIndex: number): void => {
     const quickMenu = ControllerQuickMenu.getInstance();
     if (CharacterSelectModal.getInstance().isOpenForGamepad(slotIndex)) return;
-    if (!quickMenu.canOpenNow()) return;
+    if (!quickMenu.canOpenNowForGamepad(slotIndex)) return;
 
     const gpKey = `gamepad-${slotIndex}`;
     const gpEntry = gameLoop.playerManager.players.get(gpKey);
+    const touchEntry = gameLoop.playerManager.isTouchPrimarySession
+      ? gameLoop.playerManager.getTouchSessionEntry() ?? undefined
+      : undefined;
     const activePlayers = Array.from(gameLoop.playerManager.players.values());
-    const targetEntry = gpEntry || (activePlayers.length === 1 ? activePlayers[0] : null);
+    const targetEntry =
+      gpEntry ||
+      touchEntry ||
+      (activePlayers.length === 1 ? activePlayers[0] : null);
     const targetChar = targetEntry?.character || null;
+    const scopeToViewportPlayerId = targetEntry ? targetEntry.id : null;
+    const selfPlayerId = targetEntry ? targetEntry.id : null;
+
     if (targetEntry) {
       ControlMapOverlay.getInstance().close(targetEntry.id);
     } else {
       ControlMapOverlay.getInstance().close(gpKey);
     }
-    const canRespawn = Boolean(
-      targetChar && !targetChar.isDying && !(targetChar as any).isAwaitingRespawn
-    );
+
+    const perms = buildQuickMenuLivePermissions(selfPlayerId, targetChar);
     const playerLabel = targetEntry
       ? `${targetEntry.name} (Controller #${slotIndex + 1})`
       : `Controller #${slotIndex + 1}`;
 
     quickMenu.open({
+      playerId: gpKey,
+      scopeToViewportPlayerId,
+      playerNumber: targetEntry?.playerNumber,
+      inputSource: "gamepad",
       gamepadSlotIndex: slotIndex,
-      currentMode: activeGameMode,
-      canRespawn,
+      currentMode: perms.currentMode,
+      canRespawn: perms.canRespawn,
+      canRemoveSelf: perms.canRemoveSelf,
+      canRemovePlayers: perms.canRemovePlayers,
+      removePlayersBlockedReason: perms.removePlayersBlockedReason,
+      canChangeMap: perms.canChangeMap,
+      changeMapBlockedReason: perms.changeMapBlockedReason,
+      currentMapTitle: perms.currentMapTitle,
+      selfPlayerId,
       playerLabel,
       onSwitchMode: (targetMode) => {
         setGameMode(targetMode);
       },
       onRespawn: () => {
-        if (!targetChar || targetChar.isDying || (targetChar as any).isAwaitingRespawn) return;
-        if (activeGameMode === "online" && onlineClient.status === "connected") {
-          if (targetChar.onZeroEnergyDeath) {
-            targetChar.onZeroEnergyDeath();
-          } else {
-            ClientActionDispatcher.dispatchZeroEnergyDeath(
-              (act) => onlineClient.queueReliableAction(act),
-              false,
-              targetEntry?.id || targetChar.playerId || gpKey,
-              gameLoop.currentTick
-            );
-          }
-          targetChar.dieAndRespawn(arena, undefined, 0);
-        } else {
-          targetChar.dieAndRespawn(arena, undefined, 0);
+        handleQuickMenuRespawn(targetChar, targetEntry?.id || gpKey);
+      },
+      onRemoveSelf: () => {
+        if (selfPlayerId) {
+          removeLocalPlayerCleanly(selfPlayerId);
         }
       },
+      getLocalPlayers: () => buildLocalPlayersList(selfPlayerId),
+      onRemovePlayer: (pid) => {
+        removeLocalPlayerCleanly(pid);
+      },
+      getAvailableMaps: () => buildQuickMenuMapItems(),
+      onSelectMap: (mapId) => {
+        handleQuickMenuSelectMap(mapId);
+      },
+      onOpenMoreMenus: () => {
+        setMobileMenuOpen(true);
+      },
+      resolveLivePermissions: () => buildQuickMenuLivePermissions(selfPlayerId, targetChar),
+      onClose: () => {
+        inputManager.suppressHeldGamepadButtons(slotIndex);
+      },
     });
+  };
+
+  const openQuickMenuForKeyboard = (): void => {
+    const quickMenu = ControllerQuickMenu.getInstance();
+    if (isAnyDomMenuOverlayOpen()) return;
+    const charSelect = CharacterSelectModal.getInstance();
+    if (
+      charSelect.isOpen("keyboard") ||
+      (gameLoop.playerManager.players.size <= 1 && charSelect.isOpen())
+    ) {
+      return;
+    }
+    if (!quickMenu.canOpenNowForKeyboard()) return;
+
+    const kbEntry = gameLoop.playerManager.players.get("keyboard");
+    const touchEntry = gameLoop.playerManager.isTouchPrimarySession
+      ? gameLoop.playerManager.getTouchSessionEntry() ?? undefined
+      : undefined;
+    const activePlayers = Array.from(gameLoop.playerManager.players.values());
+    const targetEntry =
+      kbEntry ||
+      touchEntry ||
+      (activePlayers.length === 1 ? activePlayers[0] : null);
+    const targetChar = targetEntry?.character || null;
+    const scopeToViewportPlayerId = targetEntry ? targetEntry.id : null;
+    const selfPlayerId = targetEntry ? targetEntry.id : null;
+
+    if (targetEntry) {
+      ControlMapOverlay.getInstance().close(targetEntry.id);
+    } else {
+      ControlMapOverlay.getInstance().close("keyboard");
+    }
+
+    inputManager.clearHeldInputs();
+    inputManager.suppressKeysUntilRelease(["Enter", "NumpadEnter"]);
+
+    const perms = buildQuickMenuLivePermissions(selfPlayerId, targetChar);
+    const playerLabel = targetEntry ? `${targetEntry.name} (Keyboard)` : "Keyboard";
+
+    quickMenu.open({
+      playerId: "keyboard",
+      scopeToViewportPlayerId,
+      playerNumber: targetEntry?.playerNumber,
+      inputSource: "keyboard",
+      gamepadSlotIndex: null,
+      currentMode: perms.currentMode,
+      canRespawn: perms.canRespawn,
+      canRemoveSelf: perms.canRemoveSelf,
+      canRemovePlayers: perms.canRemovePlayers,
+      removePlayersBlockedReason: perms.removePlayersBlockedReason,
+      canChangeMap: perms.canChangeMap,
+      changeMapBlockedReason: perms.changeMapBlockedReason,
+      currentMapTitle: perms.currentMapTitle,
+      selfPlayerId,
+      playerLabel,
+      onSwitchMode: (targetMode) => {
+        setGameMode(targetMode);
+      },
+      onRespawn: () => {
+        handleQuickMenuRespawn(targetChar, targetEntry?.id || "keyboard");
+      },
+      onRemoveSelf: () => {
+        if (selfPlayerId) {
+          removeLocalPlayerCleanly(selfPlayerId);
+        }
+      },
+      getLocalPlayers: () => buildLocalPlayersList(selfPlayerId),
+      onRemovePlayer: (pid) => {
+        removeLocalPlayerCleanly(pid);
+      },
+      getAvailableMaps: () => buildQuickMenuMapItems(),
+      onSelectMap: (mapId) => {
+        handleQuickMenuSelectMap(mapId);
+      },
+      onOpenMoreMenus: () => {
+        setMobileMenuOpen(true);
+      },
+      resolveLivePermissions: () => buildQuickMenuLivePermissions(selfPlayerId, targetChar),
+      onClose: () => {
+        inputManager.clearHeldInputs();
+        inputManager.suppressKeysUntilRelease(["Enter", "NumpadEnter", "Space", "Escape"]);
+      },
+    });
+  };
+
+  inputManager.onGamepadMenuPressed = (slotIndex: number) => {
+    openQuickMenuForGamepad(slotIndex);
   };
 
   // Controller Left Center / View / Back button (button 8) toggles per-viewport Graphical Control Map
   inputManager.onGamepadControlMapPressed = (slotIndex: number) => {
     if (CharacterSelectModal.getInstance().isOpenForGamepad(slotIndex)) return;
     const gpKey = `gamepad-${slotIndex}`;
+    const resolveLive = () => {
+      const playersMap = gameLoop.playerManager.players;
+      const activeArr = Array.from(playersMap.values());
+      const liveEntry = playersMap.get(gpKey) || (activeArr.length <= 1 ? activeArr[0] || null : null);
+      const liveChar = liveEntry?.character || (activeArr.length === 0 ? gameLoop.character || character : null);
+      if (!liveChar) return null;
+      return {
+        character: liveChar,
+        device: "gamepad" as const,
+        playerNumber: liveEntry?.playerNumber ?? liveChar.playerNumber ?? 1,
+        playerColor: liveEntry?.color ?? liveChar.playerColor ?? liveChar.color,
+        gamepadSlotIndex: slotIndex,
+      };
+    };
+    const initial = resolveLive();
+    if (!initial) return;
     const gpEntry = gameLoop.playerManager.players.get(gpKey);
     const activePlayers = Array.from(gameLoop.playerManager.players.values());
     const targetEntry = gpEntry || (activePlayers.length <= 1 ? activePlayers[0] || null : null);
-    const targetChar = targetEntry?.character || (activePlayers.length === 0 ? gameLoop.character || character : null);
-    if (!targetChar) return;
     const pid = targetEntry?.id || gpKey;
     ControlMapOverlay.getInstance().toggle({
       playerId: pid,
-      character: targetChar,
+      character: initial.character,
       device: "gamepad",
-      playerNumber: targetEntry?.playerNumber ?? targetChar.playerNumber ?? 1,
-      playerColor: targetEntry?.color ?? targetChar.playerColor ?? targetChar.color,
+      playerNumber: initial.playerNumber,
+      playerColor: initial.playerColor,
       gamepadSlotIndex: slotIndex,
+      resolveLiveTarget: resolveLive,
     });
   };
 
@@ -1035,19 +2006,35 @@ async function bootstrap(): Promise<void> {
     if (!targetChar) return;
     const pid = targetEntry?.id || targetChar.playerId || "keyboard";
     if (CharacterSelectModal.getInstance().isOpen(pid)) return;
-    const device = targetEntry
-      ? activePlayers.length === 1
-        ? energyHud.getDeviceForCharacter(targetChar)
-        : targetEntry.isKeyboard
-          ? "keyboardMouse"
-          : "gamepad"
-      : energyHud.getDeviceForCharacter(targetChar);
+    const resolveLive = () => {
+      const pMap = gameLoop.playerManager.players;
+      const activeArr = Array.from(pMap.values());
+      const liveEntry = pMap.get("keyboard") || (activeArr.length <= 1 ? activeArr[0] || null : null);
+      const liveChar = liveEntry?.character || energyHud.getTargetCharacter() || gameLoop.character || character;
+      if (!liveChar) return null;
+      const liveDevice = liveEntry
+        ? activeArr.length === 1
+          ? energyHud.getDeviceForCharacter(liveChar)
+          : liveEntry.isKeyboard
+            ? "keyboardMouse"
+            : "gamepad"
+        : energyHud.getDeviceForCharacter(liveChar);
+      return {
+        character: liveChar,
+        device: liveDevice,
+        playerNumber: liveEntry?.playerNumber ?? liveChar.playerNumber ?? 1,
+        playerColor: liveEntry?.color ?? liveChar.playerColor ?? liveChar.color,
+      };
+    };
+    const initial = resolveLive();
+    if (!initial) return;
     ControlMapOverlay.getInstance().toggle({
       playerId: pid,
-      character: targetChar,
-      device,
-      playerNumber: targetEntry?.playerNumber ?? targetChar.playerNumber ?? 1,
-      playerColor: targetEntry?.color ?? targetChar.playerColor ?? targetChar.color,
+      character: initial.character,
+      device: initial.device,
+      playerNumber: initial.playerNumber,
+      playerColor: initial.playerColor,
+      resolveLiveTarget: resolveLive,
     });
   };
 
@@ -1069,6 +2056,37 @@ async function bootstrap(): Promise<void> {
       e.preventDefault();
       if (e.repeat) return;
       togglePrimaryControlMap();
+    },
+    { capture: true }
+  );
+
+  // Keyboard Enter / NumpadEnter opens the Quick Menu scoped to keyboard's split-screen viewport
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if ((e.code !== "Enter" && e.code !== "NumpadEnter") || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.tagName === "BUTTON" ||
+          target.tagName === "A" ||
+          target.isContentEditable ||
+          Boolean(target.closest("#dev-panel, .modal-overlay, .view-settings-panel")))
+      ) {
+        return;
+      }
+      if (ControllerQuickMenu.getInstance().isOpenForKeyboard()) return;
+      if (isAnyDomMenuOverlayOpen()) return;
+      const charSelect = CharacterSelectModal.getInstance();
+      if (charSelect.isOpen("keyboard") || (gameLoop.playerManager.players.size <= 1 && charSelect.isOpen())) return;
+      if (!ControllerQuickMenu.getInstance().canOpenNowForKeyboard()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      openQuickMenuForKeyboard();
     },
     { capture: true }
   );
@@ -1362,7 +2380,7 @@ async function bootstrap(): Promise<void> {
   } catch {
     startSidebarOpen = !isMobileOrTouch && window.innerWidth >= 950;
   }
-  setSidebarOpen(startSidebarOpen);
+  setSidebarOpen(bootGameMode === "online" ? false : startSidebarOpen);
 
   toggleSidebarBtn?.addEventListener("click", () => {
     if (activeGameMode === "online") return;
@@ -1379,6 +2397,9 @@ async function bootstrap(): Promise<void> {
     const target = e.target as HTMLElement | null;
     if (target && target.closest("#btn-close-dev-panel")) {
       setSidebarOpen(false);
+    }
+    if (target && target.closest("#btn-dev-mobile-mode")) {
+      setDevMobilePreview(!isDevMobilePreview);
     }
     if (target && target.closest("#btn-dev-view-settings")) {
       const isOpen = !viewSettingsPanel?.classList.contains("hidden");
@@ -1429,17 +2450,35 @@ async function bootstrap(): Promise<void> {
     setViewSettingsOpen(false);
   });
 
-  // Apply saved or default vertical visuals mode (default is orthographic "hover" mode without scale)
+  // Apply saved or default view settings (worldConfig.viewSettings provides shared/pushed defaults;
+  // localStorage preserves local tweaks until a newer worldConfig.viewSettings snapshot is pushed)
   const validModes: VerticalVisualMode[] = ["bigger", "hover", "both"];
-  let savedMode: VerticalVisualMode = "hover";
+  const cfgView = worldConfig.viewSettings;
+  const cfgViewSig = cfgView ? JSON.stringify(cfgView) : "";
+  let useConfigViewDefaults = false;
   try {
-    if (localStorage.getItem("pcg_view_default_ortho_v1") !== "true") {
-      localStorage.setItem("pcg_vertical_visuals", "hover");
-      localStorage.setItem("pcg_view_default_ortho_v1", "true");
+    if (cfgViewSig && localStorage.getItem("pcg_view_settings_world_sig") !== cfgViewSig) {
+      useConfigViewDefaults = true;
+      localStorage.setItem("pcg_view_settings_world_sig", cfgViewSig);
     }
-    const stored = localStorage.getItem("pcg_vertical_visuals") as VerticalVisualMode;
-    if (stored && validModes.includes(stored)) {
-      savedMode = stored;
+  } catch {
+    // Ignore localStorage errors
+  }
+
+  let savedMode: VerticalVisualMode =
+    cfgView?.verticalVisuals && validModes.includes(cfgView.verticalVisuals)
+      ? cfgView.verticalVisuals
+      : "hover";
+  try {
+    if (!useConfigViewDefaults) {
+      if (localStorage.getItem("pcg_view_default_ortho_v1") !== "true") {
+        localStorage.setItem("pcg_vertical_visuals", savedMode);
+        localStorage.setItem("pcg_view_default_ortho_v1", "true");
+      }
+      const stored = localStorage.getItem("pcg_vertical_visuals") as VerticalVisualMode;
+      if (stored && validModes.includes(stored)) {
+        savedMode = stored;
+      }
     }
   } catch {
     // Ignore localStorage errors
@@ -1494,16 +2533,21 @@ async function bootstrap(): Promise<void> {
   const mobileSlideWallHeight = document.getElementById("mobile-slide-wall-height") as HTMLInputElement | null;
   const mobileValWallHeight = document.getElementById("mobile-val-wall-height");
 
-  let savedVisualWallHeight = 0.5;
+  let savedVisualWallHeight =
+    typeof cfgView?.visualAltitudeScale === "number" && cfgView.visualAltitudeScale >= 0 && cfgView.visualAltitudeScale <= 1.0
+      ? cfgView.visualAltitudeScale
+      : 0.5;
   try {
-    const storedH = localStorage.getItem("pcg_visual_wall_height");
-    if (storedH !== null) {
-      const parsedH = parseFloat(storedH);
-      // If user had old default 1.0, update to new default 0.5; if custom, respect it
-      if (!isNaN(parsedH) && parsedH >= 0 && parsedH <= 1.0 && parsedH !== 1.0) {
-        savedVisualWallHeight = parsedH;
-      } else if (parsedH === 1.0) {
-        savedVisualWallHeight = 0.5;
+    if (!useConfigViewDefaults) {
+      const storedH = localStorage.getItem("pcg_visual_wall_height");
+      if (storedH !== null) {
+        const parsedH = parseFloat(storedH);
+        // If user had old default 1.0, update to new default 0.5; if custom, respect it
+        if (!isNaN(parsedH) && parsedH >= 0 && parsedH <= 1.0 && parsedH !== 1.0) {
+          savedVisualWallHeight = parsedH;
+        } else if (parsedH === 1.0) {
+          savedVisualWallHeight = 0.5;
+        }
       }
     }
   } catch {
@@ -1539,6 +2583,140 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  // Camera Velocity Look-Ahead Toggle, Strength & Lerp Speed Sliders
+  const chkCameraLookAhead = document.getElementById("chk-camera-lookahead") as HTMLInputElement | null;
+  const slideCameraLookAhead = document.getElementById("slide-camera-lookahead") as HTMLInputElement | null;
+  const valCameraLookAhead = document.getElementById("val-camera-lookahead");
+  const slideCameraLookAheadLerp = document.getElementById("slide-camera-lookahead-lerp") as HTMLInputElement | null;
+  const valCameraLookAheadLerp = document.getElementById("val-camera-lookahead-lerp");
+  const cameraLookAheadSliderRow = document.getElementById("camera-lookahead-slider-row");
+  const mobileChkCameraLookAhead = document.getElementById("mobile-chk-camera-lookahead") as HTMLInputElement | null;
+  const mobileSlideCameraLookAhead = document.getElementById("mobile-slide-camera-lookahead") as HTMLInputElement | null;
+  const mobileValCameraLookAhead = document.getElementById("mobile-val-camera-lookahead");
+  const mobileSlideCameraLookAheadLerp = document.getElementById("mobile-slide-camera-lookahead-lerp") as HTMLInputElement | null;
+  const mobileValCameraLookAheadLerp = document.getElementById("mobile-val-camera-lookahead-lerp");
+
+  let savedLookAheadEnabled =
+    typeof cfgView?.cameraLookAheadEnabled === "boolean" ? cfgView.cameraLookAheadEnabled : true;
+  let savedLookAheadStrength =
+    typeof cfgView?.cameraLookAheadStrength === "number" && cfgView.cameraLookAheadStrength >= 0 && cfgView.cameraLookAheadStrength <= 1.0
+      ? cfgView.cameraLookAheadStrength
+      : 0.5;
+  let savedLookAheadLerp =
+    typeof cfgView?.cameraLookAheadLerpSpeed === "number" && cfgView.cameraLookAheadLerpSpeed >= 0.01 && cfgView.cameraLookAheadLerpSpeed <= 1.0
+      ? cfgView.cameraLookAheadLerpSpeed
+      : 0.14;
+  try {
+    if (!useConfigViewDefaults) {
+      const storedEnabled = localStorage.getItem("pcg_camera_lookahead_enabled");
+      if (storedEnabled !== null) {
+        savedLookAheadEnabled = storedEnabled === "true";
+      }
+      const storedStrength = localStorage.getItem("pcg_camera_lookahead_strength");
+      if (storedStrength !== null) {
+        const parsedS = parseFloat(storedStrength);
+        if (!isNaN(parsedS) && parsedS >= 0 && parsedS <= 1.0) {
+          savedLookAheadStrength = parsedS;
+        }
+      }
+      const storedLerp = localStorage.getItem("pcg_camera_lookahead_lerp");
+      if (storedLerp !== null) {
+        const parsedL = parseFloat(storedLerp);
+        if (!isNaN(parsedL) && parsedL >= 0.01 && parsedL <= 1.0) {
+          savedLookAheadLerp = parsedL;
+        }
+      }
+    }
+  } catch {
+    // Ignore localStorage error
+  }
+
+  const applyCameraLookAhead = (enabled: boolean, strength: number, lerpSpeed?: number) => {
+    const clampedStrength = Math.max(0.05, Math.min(1.0, strength));
+    const clampedLerp = Math.max(0.02, Math.min(1.0, lerpSpeed ?? renderer.viewSettings.cameraLookAheadLerpSpeed));
+    renderer.setCameraLookAhead(enabled, clampedStrength, clampedLerp);
+    const labelText = enabled ? `${Math.round(clampedStrength * 100)}%` : "OFF";
+    const lerpLabel = `${Math.round(clampedLerp * 100)}%`;
+    if (chkCameraLookAhead) chkCameraLookAhead.checked = enabled;
+    if (slideCameraLookAhead) {
+      slideCameraLookAhead.value = clampedStrength.toFixed(2);
+      slideCameraLookAhead.disabled = !enabled;
+    }
+    if (slideCameraLookAheadLerp) {
+      slideCameraLookAheadLerp.value = clampedLerp.toFixed(2);
+      slideCameraLookAheadLerp.disabled = !enabled;
+    }
+    if (cameraLookAheadSliderRow) {
+      cameraLookAheadSliderRow.style.opacity = enabled ? "1" : "0.45";
+    }
+    if (valCameraLookAhead) valCameraLookAhead.textContent = labelText;
+    if (valCameraLookAheadLerp) valCameraLookAheadLerp.textContent = lerpLabel;
+
+    if (mobileChkCameraLookAhead) mobileChkCameraLookAhead.checked = enabled;
+    if (mobileSlideCameraLookAhead) {
+      mobileSlideCameraLookAhead.value = clampedStrength.toFixed(2);
+      mobileSlideCameraLookAhead.disabled = !enabled;
+    }
+    if (mobileSlideCameraLookAheadLerp) {
+      mobileSlideCameraLookAheadLerp.value = clampedLerp.toFixed(2);
+      mobileSlideCameraLookAheadLerp.disabled = !enabled;
+    }
+    if (mobileValCameraLookAhead) mobileValCameraLookAhead.textContent = labelText;
+    if (mobileValCameraLookAheadLerp) mobileValCameraLookAheadLerp.textContent = lerpLabel;
+
+    try {
+      localStorage.setItem("pcg_camera_lookahead_enabled", String(enabled));
+      localStorage.setItem("pcg_camera_lookahead_strength", clampedStrength.toString());
+      localStorage.setItem("pcg_camera_lookahead_lerp", clampedLerp.toString());
+    } catch {
+      // Ignore localStorage error
+    }
+  };
+
+  applyCameraLookAhead(savedLookAheadEnabled, savedLookAheadStrength, savedLookAheadLerp);
+
+  chkCameraLookAhead?.addEventListener("change", () => {
+    const curStrength = slideCameraLookAhead ? parseFloat(slideCameraLookAhead.value) : renderer.viewSettings.cameraLookAheadStrength;
+    const curLerp = slideCameraLookAheadLerp ? parseFloat(slideCameraLookAheadLerp.value) : renderer.viewSettings.cameraLookAheadLerpSpeed;
+    applyCameraLookAhead(chkCameraLookAhead.checked, isNaN(curStrength) ? 0.5 : curStrength, isNaN(curLerp) ? 0.14 : curLerp);
+  });
+
+  slideCameraLookAhead?.addEventListener("input", () => {
+    const val = parseFloat(slideCameraLookAhead.value);
+    if (!isNaN(val)) {
+      applyCameraLookAhead(chkCameraLookAhead ? chkCameraLookAhead.checked : true, val);
+    }
+  });
+
+  slideCameraLookAheadLerp?.addEventListener("input", () => {
+    const val = parseFloat(slideCameraLookAheadLerp.value);
+    if (!isNaN(val)) {
+      const curStrength = slideCameraLookAhead ? parseFloat(slideCameraLookAhead.value) : renderer.viewSettings.cameraLookAheadStrength;
+      applyCameraLookAhead(chkCameraLookAhead ? chkCameraLookAhead.checked : true, isNaN(curStrength) ? 0.5 : curStrength, val);
+    }
+  });
+
+  mobileChkCameraLookAhead?.addEventListener("change", () => {
+    const curStrength = mobileSlideCameraLookAhead ? parseFloat(mobileSlideCameraLookAhead.value) : renderer.viewSettings.cameraLookAheadStrength;
+    const curLerp = mobileSlideCameraLookAheadLerp ? parseFloat(mobileSlideCameraLookAheadLerp.value) : renderer.viewSettings.cameraLookAheadLerpSpeed;
+    applyCameraLookAhead(mobileChkCameraLookAhead.checked, isNaN(curStrength) ? 0.5 : curStrength, isNaN(curLerp) ? 0.14 : curLerp);
+  });
+
+  mobileSlideCameraLookAhead?.addEventListener("input", () => {
+    const val = parseFloat(mobileSlideCameraLookAhead.value);
+    if (!isNaN(val)) {
+      applyCameraLookAhead(mobileChkCameraLookAhead ? mobileChkCameraLookAhead.checked : true, val);
+    }
+  });
+
+  mobileSlideCameraLookAheadLerp?.addEventListener("input", () => {
+    const val = parseFloat(mobileSlideCameraLookAheadLerp.value);
+    if (!isNaN(val)) {
+      const curStrength = mobileSlideCameraLookAhead ? parseFloat(mobileSlideCameraLookAhead.value) : renderer.viewSettings.cameraLookAheadStrength;
+      applyCameraLookAhead(mobileChkCameraLookAhead ? mobileChkCameraLookAhead.checked : true, isNaN(curStrength) ? 0.5 : curStrength, val);
+    }
+  });
+
   // HUD Opacity Slider (Default 70%, scoped exclusively to status screen HUD stat bars)
   const slideHudOpacity = (document.getElementById("slide-hud-opacity") || document.getElementById("slide-ui-opacity")) as HTMLInputElement | null;
   const valHudOpacity = document.getElementById("val-hud-opacity") || document.getElementById("val-ui-opacity");
@@ -1559,25 +2737,100 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  let savedHudOpacity = 0.70;
+  let savedHudOpacity =
+    typeof cfgView?.hudOpacity === "number" && cfgView.hudOpacity >= 0.1 && cfgView.hudOpacity <= 1.0
+      ? cfgView.hudOpacity
+      : 0.70;
+  let currentHudOpacity = savedHudOpacity;
   try {
-    const storedO = localStorage.getItem("pcg_hud_opacity") || localStorage.getItem("pcg_ui_opacity");
-    if (storedO !== null) {
-      const parsedO = parseFloat(storedO);
-      if (!isNaN(parsedO) && parsedO >= 0.1 && parsedO <= 1.0) {
-        savedHudOpacity = parsedO;
+    if (!useConfigViewDefaults) {
+      const storedO = localStorage.getItem("pcg_hud_opacity") || localStorage.getItem("pcg_ui_opacity");
+      if (storedO !== null) {
+        const parsedO = parseFloat(storedO);
+        if (!isNaN(parsedO) && parsedO >= 0.1 && parsedO <= 1.0) {
+          savedHudOpacity = parsedO;
+        }
       }
     }
   } catch {
     // Ignore localStorage error
   }
 
-  applyHudOpacity(savedHudOpacity);
+  const applyHudOpacityWithState = (opacity: number) => {
+    currentHudOpacity = Math.max(0.1, Math.min(1.0, opacity));
+    renderer.viewSettings.hudOpacity = currentHudOpacity;
+    applyHudOpacity(currentHudOpacity);
+  };
+
+  applyHudOpacityWithState(savedHudOpacity);
 
   slideHudOpacity?.addEventListener("input", () => {
     const val = parseFloat(slideHudOpacity.value);
     if (!isNaN(val)) {
-      applyHudOpacity(val);
+      applyHudOpacityWithState(val);
+    }
+  });
+
+  // Listen for worldConfig hot-reload / reset view settings updates
+  window.addEventListener("pcg-apply-view-settings", (e: Event) => {
+    const vs = (e as CustomEvent).detail;
+    if (!vs || typeof vs !== "object") return;
+    if (vs.verticalVisuals && validModes.includes(vs.verticalVisuals)) {
+      applyVisualMode(vs.verticalVisuals);
+    }
+    if (typeof vs.visualAltitudeScale === "number") {
+      applyVisualWallHeight(vs.visualAltitudeScale);
+    }
+    if (
+      typeof vs.cameraLookAheadEnabled === "boolean" ||
+      typeof vs.cameraLookAheadStrength === "number" ||
+      typeof vs.cameraLookAheadLerpSpeed === "number"
+    ) {
+      applyCameraLookAhead(
+        typeof vs.cameraLookAheadEnabled === "boolean" ? vs.cameraLookAheadEnabled : renderer.viewSettings.cameraLookAheadEnabled,
+        typeof vs.cameraLookAheadStrength === "number" ? vs.cameraLookAheadStrength : renderer.viewSettings.cameraLookAheadStrength,
+        typeof vs.cameraLookAheadLerpSpeed === "number" ? vs.cameraLookAheadLerpSpeed : renderer.viewSettings.cameraLookAheadLerpSpeed
+      );
+    }
+    if (typeof vs.hudOpacity === "number") {
+      applyHudOpacityWithState(vs.hudOpacity);
+    }
+    try {
+      localStorage.setItem("pcg_view_settings_world_sig", JSON.stringify(vs));
+    } catch { }
+  });
+
+  // Save View Settings into worldConfig.json so they can be pushed via DevPanel "Push Data"
+  const btnSaveViewSettings = document.getElementById("btn-save-view-settings") as HTMLButtonElement | null;
+  const viewSettingsSaveStatus = document.getElementById("view-settings-save-status");
+  btnSaveViewSettings?.addEventListener("click", async () => {
+    const payload = {
+      verticalVisuals: renderer.viewSettings.verticalVisuals,
+      visualAltitudeScale: renderer.viewSettings.visualAltitudeScale,
+      cameraLookAheadEnabled: renderer.viewSettings.cameraLookAheadEnabled,
+      cameraLookAheadStrength: renderer.viewSettings.cameraLookAheadStrength,
+      cameraLookAheadLerpSpeed: renderer.viewSettings.cameraLookAheadLerpSpeed,
+      hudOpacity: currentHudOpacity,
+    };
+    if (btnSaveViewSettings) btnSaveViewSettings.disabled = true;
+    if (viewSettingsSaveStatus) {
+      viewSettingsSaveStatus.textContent = "Saving...";
+      viewSettingsSaveStatus.style.color = "#94a3b8";
+    }
+    const { DevConfigPersistence } = await import("./ui/devpanel/DevConfigPersistence.js");
+    const result = await DevConfigPersistence.persistViewSettingsDelta(devPanel, payload);
+    if (btnSaveViewSettings) btnSaveViewSettings.disabled = false;
+    if (result.ok) {
+      try {
+        localStorage.setItem("pcg_view_settings_world_sig", JSON.stringify(payload));
+      } catch { }
+      if (viewSettingsSaveStatus) {
+        viewSettingsSaveStatus.textContent = "✅ Saved! Ready to Push Data";
+        viewSettingsSaveStatus.style.color = "#4ade80";
+      }
+    } else if (viewSettingsSaveStatus) {
+      viewSettingsSaveStatus.textContent = `❌ ${result.error || "Save failed"}`;
+      viewSettingsSaveStatus.style.color = "#f87171";
     }
   });
 
@@ -1600,7 +2853,7 @@ async function bootstrap(): Promise<void> {
       setViewSettingsOpen(false);
 
       // Persistent worldwide URL requested by user - NEVER display any random link
-      const persistentUrl = "https://pcg-arena-teal.loca.lt";
+      const persistentUrl = buildUrlWithGameMode("https://pcg-arena-teal.loca.lt", activeGameMode);
 
       try {
         const res = await fetch("/tunnel.json?" + Date.now());
@@ -1645,29 +2898,39 @@ async function bootstrap(): Promise<void> {
   const controlsModal = document.getElementById("controls-modal");
   const btnCloseControlsModal = document.getElementById("btn-close-controls-modal");
 
+  const renderControlsModalContent = () => {
+    const targetChar = energyHud.getTargetCharacter() || gameLoop?.character || character;
+    const subtitleEl = document.getElementById("controls-modal-creature-subtitle");
+    const kbmRowsEl = document.getElementById("controls-modal-kbm-rows");
+    const padRowsEl = document.getElementById("controls-modal-gamepad-rows");
+    if (subtitleEl && targetChar) {
+      const cName = targetChar.name && targetChar.name.trim() ? targetChar.name.trim() : "Active Character";
+      subtitleEl.textContent = `Showing active bindings for ${cName}`;
+    }
+    if (kbmRowsEl && targetChar) {
+      kbmRowsEl.innerHTML = renderLegendItemsHtml(
+        buildDynamicControlLegend(targetChar, "keyboardMouse"),
+        "modal"
+      );
+    }
+    if (padRowsEl && targetChar) {
+      padRowsEl.innerHTML = renderLegendItemsHtml(
+        buildDynamicControlLegend(targetChar, "gamepad"),
+        "modal"
+      );
+    }
+  };
+
+  subscribeControlSchemaRevision(() => {
+    if (controlsModal && !controlsModal.classList.contains("hidden")) {
+      renderControlsModalContent();
+    }
+  });
+
   const setControlsModalOpen = (open: boolean) => {
     if (!controlsModal) return;
     if (open) {
-      const targetChar = energyHud.getTargetCharacter() || gameLoop?.character || character;
-      const subtitleEl = document.getElementById("controls-modal-creature-subtitle");
-      const kbmRowsEl = document.getElementById("controls-modal-kbm-rows");
-      const padRowsEl = document.getElementById("controls-modal-gamepad-rows");
-      if (subtitleEl && targetChar) {
-        const cName = targetChar.name && targetChar.name.trim() ? targetChar.name.trim() : "Active Character";
-        subtitleEl.textContent = `Showing active bindings for ${cName}`;
-      }
-      if (kbmRowsEl && targetChar) {
-        kbmRowsEl.innerHTML = renderLegendItemsHtml(
-          buildDynamicControlLegend(targetChar, "keyboardMouse"),
-          "modal"
-        );
-      }
-      if (padRowsEl && targetChar) {
-        padRowsEl.innerHTML = renderLegendItemsHtml(
-          buildDynamicControlLegend(targetChar, "gamepad"),
-          "modal"
-        );
-      }
+      renderControlsModalContent();
       controlsModal.classList.remove("hidden");
       btnControlsGuide?.classList.add("active");
     } else {
@@ -1703,9 +2966,10 @@ async function bootstrap(): Promise<void> {
   const publicStatusDot = document.getElementById("public-status-dot");
   const btnCopyRoomUrl = document.getElementById("btn-copy-room-url");
 
-  const copyPublicLink = async (triggerBtn?: HTMLElement | null) => {
+  const copyPublicLink = async (triggerBtn?: HTMLElement | null, explicitMode?: GameModeType) => {
     try {
-      await navigator.clipboard.writeText(persistentWorldwideUrl);
+      const shareUrl = buildUrlWithGameMode(persistentWorldwideUrl, explicitMode ?? activeGameMode);
+      await navigator.clipboard.writeText(shareUrl);
       if (btnPublicUrlDisplay) {
         const originalText = btnPublicUrlDisplay.textContent;
         btnPublicUrlDisplay.textContent = "✅ Copied!";
@@ -1736,7 +3000,7 @@ async function bootstrap(): Promise<void> {
 
   btnPublicUrlDisplay?.addEventListener("click", () => copyPublicLink());
   btnCopyPublicUrl?.addEventListener("click", () => copyPublicLink());
-  btnCopyRoomUrl?.addEventListener("click", () => copyPublicLink(btnCopyRoomUrl));
+  btnCopyRoomUrl?.addEventListener("click", () => copyPublicLink(btnCopyRoomUrl, "boomerang"));
 
   // Periodic Tunnel Status Checker
   const checkTunnelStatus = async () => {
@@ -1867,7 +3131,9 @@ async function bootstrap(): Promise<void> {
       setPhoneModalOpen(false);
       feedbackPanel.close();
       setControlsModalOpen(false);
-      closeNameModal();
+      if (onlineUsernamePrompt.isOpen()) {
+        onlineUsernamePrompt.confirmActive("Escape");
+      }
       if (relayHud && !relayHud.classList.contains("hidden")) {
         toggleRelayHudVisibility(false);
       }
@@ -1912,9 +3178,86 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  const openQuickMenuForMobileBurger = (): void => {
+    const quickMenu = ControllerQuickMenu.getInstance();
+    if (mobileExpandedMenu && !mobileExpandedMenu.classList.contains("hidden")) {
+      setMobileMenuOpen(false);
+      return;
+    }
+    if (quickMenu.isOpen("mobile-burger")) {
+      quickMenu.close("mobile-burger");
+      return;
+    }
+    if (!quickMenu.canOpenNow("mobile-burger")) return;
+
+    gameLoop.playerManager.touchControlsRuntime.clearAllTouches();
+    const playersMap = gameLoop.playerManager.players;
+    const touchEntry = gameLoop.playerManager.getTouchSessionEntry() || playersMap.get("touch");
+    const oldestEntry = gameLoop.playerManager.getOldestLocalPlayer();
+    const kbEntry = playersMap.get("keyboard");
+    const firstEntry = playersMap.values().next().value;
+    const targetEntry = touchEntry || oldestEntry || kbEntry || firstEntry || null;
+    const targetChar = targetEntry?.character || null;
+    const selfPlayerId = targetEntry ? targetEntry.id : null;
+
+    if (targetEntry) {
+      ControlMapOverlay.getInstance().close(targetEntry.id);
+    }
+
+    const perms = buildQuickMenuLivePermissions(selfPlayerId, targetChar);
+    const playerLabel = targetEntry
+      ? `${targetEntry.name}${targetEntry.isTouch ? " (Touch)" : targetEntry.isKeyboard ? " (Keyboard)" : ""}`
+      : "Mobile";
+
+    quickMenu.open({
+      playerId: "mobile-burger",
+      scopeToViewportPlayerId: null,
+      playerNumber: targetEntry?.playerNumber,
+      inputSource: "touch",
+      dockSide: "right",
+      gamepadSlotIndex: null,
+      currentMode: perms.currentMode,
+      canRespawn: perms.canRespawn,
+      canRemoveSelf: perms.canRemoveSelf,
+      canRemovePlayers: perms.canRemovePlayers,
+      removePlayersBlockedReason: perms.removePlayersBlockedReason,
+      canChangeMap: perms.canChangeMap,
+      changeMapBlockedReason: perms.changeMapBlockedReason,
+      currentMapTitle: perms.currentMapTitle,
+      selfPlayerId,
+      playerLabel,
+      onSwitchMode: (targetMode) => {
+        setGameMode(targetMode);
+      },
+      onRespawn: () => {
+        handleQuickMenuRespawn(targetChar, targetEntry?.id || "touch");
+      },
+      onRemoveSelf: () => {
+        if (selfPlayerId) {
+          removeLocalPlayerCleanly(selfPlayerId);
+        }
+      },
+      getLocalPlayers: () => buildLocalPlayersList(selfPlayerId),
+      onRemovePlayer: (pid) => {
+        removeLocalPlayerCleanly(pid);
+      },
+      getAvailableMaps: () => buildQuickMenuMapItems(),
+      onSelectMap: (mapId) => {
+        handleQuickMenuSelectMap(mapId);
+      },
+      onOpenMoreMenus: () => {
+        setMobileMenuOpen(true);
+      },
+      resolveLivePermissions: () => buildQuickMenuLivePermissions(selfPlayerId, targetChar),
+      onClose: () => {
+        mobileMenuBtn?.classList.remove("active");
+      },
+    });
+    mobileMenuBtn?.classList.add("active");
+  };
+
   mobileMenuBtn?.addEventListener("click", () => {
-    const isOpen = !mobileExpandedMenu?.classList.contains("hidden");
-    setMobileMenuOpen(!isOpen);
+    openQuickMenuForMobileBurger();
   });
 
   btnCloseMobileMenu?.addEventListener("click", () => {
@@ -1974,6 +3317,8 @@ async function bootstrap(): Promise<void> {
     // Synchronize authoritative server simulation with all players whenever players join or leave
     if (activeGameMode === "boomerang" && gameLoop) {
       relayClient.syncServerWorld(arena, gameLoop.allCharacters, gameLoop.objects);
+    } else if (activeGameMode === "local") {
+      refreshLocalLeaderboard();
     }
   };
 
@@ -2022,6 +3367,11 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  if (bootGameMode !== "local") {
+    setGameMode(bootGameMode);
+  } else {
+    refreshLocalLeaderboard();
+  }
   gameLoop.start();
 
   // Start background Railway live deployment notifier (never forces a reload)

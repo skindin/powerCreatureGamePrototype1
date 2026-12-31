@@ -16,7 +16,7 @@ export interface ActionDefinition {
 
 export interface ModuleActionCategory {
   id: string; // e.g. "laser"
-  label: string; // e.g. "⚡ Laser Module"
+  label: string; // e.g. "☢️ Laser Module"
   icon: string;
   requiredModule?: string; // e.g. "laserModule"
   isAttached: (char: Character) => boolean;
@@ -193,7 +193,7 @@ export class ControlActionCatalog {
     {
       id: "throw",
       label: "Throwing & Trajectory",
-      icon: "🎯",
+      icon: "⚾",
       requiredModule: "throwModule",
       isAttached: (char: Character) => Boolean(char.throwModule && char.throwModule.enabled),
       actions: [
@@ -328,7 +328,7 @@ export class ControlActionCatalog {
     {
       id: "laser",
       label: "Laser Beam",
-      icon: "⚡",
+      icon: "☢️",
       requiredModule: "laserModule",
       isAttached: (char: Character) => Boolean(char.laserModule && char.laserModule.enabled),
       actions: [

@@ -13,6 +13,7 @@ import type { Arena } from "../../engine/Arena.js";
 import { GameObject } from "../../engine/GameObject.js";
 import { Character } from "../../character/Character.js";
 import { ConsumableModule } from "../../engine/ConsumableModule.js";
+import { EnergyGrowthCapability } from "../../character/capabilities/EnergyGrowthCapability.js";
 
 export class ServerObjectSync {
   /**
@@ -51,6 +52,9 @@ export class ServerObjectSync {
         continue;
       }
       if (!sObj) {
+        if (cObj.id.startsWith("vomit_glob_")) {
+          continue;
+        }
         const pId = cObj.prefabId || (cObj.name === "Apple" || cObj.id.startsWith("apple-") ? "prefab_apple" : undefined);
         const prefab = pId ? sim.prefabManager.get(pId) : undefined;
         if (prefab) {
@@ -114,48 +118,52 @@ export class ServerObjectSync {
         ((sObj as any).grappledBy instanceof Character ? ((sObj as any).grappledBy as Character) : null) ||
         ((sObj as any).telekinesedBy instanceof Character ? ((sObj as any).telekinesedBy as Character) : null);
       const senderOwnsController = !senderClientId || matchesSenderChar(serverControllerChar);
-      if (sObj.consumableModule && cObj.remainingEnergyJoules !== undefined && !sObj.consumableModule.unlimited) {
+      const isBarfBallObj = sObj.id.startsWith("vomit_glob_");
+      const isControllerDepositingVomit = Boolean(
+        serverControllerChar &&
+        (serverControllerChar.isVomitDepositing || (serverControllerChar as any)._serverVomitDepositActive)
+      );
+      if (
+        sObj.consumableModule &&
+        cObj.remainingEnergyJoules !== undefined &&
+        !sObj.consumableModule.unlimited &&
+        !(isBarfBallObj && isControllerDepositingVomit)
+      ) {
         const curServerRemaining = sObj.consumableModule.getRemainingEnergy(sObj.properties);
         const clientRemaining = cObj.remainingEnergyJoules;
         if (isActivelyControlledOnServer && senderOwnsController) {
           if (clientRemaining < curServerRemaining) {
-            const energyEaten = curServerRemaining - clientRemaining;
-            const holder = serverControllerChar;
-            if (holder && holder.energyPool && holder.energyPool.enabled) {
-              const curPool = holder.energyPool.getCurrentEnergy(holder.properties);
-              const maxPool = holder.energyPool.getMaxEnergy(holder.properties);
-              holder.energyPool.currentEnergyProp.set(Math.min(maxPool, curPool + energyEaten), holder.properties);
+            sObj.consumableModule.applyServerSyncDelta(
+              clientRemaining,
+              serverControllerChar,
+              sObj,
+              sObj.properties
+            );
+            if (serverControllerChar) {
+              EnergyGrowthCapability.tick(serverControllerChar);
             }
-            const healRate = sObj.consumableModule.getHealRate(sObj.properties);
-            const consumeRate = sObj.consumableModule.getConsumeRate(sObj.properties);
-            if (healRate > 0 && consumeRate > 0 && holder && holder.healthModule && holder.healthModule.enabled) {
-              const secondsEaten = energyEaten / consumeRate;
-              holder.healthModule.heal(healRate * secondsEaten, holder.properties, {
-                id: "consumable_nutrition",
-                name: "🍎",
-                type: "continuous",
-                rate: healRate,
-                color: "#22c55e",
-                isHeal: true,
-              });
+          } else if (
+            clientRemaining > curServerRemaining + 0.05 &&
+            serverControllerChar &&
+            !serverControllerChar.isUsingItem &&
+            !(serverControllerChar as any)._serverEatingActive &&
+            Number((serverControllerChar as any)._serverEatSessionConsumedJ ?? 0) > 0
+          ) {
+            const maxRollback = Number((serverControllerChar as any)._serverEatSessionConsumedJ ?? 0);
+            const rolled = sObj.consumableModule.reconcileServerOvershoot(
+              clientRemaining,
+              serverControllerChar,
+              sObj,
+              sObj.properties,
+              maxRollback
+            );
+            if (rolled > 0) {
+              (serverControllerChar as any)._serverEatSessionConsumedJ = Math.max(0, maxRollback - rolled);
+              EnergyGrowthCapability.tick(serverControllerChar);
             }
-            sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
-            if (!sObj.consumableModule.initialColliderRadius || sObj.consumableModule.initialColliderRadius <= 0) {
-              sObj.consumableModule.initialColliderRadius = sObj.colliderRadius > 0 ? sObj.colliderRadius : 0.26;
-            }
-            if (!sObj.consumableModule.initialMass || sObj.consumableModule.initialMass <= 0) {
-              sObj.consumableModule.initialMass = sObj.mass > 0 ? sObj.mass : 1.0;
-            }
-            const currentScale = sObj.consumableModule.getScale(sObj.properties);
-            const initialRadius = sObj.consumableModule.initialColliderRadius;
-            sObj.colliderRadius = Math.max(sObj.consumableModule.minRadiusFloor, initialRadius * currentScale);
-            if (sObj.colliderModule) sObj.colliderModule.radius = sObj.colliderRadius;
-            const targetMass = Math.max(0.05, sObj.consumableModule.initialMass * (currentScale ** 3));
-            sObj.mass = targetMass;
-            if (sObj.rigidbodyModule) sObj.rigidbodyModule.mass = targetMass;
           }
         } else if (!senderClientId) {
-          sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
+          sObj.consumableModule.setRemainingPayload(clientRemaining, sObj.properties);
         }
       }
 
@@ -283,13 +291,26 @@ export class ServerObjectSync {
         // Never allow raw telemetry to unhold/drop an object if the holder has a pending throw
         // in the jitter buffer or just executed a throw within the last 250ms!
         if (holderChar) {
+          if (
+            cObj.grappledBy &&
+            matchesSenderChar(holderChar) &&
+            holderChar.heldObject === sObj &&
+            holderChar.grappleModule?.enabled
+          ) {
+            holderChar.transitionHeldToGrapple(sim.arena);
+            sim.syncGrappleTransitions();
+            continue;
+          }
           const hasPendingThrow =
             (((holderChar as any)._pendingThrowUntilMs ?? 0) > now) ||
             (now - ((holderChar as any)._lastServerThrowTime ?? 0) < 250);
           const timeSincePickup = now - ((holderChar as any)._lastServerPickupTime ?? 0);
           const awaitingClientHoldConfirm =
             !(holderChar as any)._serverPickupConfirmedByClient && timeSincePickup < 1500;
-          if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500) {
+          const isActivelyDepositingVomit = Boolean(
+            (holderChar.isVomitDepositing || (holderChar as any)._serverVomitDepositActive) && sObj.id.startsWith("vomit_glob_")
+          );
+          if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500 || isActivelyDepositingVomit) {
             continue;
           }
         }
@@ -341,29 +362,7 @@ export class ServerObjectSync {
     ));
     if (obj && holder && isHolder && obj.consumableModule) {
       if (obj.consumableModule.unlimited) return;
-      const cm = obj.consumableModule;
-      const remaining = cm.getRemainingEnergy(obj.properties);
-      if (remaining > 0.001) {
-        if (holder.energyPool && holder.energyPool.enabled) {
-          const pool = holder.energyPool;
-          const cur = pool.getCurrentEnergy(holder.properties);
-          const max = pool.getMaxEnergy(holder.properties);
-          pool.currentEnergyProp.set(Math.min(max, cur + remaining), holder.properties);
-        }
-        const healRate = cm.getHealRate(obj.properties);
-        if (healRate > 0 && holder.healthModule && holder.healthModule.enabled) {
-          const secondsLeft = remaining / cm.getConsumeRate(obj.properties);
-          holder.healthModule.heal(healRate * secondsLeft, holder.properties, {
-            id: "consumable_nutrition",
-            name: "🍎",
-            type: "continuous",
-            rate: healRate,
-            color: "#22c55e",
-            isHeal: true,
-          });
-        }
-        cm.remainingEnergyJoulesProp.set(0, obj.properties);
-      }
+      obj.consumableModule.settleRemainingEffects(holder, obj, obj.properties);
     }
     sim.triggerObjectDeletion(objectId);
   }

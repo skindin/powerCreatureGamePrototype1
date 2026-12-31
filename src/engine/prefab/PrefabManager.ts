@@ -5,6 +5,7 @@ import { GunModule } from "../GunModule.js";
 import { Prefab } from "./Prefab.js";
 import { Arena } from "../Arena.js";
 import { Character } from "../../character/Character.js";
+import { VomitCapability } from "../../character/capabilities/VomitCapability.js";
 import {
   SerializedPrefabConfig,
   SerializedCharacterConfig,
@@ -19,6 +20,8 @@ import {
   HunterControlSchema,
   GamepadHybridSchema,
 } from "../../input/schema/presets/DefaultControlSchemas.js";
+
+export const BARF_BALL_PREFAB_ID = "prefab_barf_ball";
 
 export const DEFAULT_CHARACTER_ICONS: Record<string, string> = {
   prefab_player: "☢️",
@@ -81,10 +84,10 @@ export class PrefabManager {
       hasVerticalPosition: true,
       consumableModule: new ConsumableModule({
         tag: "food",
-        totalEnergyJoules: 4000,
-        remainingEnergyJoules: 4000,
-        consumeRateWatts: 800,
-        healRate: 0,
+        effects: [
+          { type: "energy", totalAmount: 4000, remainingAmount: 4000, rate: 800 },
+          { type: "stamina", totalAmount: 5000, remainingAmount: 5000, rate: 1000 },
+        ],
         minScaleFloor: 0.35,
         minRadiusFloor: 0.12,
       }),
@@ -114,10 +117,10 @@ export class PrefabManager {
       consumableModule: new ConsumableModule({
         tag: "food",
         unlimited: true,
-        totalEnergyJoules: 10000,
-        remainingEnergyJoules: 10000,
-        consumeRateWatts: 2000,
-        healRate: 0,
+        effects: [
+          { type: "energy", totalAmount: 10000, remainingAmount: 10000, rate: 2000 },
+          { type: "stamina", totalAmount: 10000, remainingAmount: 10000, rate: 2500 },
+        ],
         minScaleFloor: 1.0,
         minRadiusFloor: 0.30,
       }),
@@ -131,6 +134,84 @@ export class PrefabManager {
     });
 
     this.prefabs.set(superApplePrefab.id, superApplePrefab);
+
+    // 🩹 Default "Medpack" HP-only consumable prefab (white box with red cross)
+    const medpackArchetype = new GameObject({
+      id: "archetype_medpack",
+      name: "Medpack",
+      position: { x: 0, y: 0, z: 0 },
+      color: "#ffffff",
+      visualShape: "box",
+      mass: 0.45,
+      colliderRadius: 0.26,
+      bounceMod: 0.15,
+      hasGravity: true,
+      hasVerticalPosition: true,
+      consumableModule: new ConsumableModule({
+        tag: "medpack",
+        effects: [
+          { type: "health", totalAmount: 100, remainingAmount: 100, rate: 25 },
+        ],
+        minScaleFloor: 0.40,
+        minRadiusFloor: 0.13,
+      }),
+    });
+
+    const medpackPrefab = new Prefab({
+      id: "prefab_medpack",
+      name: "Medpack",
+      icon: "🩹",
+      archetype: medpackArchetype,
+    });
+
+    this.prefabs.set(medpackPrefab.id, medpackPrefab);
+
+    // 🤮 Default "Barf Ball" consumable projectile prefab (dynamically sized/energized when vomited)
+    const barfBallArchetype = new GameObject({
+      id: "archetype_barf_ball",
+      name: "Barf Ball",
+      position: { x: 0, y: 0, z: 0 },
+      color: "#65a30d",
+      visualShape: "circle",
+      mass: 0.55,
+      colliderRadius: 0.25,
+      staticGroundFrictionMod: 0.42,
+      dynamicGroundFrictionMod: 0.42,
+      bounceMod: 0.25,
+      hasVerticalVelocity: true,
+      hasGravity: true,
+      hasVerticalPosition: true,
+      rollModule: new RollModule({
+        rollResistance: 0.25,
+        enabled: true,
+        bumpyRollEnabled: true,
+        bumpiness: 0.65,
+      }),
+      consumableModule: new ConsumableModule({
+        tag: "vomit",
+        effects: [
+          { type: "energy", totalAmount: 4000, remainingAmount: 4000, rate: 900 },
+        ],
+        minScaleFloor: 0.25,
+        minRadiusFloor: 0.12,
+        enabled: true,
+      }),
+    });
+    if (barfBallArchetype.bounceModule) {
+      barfBallArchetype.bounceModule.verticalBounce = true;
+    }
+    if (barfBallArchetype.consumableModule) {
+      barfBallArchetype.consumableModule.initialColliderRadius = 0.25;
+    }
+
+    const barfBallPrefab = new Prefab({
+      id: BARF_BALL_PREFAB_ID,
+      name: "Barf Ball",
+      icon: "🤮",
+      archetype: barfBallArchetype,
+    });
+
+    this.prefabs.set(barfBallPrefab.id, barfBallPrefab);
 
     // 🪨 Default "Stone" prefab: dense, rigid rock with low bounce that inflicts high impact damage when thrown
     const stoneArchetype = new GameObject({
@@ -160,6 +241,39 @@ export class PrefabManager {
 
     this.prefabs.set(stonePrefab.id, stonePrefab);
 
+    // 🔫 "Tactical Pistol" Gun prefab: punchy semi-auto sidearm
+    const pistolArchetype = new GameObject({
+      id: "archetype_pistol",
+      name: "Tactical Pistol",
+      position: { x: 0, y: 0, z: 0 },
+      color: "#475569",
+      visualShape: "box",
+      mass: 0.65,
+      colliderRadius: 0.22,
+      bounceMod: 0.15,
+      hasGravity: true,
+      hasVerticalPosition: true,
+      gunModule: new GunModule({
+        fireRate: 4.0,
+        damagePerBullet: 25.0,
+        bulletSpeed: 32.0,
+        firingSeconds: 2.0,
+        cooldownTime: 1.2,
+        bulletMass: 0.08,
+        gunLength: 0.55,
+        gunWidth: 0.22,
+        bulletColor: "#f59e0b",
+      }),
+    });
+
+    const pistolPrefab = new Prefab({
+      id: "prefab_pistol",
+      name: "Tactical Pistol",
+      icon: "🔫",
+      archetype: pistolArchetype,
+    });
+    this.prefabs.set(pistolPrefab.id, pistolPrefab);
+
     // ⚡ "Rapid Blaster" Gun prefab: high fire rate automatic blaster
     const blasterArchetype = new GameObject({
       id: "archetype_blaster",
@@ -175,11 +289,13 @@ export class PrefabManager {
       gunModule: new GunModule({
         fireRate: 10.0,
         damagePerBullet: 12.0,
-        bulletSpeed: 28.0,
+        bulletSpeed: 50.0,
         firingSeconds: 3.0,
         cooldownTime: 1.8,
         cooldownDelay: 0.4,
         bulletMass: 0.04,
+        turnSpeed: 22,
+        aimTolerance: 0.15,
         gunLength: 0.60,
         gunWidth: 0.24,
         bulletColor: "#38bdf8",
@@ -299,6 +415,7 @@ export class PrefabManager {
         punchFrequency: 2.2,
         reach: 1.1,
         width: 0.75,
+        consumesEnergy: false,
         allowPartialPower: true,
       },
       hasThrow: true,
@@ -382,7 +499,7 @@ export class PrefabManager {
         impactSusceptibility: 0.75,
         piercingMultiplier: 1.15,
         minShockThreshold: 7,
-        selfImpactWeight: 0.85,
+        selfImpactWeight: 0,
       },
       hasEnergyPool: true,
       energyPool: {
@@ -415,7 +532,9 @@ export class PrefabManager {
         enforceMaxSprintSpeed: true,
         brakeDeceleration: 60,
         freeRollResistance: 0.06,
-        brakeRollResistance: 10,
+        brakeRollResistance: 30,
+        rollBounce: 0.85,
+        brakeBounce: 0.2,
         antiDriftResistance: 11,
         rollPowerCapacity: 700,
         sprintPowerCapacity: 1700,
@@ -433,6 +552,7 @@ export class PrefabManager {
         activeMode: "roll",
         supportedModes: ["roll", "walk"],
         canWalkWhileRolling: false,
+        autoWalkWhenOutOfRollEnergy: false,
       },
       hasWalking: true,
       walkingModule: {
@@ -468,6 +588,7 @@ export class PrefabManager {
         punchFrequency: 2.0,
         reach: 1.0,
         width: 0.7,
+        consumesEnergy: false,
         allowPartialPower: true,
       },
       hasThrow: true,
@@ -480,6 +601,16 @@ export class PrefabManager {
         maxThrowHeight: 5,
         consumesEnergy: true,
       },
+      hasPickup: true,
+      pickupModule: {
+        enabled: true,
+        pickupReach: 1.3,
+        maxPower: 250,
+        maxGrabRelativeVelocity: 45,
+        enforceMaxGrabRelativeVelocity: true,
+        consumesEnergy: false,
+        allowPartialPower: false,
+      },
       hasGrapple: true,
       grappleModule: {
         enabled: true,
@@ -487,6 +618,8 @@ export class PrefabManager {
         shoveImpulse: 14,
         breakoutDistanceRatio: 1.4,
         maxPower: 650,
+        maxGrabRelativeVelocity: 45,
+        enforceMaxGrabRelativeVelocity: true,
         consumesEnergy: true,
         allowPartialPower: false,
       },
@@ -643,6 +776,7 @@ export class PrefabManager {
         punchFrequency: 2.4,
         reach: 1.25,
         width: 0.9,
+        consumesEnergy: false,
         allowPartialPower: true,
       },
       hasGrapple: true,
@@ -683,7 +817,7 @@ export class PrefabManager {
       vomitModule: {
         enabled: true,
         energyPerGlob: 2200,
-        minRemainingEnergyFloor: 500,
+        minRemainingEnergyFloor: 0,
         launchSpeed: 15,
         launchVerticalSpeed: 5.0,
         cooldownSeconds: 0.3,
@@ -691,6 +825,23 @@ export class PrefabManager {
         globColor: "#84cc16",
         consumableTag: "food",
         consumeRateWatts: 1800,
+      },
+      hasSlam: true,
+      slamModule: {
+        enabled: true,
+        maxForce: 125,
+        maxPower: 750,
+        momentumScale: 0.28,
+        baseRadius: 1.2,
+        maxRadius: 4.5,
+        radiusScale: 0.85,
+        outwardKnockbackScale: 0.85,
+        upwardLaunchScale: 0.38,
+        damageMultiplier: 1.0,
+        minTriggerHeight: 0.18,
+        groundHeightTolerance: 0.9,
+        cooldownSec: 0.45,
+        allowPartialPower: true,
       },
       hasEnergyGrowth: true,
       energyGrowthModule: {
@@ -721,6 +872,8 @@ export class PrefabManager {
           "melee.maxPower": 750,
           "melee.reach": 1.25,
           "melee.width": 0.9,
+          "slam.maxForce": 125,
+          "slam.maxPower": 750,
           "health.maxHealth": 115,
           "stamina.maxStamina": 11000,
           "stamina.regenRate": 1100,
@@ -739,6 +892,8 @@ export class PrefabManager {
           { propertyKey: "melee.maxPower", key: "melee.maxPower", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
           { propertyKey: "melee.reach", key: "melee.reach", enabled: true, curveMode: "cbrt", curve: "cbrt", rateMultiplier: 1, customExponent: 1 },
           { propertyKey: "melee.width", key: "melee.width", enabled: true, curveMode: "cbrt", curve: "cbrt", rateMultiplier: 1, customExponent: 1 },
+          { propertyKey: "slam.maxForce", key: "slam.maxForce", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "slam.maxPower", key: "slam.maxPower", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
           { propertyKey: "health.maxHealth", key: "health.maxHealth", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
           { propertyKey: "stamina.maxStamina", key: "stamina.maxStamina", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
           { propertyKey: "stamina.regenRate", key: "stamina.regenRate", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
@@ -755,27 +910,96 @@ export class PrefabManager {
     const growerSchema = JSON.parse(JSON.stringify(DefaultControlSchema));
     if (growerSchema.keyboardMouse?.blocks) {
       growerSchema.keyboardMouse.blocks = growerSchema.keyboardMouse.blocks.filter(
-        (b: any) => b.type !== "vomit"
+        (b: any) => b.type !== "vomit" && b.type !== "stageScroller"
       );
+      growerSchema.keyboardMouse.blocks.push({
+        type: "stageScroller",
+        id: "block-stage-scroller",
+        name: "Stage Scroller",
+        enabled: true,
+        inheritFromPrefabId: "prefab_player",
+      });
       growerSchema.keyboardMouse.blocks.push({
         id: "block-vomit",
         type: "vomit",
         name: "Throw Up / Vomit",
         enabled: true,
         mode: "holdAndRelease",
-        chargeTrigger: { code: "MouseLeft", gateButtons: ["AltLeft"], requireCleanPress: true },
-        aimTrigger: { code: "AltLeft", requireCleanPress: false },
-        fireTrigger: { code: "MouseLeft", requireCleanPress: true },
-        quickTrigger: { code: "MouseLeft", gateButtons: ["AltLeft"], requireCleanPress: true },
-        cancelTrigger: { code: "KeyX", requireCleanPress: true },
+        depositTrigger: {
+          code: "MouseLeft",
+          requireCleanPress: false,
+          inputMode: "staged",
+          stageIndex: 3,
+          stageCode: "Digit3",
+          stageMode: "switch",
+          stageLabel: "Throw Up",
+        },
+        autoBarfTrigger: {
+          code: "MouseLeft",
+          requireCleanPress: false,
+          inputMode: "staged",
+          stageIndex: 4,
+          stageCode: "KeyX",
+          stageMode: "toggle",
+          stageLabel: "Auto Barf",
+          stageInScrollWheel: false,
+        },
+        autoDropAtFullSizeOnDropHold: true,
+        chargeTrigger: {
+          code: "MouseLeft",
+          requireCleanPress: true,
+          inputMode: "staged",
+          stageIndex: 3,
+          stageCode: "Digit3",
+          stageMode: "switch",
+          stageLabel: "Throw Up",
+        },
+        aimTrigger: { code: null, requireCleanPress: false },
+        fireTrigger: {
+          code: "MouseLeft",
+          requireCleanPress: true,
+          inputMode: "staged",
+          stageIndex: 3,
+          stageCode: "Digit3",
+          stageMode: "switch",
+          stageLabel: "Throw Up",
+        },
+        quickTrigger: {
+          code: "MouseLeft",
+          requireCleanPress: true,
+          inputMode: "staged",
+          stageIndex: 3,
+          stageCode: "Digit3",
+          stageMode: "switch",
+          stageLabel: "Throw Up",
+        },
+        cancelTrigger: { code: "MouseRight", requireCleanPress: true },
         arcModulation: { source: "mouseDeltaY", autoCursorLock: true, sensitivity: 0.005 },
         enableProximityCancel: true,
         cancelRadius: 1.5,
       });
+      growerSchema.keyboardMouse.blocks = growerSchema.keyboardMouse.blocks.filter(
+        (b: any) => b.type !== "slam"
+      );
+      growerSchema.keyboardMouse.blocks.push({
+        id: "block-slam",
+        type: "slam",
+        name: "Ground Slam",
+        enabled: true,
+        slamTrigger: {
+          code: "MouseLeft",
+          requireCleanPress: false,
+          inputMode: "staged",
+          stageIndex: 2,
+          stageCode: "Digit2",
+          stageMode: "switch",
+          stageLabel: "Punch / Slam",
+        },
+      });
     }
     if (growerSchema.gamepad?.blocks) {
       growerSchema.gamepad.blocks = growerSchema.gamepad.blocks.filter(
-        (b: any) => b.type !== "vomit"
+        (b: any) => b.type !== "vomit" && b.type !== "slam"
       );
       growerSchema.gamepad.blocks.push({
         id: "block-vomit-gp",
@@ -783,6 +1007,7 @@ export class PrefabManager {
         name: "Throw Up / Vomit",
         enabled: true,
         mode: "holdAndRelease",
+        autoDropAtFullSizeOnDropHold: true,
         chargeTrigger: { code: "GamepadRT", gateButtons: ["GamepadLT"], requireCleanPress: true },
         aimTrigger: { code: "GamepadLT", requireCleanPress: false },
         fireTrigger: { code: "GamepadRT", requireCleanPress: true },
@@ -792,6 +1017,13 @@ export class PrefabManager {
         arcModulation: { source: "none", autoCursorLock: false, sensitivity: 0.005 },
         enableProximityCancel: true,
         cancelRadius: 1.5,
+      });
+      growerSchema.gamepad.blocks.push({
+        id: "block-slam-gp",
+        type: "slam",
+        name: "Ground Slam",
+        enabled: true,
+        slamTrigger: { code: "GamepadX", requireCleanPress: false },
       });
     }
     growerArchetype.controlSchema = growerSchema;
@@ -853,6 +1085,7 @@ export class PrefabManager {
         punchFrequency: 4,
         reach: 1.2,
         width: 0.8,
+        consumesEnergy: false,
         allowPartialPower: true,
       },
       hasTelepunch: true,
@@ -914,8 +1147,18 @@ export class PrefabManager {
         maxFlightAltitude: 5.5,
         groundAnchorRange: 5.5,
         stability: 0.92,
+        minEnergy: 6000,
         consumesEnergy: true,
         allowPartialPower: true,
+        dashEnabled: true,
+        dashHorizontalSpeed: 18,
+        dashUpwardSpeed: 17,
+        dashMaxPower: 2500,
+        dashCooldownSec: 0.45,
+        dashMinEnergy: 0,
+        dashConsumesEnergy: true,
+        dashAllowPartialPower: true,
+        dashRequireGroundAnchor: true,
       },
       hasTelekinesis: true,
       telekinesisModule: {
@@ -926,6 +1169,7 @@ export class PrefabManager {
         holdHoverHeight: 0.65,
         groundAnchorRange: 5.5,
         stability: 0.9,
+        minEnergy: 6000,
         consumesEnergy: true,
         allowPartialPower: true,
       },
@@ -1051,11 +1295,9 @@ export class PrefabManager {
     if (entity.consumableModule) {
       const src = entity.consumableModule;
       cloneConsumable = new ConsumableModule({
+        enabled: src.enabled,
         tag: src.tag,
-        totalEnergyJoules: src.totalEnergyJoulesProp.literalValue,
-        remainingEnergyJoules: src.totalEnergyJoulesProp.literalValue,
-        consumeRateWatts: src.consumeRateWattsProp.literalValue,
-        healRate: src.healRateProp.literalValue,
+        effects: src.cloneEffects(entity.properties, true),
         minScaleFloor: src.minScaleFloor,
         minRadiusFloor: src.minRadiusFloor,
         unlimited: src.unlimited,
@@ -1174,3 +1416,4 @@ export class PrefabManager {
 }
 
 export const prefabManager = new PrefabManager();
+VomitCapability.registerDefaultPrefabManager(prefabManager);

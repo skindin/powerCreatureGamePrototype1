@@ -69,7 +69,19 @@ export class LocalPlayerNetReconciler {
       }
 
       if (targetChar) {
-        const justChoseRespawn = performance.now() - ((targetChar as any)._respawnChosenAtMs ?? 0) < 600;
+        const localEpoch = (targetChar as any).confirmedSpawnEpoch ?? 0;
+        if (
+          !targetChar.isDummy &&
+          ev.spawnEpoch !== undefined &&
+          localEpoch > 0 &&
+          ev.spawnEpoch < localEpoch
+        ) {
+          client.acknowledgeDeathRespawn(ev.eventId);
+          continue;
+        }
+        const justChoseRespawn =
+          ev.spawnEpoch === undefined &&
+          performance.now() - ((targetChar as any)._respawnChosenAtMs ?? 0) < 600;
         if (justChoseRespawn) {
           client.acknowledgeDeathRespawn(ev.eventId);
           continue;
@@ -100,10 +112,12 @@ export class LocalPlayerNetReconciler {
         console.log(`💀 [OnlineSession] Processing authoritative death for ${targetChar.id || targetChar.name} (awaiting selection -> (${ev.respawnX}, ${ev.respawnY}, ${ev.respawnZ}))`);
         const savedColor = targetChar.playerColor || targetChar.color;
         if (!targetChar.isDummy) {
+          const matchedPlayer = Array.from(gameLoop.players.values()).find((p) => p.character === targetChar);
           const resolvedLocalPid =
-            targetChar.playerId === "keyboard" || !targetChar.playerId?.includes(":")
-              ? "keyboard"
-              : targetChar.playerId.split(":")[1];
+            matchedPlayer?.id ||
+            (targetChar.playerId?.includes(":")
+              ? targetChar.playerId.split(":")[1]
+              : (targetChar.playerId || "keyboard"));
           (targetChar as any).isAwaitingRespawn = true;
           (targetChar as any).awaitingServerSpawnConfirm = true;
           client.markAwaitingSpawnConfirm(resolvedLocalPid);
@@ -156,11 +170,19 @@ export class LocalPlayerNetReconciler {
   ): void {
     const localPlayerId = c.id.includes(":") ? c.id.split(":")[1] : "keyboard";
     const p = gameLoop.players.get(localPlayerId);
-    const localChar = p?.character || (localPlayerId === "keyboard" ? (gameLoop.players.get("keyboard")?.character || gameLoop.playerManager.baseCharacter) : null);
+    const base = gameLoop.playerManager.baseCharacter;
+    const canFallbackToBase = localPlayerId === "keyboard" && (gameLoop.players.size === 0 || base.serverCharId === c.id);
+    const localChar = p?.character || (canFallbackToBase ? base : null);
     if (!localChar) return;
-    const justChoseRespawn = performance.now() - ((localChar as any)._respawnChosenAtMs ?? 0) < 600;
+    const localEpoch = (localChar as any).confirmedSpawnEpoch ?? 0;
+    if (c.spawnEpoch !== undefined && localEpoch > 0 && c.spawnEpoch < localEpoch) {
+      return;
+    }
+    const justChoseRespawn =
+      c.spawnEpoch === undefined &&
+      performance.now() - ((localChar as any)._respawnChosenAtMs ?? 0) < 600;
     if (c.isDying) {
-      if (justChoseRespawn) {
+      if (justChoseRespawn || (localChar as any).awaitingServerSpawnConfirm) {
         return;
       }
       if (!localChar.isDummy) {
@@ -172,14 +194,10 @@ export class LocalPlayerNetReconciler {
         localChar.dieAndRespawn(gameLoop.arena);
       }
       return;
-    } else if (c.isDying === false && justChoseRespawn) {
+    } else if (c.isDying === false && (c.spawnEpoch === undefined || c.spawnEpoch >= localEpoch)) {
       (localChar as any)._respawnChosenAtMs = 0;
     }
     if (localChar.isDying || (localChar as any).awaitingServerSpawnConfirm) return;
-    const localEpoch = (localChar as any).confirmedSpawnEpoch ?? 0;
-    if (c.spawnEpoch !== undefined && localEpoch > 0 && c.spawnEpoch < localEpoch) {
-      return;
-    }
 
     // Sync carrier hold / release if another player picked up or threw this local character
     if (c.isHeld && c.heldBy) {
@@ -254,7 +272,14 @@ export class LocalPlayerNetReconciler {
       localChar,
       "disconnect"
     );
-    if (localChar.grappledTarget && c.grappledTargetId === null && grappleAttachGracePassed && !deferDisconnect) {
+    const serverStillHoldsGrappled = Boolean(
+      localChar.grappledTarget &&
+      c.heldObjectId &&
+      ((localChar.grappledTarget as any).id === c.heldObjectId ||
+        (localChar.grappledTarget as any).playerId === c.heldObjectId ||
+        (localChar.grappledTarget as any).serverCharId === c.heldObjectId)
+    );
+    if (localChar.grappledTarget && c.grappledTargetId === null && !serverStillHoldsGrappled && grappleAttachGracePassed && !deferDisconnect) {
       (localChar as any)._serverClearedGrappleThisTick = true;
       GrappleCapability.releaseGrapple(localChar);
     } else if (localChar.grappledTarget && c.grappledTargetId && grappleAttachGracePassed && !deferDisconnect) {
@@ -287,6 +312,26 @@ export class LocalPlayerNetReconciler {
       TelekinesisCapability.releaseTarget(localChar);
     }
 
+    if (localChar.heldObject && !c.heldObjectId) {
+      const held = localChar.heldObject;
+      const serverStillGrapplesHeld = Boolean(
+        c.grappledTargetId &&
+        (held.id === c.grappledTargetId ||
+          (held as any).playerId === c.grappledTargetId ||
+          (held as any).serverCharId === c.grappledTargetId)
+      );
+      const heldAttachGracePassed = nowMs - ((localChar as any)._heldAttachedAtMs ?? 0) > 650;
+      const isFreshLocalVomitGlob =
+        held.id.startsWith("vomit_glob_") &&
+        Date.now() - ((held as any)._localCreatedAtMs ?? 0) < 1200;
+      if (!serverStillGrapplesHeld && heldAttachGracePassed && !isFreshLocalVomitGlob) {
+        held.isHeld = false;
+        held.heldBy = null;
+        localChar.heldObject = null;
+        localChar.isUsingItem = false;
+      }
+    }
+
     // Recover missed grab_result attachment when late-spawned object appears after server confirmed heldObjectId
     if (c.heldObjectId && !localChar.heldObject && !localChar.grappledTarget && !localChar.telekineticTarget) {
       const targetObj =
@@ -303,30 +348,54 @@ export class LocalPlayerNetReconciler {
           (targetObj.heldBy as any).heldObject = null;
         }
         localChar.heldObject = targetObj;
+        (localChar as any)._heldAttachedAtMs = nowMs;
         targetObj.isHeld = true;
         targetObj.heldBy = localChar;
         localChar.hasDiedAwaitingNewPickup = false;
       }
     }
 
-    // Strict Server-Only HP Authority: always adopt server maxHp and currentHp cleanly without client HP mutation
+    // Strict Server-Only HP Authority: compensate for EnergyGrowth maxHp scaling so energy changes
+    // never trigger fake damage/heal modifiers or corrupt baseValues["health.maxHealth"].
     if (localChar.healthModule) {
       localChar.healthModule.isServerAuthoritativeOnly = true;
     }
-    if (c.maxHp !== undefined && localChar.healthModule) {
-      localChar.healthModule.maxHpProp.set(c.maxHp, localChar.properties);
+    const isActivelyEatingNow = Boolean(localChar.isUsingItem && localChar.canConsumeHeldObject());
+    if (isActivelyEatingNow) {
+      (localChar as any)._lastEatTime = nowMs;
     }
+    const isActivelyDepositingNow = Boolean(localChar.isVomitDepositing);
+    if (isActivelyDepositingNow) {
+      (localChar as any)._lastDepositTime = nowMs;
+    }
+    const isRecentlyEating = isActivelyEatingNow || nowMs - ((localChar as any)._lastEatTime || 0) < 500;
+    const isRecentlyDepositing = isActivelyDepositingNow || nowMs - ((localChar as any)._lastDepositTime || 0) < 600;
+
+    const hasGrowthMaxHp = Boolean(
+      localChar.energyGrowthModule?.enabled &&
+      localChar.energyGrowthModule.scaledProperties.some(
+        (r) => r.enabled && (r.propertyKey || r.key) === "health.maxHealth"
+      )
+    );
+    const prevMaxHp = localChar.healthModule
+      ? Math.max(1, localChar.healthModule.getMaxHp(localChar.properties))
+      : 100;
+    const serverMaxHp = c.maxHp !== undefined ? Math.max(1, c.maxHp) : prevMaxHp;
+
     let hpDropped = false;
     if (c.currentHp !== undefined && localChar.healthModule) {
-      const nowHpMs = performance.now();
-      const prevHpSnapMs = (localChar as any)._lastServerHpSnapMs ?? (nowHpMs - 50);
-      const snapDt = Math.max(0.03, Math.min(0.25, (nowHpMs - prevHpSnapMs) / 1000));
-      (localChar as any)._lastServerHpSnapMs = nowHpMs;
+      const prevHpSnapMs = (localChar as any)._lastServerHpSnapMs ?? (nowMs - 50);
+      const snapDt = Math.max(0.03, Math.min(0.25, (nowMs - prevHpSnapMs) / 1000));
+      (localChar as any)._lastServerHpSnapMs = nowMs;
 
       const curHp = localChar.healthModule.getCurrentHp(localChar.properties);
       const wasDeadOrZero = curHp <= 0.0001;
-      const damageTaken = curHp - c.currentHp;
-      if (damageTaken > 0.01) {
+      const maxHpChanged = Math.abs(serverMaxHp - prevMaxHp) > 0.05;
+      const expectedHpAtServerMax = curHp * (serverMaxHp / prevMaxHp);
+      const hpEps = maxHpChanged ? 0.25 : 0.02;
+      const damageTaken = expectedHpAtServerMax - c.currentHp;
+      const healGained = c.currentHp - expectedHpAtServerMax;
+      if (damageTaken > hpEps) {
         const auraRate = localChar.healthModule.getActiveContinuousModifierRate(false, ["server_damage"]);
         const isExplainedByContinuousAura =
           auraRate > 0.001 && damageTaken <= auraRate * snapDt * 1.65 + 0.5;
@@ -342,7 +411,7 @@ export class LocalPlayerNetReconciler {
             fromServer: true,
           });
         }
-      } else if (c.currentHp - curHp > 0.01) {
+      } else if (healGained > hpEps) {
         // If server restored HP from 0 (respawn occurred), reset dynamic values cleanly
         if (wasDeadOrZero && c.currentHp > 10.0) {
           localChar.resetDynamicValues();
@@ -352,11 +421,11 @@ export class LocalPlayerNetReconciler {
           // modifier (passive_heal or consumable_nutrition) is already actively displayed.
           const hasLocalContinuousHeal = localChar.healthModule.hasActiveContinuousModifier(true, ["server_heal"]);
           if (!hasLocalContinuousHeal) {
-            localChar.healthModule.heal(c.currentHp - curHp, localChar.properties, {
+            localChar.healthModule.heal(healGained, localChar.properties, {
               id: "server_heal",
               name: "❤️‍🩹",
               type: "continuous",
-              rate: (c.currentHp - curHp) / snapDt,
+              rate: healGained / snapDt,
               color: "#22c55e",
               isHeal: true,
               fromServer: true,
@@ -365,7 +434,32 @@ export class LocalPlayerNetReconciler {
           }
         }
       }
-      localChar.healthModule.currentHpProp.set(c.currentHp, localChar.properties);
+
+      if (hasGrowthMaxHp && localChar.energyGrowthModule) {
+        const keepLocalMaxHp =
+          isRecentlyEating ||
+          isRecentlyDepositing ||
+          Math.abs(serverMaxHp - prevMaxHp) <= Math.max(2.0, prevMaxHp * 0.12);
+        if (!keepLocalMaxHp && c.maxHp !== undefined) {
+          localChar.healthModule.maxHpProp.set(serverMaxHp, localChar.properties);
+        }
+        const effectiveMaxHp = Math.max(1, localChar.healthModule.getMaxHp(localChar.properties));
+        localChar.energyGrowthModule.lastAppliedValues["health.maxHealth"] = effectiveMaxHp;
+        const serverHpRatio = c.currentHp <= 0.0001 ? 0 : Math.max(0, Math.min(1, c.currentHp / serverMaxHp));
+        localChar.healthModule.currentHpProp.set(effectiveMaxHp * serverHpRatio, localChar.properties);
+      } else {
+        if (c.maxHp !== undefined) {
+          localChar.healthModule.maxHpProp.set(serverMaxHp, localChar.properties);
+        }
+        localChar.healthModule.currentHpProp.set(c.currentHp, localChar.properties);
+      }
+    } else if (c.maxHp !== undefined && localChar.healthModule) {
+      if (!hasGrowthMaxHp) {
+        localChar.healthModule.maxHpProp.set(serverMaxHp, localChar.properties);
+      } else if (localChar.energyGrowthModule) {
+        localChar.energyGrowthModule.lastAppliedValues["health.maxHealth"] =
+          localChar.healthModule.getMaxHp(localChar.properties);
+      }
     }
 
     // Apply authoritative knockback impulse only on rising edge (or HP drop), avoiding repeated RTT velocity overwrites
@@ -397,17 +491,17 @@ export class LocalPlayerNetReconciler {
 
     if (c.currentEnergyJoules !== undefined && localChar.energyPool) {
       const curEnergy = localChar.energyPool.getCurrentEnergy(localChar.properties);
-      const isActivelyEating = Boolean(localChar.isUsingItem && localChar.canConsumeHeldObject());
-      if (isActivelyEating) {
-        (localChar as any)._lastEatTime = performance.now();
-      }
-      const timeSinceEating = performance.now() - ((localChar as any)._lastEatTime || 0);
-      const isRecentlyEating = isActivelyEating || timeSinceEating < 1500;
 
-      // If actively eating locally or within settling window, server telemetry trails by network RTT.
-      // Never roll back local predicted energy to a lower trailing server value during this window.
+      // If actively eating or depositing into a barf ball locally (or within settling window),
+      // server telemetry trails by network RTT. Never roll back local predicted energy against the active direction.
       if (isRecentlyEating) {
         if (c.currentEnergyJoules > curEnergy) {
+          localChar.energyPool.currentEnergyProp.set(c.currentEnergyJoules, localChar.properties);
+        }
+      } else if (isRecentlyDepositing) {
+        if (c.currentEnergyJoules <= 0.01) {
+          localChar.energyPool.currentEnergyProp.set(0, localChar.properties);
+        } else if (c.currentEnergyJoules < curEnergy - 50) {
           localChar.energyPool.currentEnergyProp.set(c.currentEnergyJoules, localChar.properties);
         }
       } else if (c.currentEnergyJoules <= 0.01) {
@@ -438,9 +532,23 @@ export class LocalPlayerNetReconciler {
       localChar.energyPool.recoveryThresholdRatio = c.recoveryThresholdRatio;
     }
     const mainBus = localChar.getEnergyBus("bus_main") || localChar.energyBusses.values().next().value;
+    const lastExhaustedMs = Number((localChar.energyPool as any)?._lastExhaustedAtMs ?? 0);
+    const lastBurstMs = Number((localChar.energyPool as any)?._lastBurstAtMs ?? 0);
+    const exhaustionGraceMs = Math.max(450, rawRttMs * 2 + 150);
+    const burstGraceMs = Math.max(350, rawRttMs * 1.5 + 100);
+    const isRecentlyExhaustedLocally = Boolean(
+      localChar.energyPool?.isExhausted && nowMs - lastExhaustedMs < exhaustionGraceMs
+    );
+    const isRecentlyBurstLocally = Boolean(nowMs - lastBurstMs < burstGraceMs);
+    const curStamForExhaust = mainBus ? mainBus.getCurrentStamina(localChar.properties) : 0;
+    const maxSForExhaust = mainBus ? mainBus.getMaxStamina(localChar.properties) : 5000;
+    const recoveryThreshold = maxSForExhaust * (mainBus ? mainBus.recoveryThresholdRatio : 0.2);
+    const isLocallyExhaustedBelowThreshold = Boolean(
+      localChar.energyPool?.isExhausted && curStamForExhaust < recoveryThreshold - 1.0
+    );
     if (mainBus && c.currentStaminaSeconds !== undefined) {
-      const curStam = mainBus.getCurrentStamina(localChar.properties);
-      const maxS = mainBus.getMaxStamina(localChar.properties);
+      const curStam = curStamForExhaust;
+      const maxS = maxSForExhaust;
       if (c.currentStaminaSeconds <= 0.01) {
         mainBus.currentStaminaProp.set(0, localChar.properties);
       } else if (c.isExhausted) {
@@ -452,6 +560,11 @@ export class LocalPlayerNetReconciler {
         } else {
           mainBus.currentStaminaProp.set(curStam + (projected - curStam) * 0.35, localChar.properties);
         }
+      } else if (
+        (isRecentlyExhaustedLocally || isRecentlyBurstLocally || isLocallyExhaustedBelowThreshold) &&
+        c.currentStaminaSeconds > curStam
+      ) {
+        // Ignore trailing pre-burst/pre-exhaustion server stamina snapshots while recovering from local exhaustion
       } else {
         const staminaDeadzone = Math.max(150.0, activeDrainWatts * Math.max(0.2, rttSec));
         const stamErr = c.currentStaminaSeconds - curStam;
@@ -464,11 +577,24 @@ export class LocalPlayerNetReconciler {
     }
     if (c.isExhausted !== undefined && localChar.energyPool) {
       const wasExhausted = localChar.energyPool.isExhausted;
-      localChar.energyPool.isExhausted = c.isExhausted;
-      if (wasExhausted && !c.isExhausted) {
-        const alert = localChar.energyPool.lastInsufficientAlert;
-        if (alert && (alert.limitingResource === "stamina" || alert.limitingResource === "both")) {
-          localChar.energyPool.lastInsufficientAlert = null;
+      if (c.isExhausted) {
+        localChar.energyPool.isExhausted = true;
+        if (!wasExhausted) {
+          (localChar.energyPool as any)._lastExhaustedAtMs = nowMs;
+        }
+      } else if (
+        !isRecentlyExhaustedLocally &&
+        (!wasExhausted ||
+          (c.currentStaminaSeconds !== undefined &&
+            c.currentStaminaSeconds >= recoveryThreshold - 1.0 &&
+            curStamForExhaust >= recoveryThreshold * 0.85))
+      ) {
+        localChar.energyPool.isExhausted = false;
+        if (wasExhausted) {
+          const alert = localChar.energyPool.lastInsufficientAlert;
+          if (alert && (alert.limitingResource === "stamina" || alert.limitingResource === "both")) {
+            localChar.energyPool.lastInsufficientAlert = null;
+          }
         }
       }
     }
@@ -673,6 +799,19 @@ export class LocalPlayerNetReconciler {
               if (velErr > 0.4 && (myServerState.isUnderKnockback || serverSpeed > histSpeed)) {
                 localChar.velocity.x += (serverVx - localChar.velocity.x) * blend;
                 localChar.velocity.y += (serverVy - localChar.velocity.y) * blend;
+              }
+            }
+            // Apply authoritative upward knockback pop (e.g. from a remote player's Ground Slam)
+            if (
+              myServerState.isUnderKnockback &&
+              myServerState.vz !== undefined &&
+              localChar.hasVerticalVelocity &&
+              myServerState.vz > (localChar.verticalVelocity ?? 0) + 0.6
+            ) {
+              localChar.verticalVelocity = myServerState.vz;
+              localChar.standingWall = null;
+              if (myServerState.z !== undefined && myServerState.z > localChar.position.z) {
+                applySafeZ(myServerState.z, 0.5);
               }
             }
           } else {

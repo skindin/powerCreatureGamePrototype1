@@ -11,6 +11,7 @@ import { GravityModule } from "../engine/GravityModule.js";
 import { VerticalPositionModule } from "../engine/VerticalPositionModule.js";
 import { RigidbodyModule } from "../engine/RigidbodyModule.js";
 import { PropertyControl } from "./PropertyControl.js";
+import { TagSelectorControl } from "./TagSelectorControl.js";
 import { FloatScrubber } from "./FloatScrubber.js";
 import { consumableTagRegistry } from "../engine/properties/ConsumableTagRegistry.js";
 import { DynamicProperty } from "../engine/properties/DynamicProperty.js";
@@ -20,11 +21,13 @@ import { sceneSpawnerManager } from "../engine/spawner/SceneSpawnerManager.js";
 import { PlayerDeltaBuilder } from "./devpanel/PlayerDeltaBuilder.js";
 import { PrefabsPanelSection } from "./devpanel/PrefabsPanelSection.js";
 import { SpawnersPanelSection } from "./devpanel/SpawnersPanelSection.js";
+import { BotsPanelSection } from "./devpanel/BotsPanelSection.js";
 import { DevConfigPersistence } from "./devpanel/DevConfigPersistence.js";
 import { EntityModuleCardsHtml } from "./devpanel/EntityModuleCardsHtml.js";
 import { EntityModuleLifecycle } from "./devpanel/EntityModuleLifecycle.js";
 import { EntityModuleControlsBinder } from "./devpanel/EntityModuleControlsBinder.js";
 import { ControlsInspector } from "./devpanel/inspectors/ControlsInspector.js";
+import { EnergyGrowthAndVomitInspector } from "./devpanel/inspectors/EnergyGrowthAndVomitInspector.js";
 
 export interface CreatorPreset {
   name: string;
@@ -353,12 +356,57 @@ export class DevPanel {
     return this.getAllCharacters ? this.getAllCharacters() : (this.character ? [this.character] : []);
   }
 
-  public setSelectedEntity(entity: GameObject): void {
+  public hasManualSelection: boolean = false;
+  private lastRenderedModulesEntity: GameObject | null = null;
+  private pendingUiRefresh: boolean = false;
+  private deferredRefreshRafId: number | null = null;
+  private deferredRefreshTimerId: ReturnType<typeof setTimeout> | null = null;
+
+  private isPanelCollapsed(): boolean {
+    return Boolean(this.container && (this.container.classList.contains("collapsed") || this.container.classList.contains("hidden")));
+  }
+
+  public scheduleUiRefresh(): void {
+    if (this.isPanelCollapsed()) {
+      this.pendingUiRefresh = true;
+      return;
+    }
+    if (this.deferredRefreshRafId !== null || this.deferredRefreshTimerId !== null) {
+      return;
+    }
+    this.deferredRefreshRafId = requestAnimationFrame(() => {
+      this.deferredRefreshRafId = null;
+      this.deferredRefreshTimerId = setTimeout(() => {
+        this.deferredRefreshTimerId = null;
+        if (!this.isPanelCollapsed()) {
+          this.updateSelectorOptions(true);
+        } else {
+          this.pendingUiRefresh = true;
+        }
+      }, 0);
+    });
+  }
+
+  public flushPendingUiRefresh(): void {
+    if (!this.pendingUiRefresh || this.isPanelCollapsed()) return;
+    this.pendingUiRefresh = false;
+    this.updateSelectorOptions(true);
+    this.renderScenePrefabs();
+    this.renderSceneSpawners();
+    this.renderBotsSection();
+  }
+
+  public setSelectedEntity(entity: GameObject, isManual: boolean = true): void {
+    if (isManual) {
+      this.hasManualSelection = true;
+    }
     this.selectedEntity = entity;
-    this.updateSelectorOptions();
-    this.renderEntityModules();
-    this.syncEntitySliders();
     this.onSelectionChange?.(entity);
+    if (isManual) {
+      this.updateSelectorOptions(true);
+    } else {
+      this.scheduleUiRefresh();
+    }
   }
 
   public setOnlineMode(isOnline: boolean): void {
@@ -425,9 +473,10 @@ export class DevPanel {
     }
   }
 
-  public updateSelectorOptions(): void {
+  public updateSelectorOptions(rebuildModules: boolean = false): void {
     if (!this.entitySelectorEl) return;
 
+    const prevSelected = this.selectedEntity;
     const chars = this.getAllCharacters ? this.getAllCharacters() : (this.character ? [this.character] : []);
 
     // If current selected entity was a character that is no longer active in the arena, switch cleanly
@@ -440,6 +489,11 @@ export class DevPanel {
     }
 
     const currentId = this.selectedEntity ? this.selectedEntity.id : "";
+
+    if (this.isPanelCollapsed()) {
+      this.pendingUiRefresh = true;
+      return;
+    }
 
     let html = "";
     for (const char of chars) {
@@ -466,7 +520,9 @@ export class DevPanel {
       this.objectSpecificControlsEl.style.display = Boolean(this.selectedEntity) ? "flex" : "none";
     }
 
-    this.renderEntityModules();
+    if (rebuildModules || this.selectedEntity !== prevSelected || this.lastRenderedModulesEntity !== this.selectedEntity) {
+      this.renderEntityModules();
+    }
     this.syncEntitySliders();
     this.updatePrefabInfoBadge();
   }
@@ -480,6 +536,7 @@ export class DevPanel {
             <span class="badge">1 Wall = 1 Unit</span>
           </div>
           <div style="display: flex; align-items: center; gap: 4px;">
+            <button id="btn-dev-mobile-mode" class="btn-secondary-action" style="flex: 0 0 auto; padding: 3px 8px; font-size: 0.74rem; border-color: rgba(148, 163, 184, 0.35); color: #e2e8f0;" title="Toggle Mobile Preview Mode (19.5:9 phone frame + mouse clicks test touch controls)">📱 Mobile</button>
             <button id="btn-dev-view-settings" class="btn-secondary-action" style="flex: 0 0 auto; padding: 3px 8px; font-size: 0.74rem; border-color: rgba(56, 189, 248, 0.35); color: #38bdf8;" title="Open 3D View Settings (V)">👁️ View</button>
             <button id="btn-close-dev-panel" class="btn-close-panel" title="Collapse Inspector Sidebar (I or \`)">✕</button>
           </div>
@@ -505,7 +562,10 @@ export class DevPanel {
             <span id="dev-save-badge" class="badge-status-clean" style="font-size: 0.72rem; padding: 2px 6px; border-radius: 4px; font-weight: 600; background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.3);">
               ✓ In Sync (v1)
             </span>
-            <button id="btn-revert-from-project" class="btn-secondary-action" style="padding: 3px 8px; font-size: 0.70rem; color: #f87171; border-color: rgba(248, 113, 113, 0.3);" title="Reload arena, objects, and physics from project config">↺ Reload</button>
+            <div style="display: flex; gap: 4px; align-items: center;">
+              <button id="btn-revert-from-project" class="btn-secondary-action" style="padding: 3px 8px; font-size: 0.70rem; color: #94a3b8; border-color: rgba(148, 163, 184, 0.3);" title="Reload arena, objects, and physics from saved project config">↺ Reload</button>
+              <button id="btn-discard-saved-data" class="btn-secondary-action" style="padding: 3px 8px; font-size: 0.70rem; color: #f87171; border-color: rgba(248, 113, 113, 0.4);" title="Discard all saved, unpushed changes in worldConfig.json and revert to last pushed data">🗑️ Discard Unpushed</button>
+            </div>
           </div>
           <div style="display: flex; gap: 4px; align-items: center;">
             <button id="btn-save-scene-objects" class="btn-primary-action" style="flex: 1; padding: 4px 6px; font-size: 0.71rem; display: flex; align-items: center; justify-content: center; gap: 4px; background: #475569; color: white; border: none; border-radius: 4px; cursor: not-allowed; font-weight: 600; opacity: 0.45;" disabled title="Disabled once Play has started. Click Reset to return to a clean scene before saving scene objects.">
@@ -581,6 +641,50 @@ export class DevPanel {
           </div>
           <!-- Prefab status badge for selected entity -->
           <div id="selected-entity-prefab-info" style="display: none; margin-top: 6px; padding: 4px 8px; background: rgba(168, 85, 247, 0.10); border: 1px solid rgba(168, 85, 247, 0.25); border-radius: 4px; font-size: 0.72rem; justify-content: space-between; align-items: center;"></div>
+        </div>
+
+        <!-- 🧩 Modular Capabilities & Physical Behaviors -->
+
+        <div class="dev-section">
+          ${this.renderCollapsibleHeader("behaviors", "🧩 Physical Behaviors")}
+          <div id="collapse-body-behaviors" style="display: ${this.isSectionCollapsed('behaviors') ? 'none' : 'block'}; margin-top: 8px;">
+          <p class="section-desc">Attach or detach isolated physics behaviors for the selected entity.</p>
+
+          <!-- Object Name & Color Controls (Non-character objects) -->
+          <div id="row-entity-name" style="${this.selectedEntity instanceof Character ? 'display:none;' : 'margin-bottom: 8px;'}">
+            <label style="font-size: 0.74rem; color: #94a3b8; display: block; margin-bottom: 4px;">Object Name</label>
+            <input type="text" id="input-entity-name" class="dev-input" value="${this.selectedEntity ? this.selectedEntity.name : ''}" style="width: 100%;" />
+          </div>
+
+          <div id="row-entity-color" class="color-row" style="${this.selectedEntity instanceof Character ? 'display:none;' : 'margin-bottom: 8px;'}">
+            <label>Color</label>
+            <div class="color-input-wrapper">
+              <input type="color" id="input-entity-color" value="${this.selectedEntity ? this.selectedEntity.color : '#94a3b8'}">
+              <span id="val-entity-color" style="font-size: 0.76rem; font-family: monospace; color: #cbd5e1;">${this.selectedEntity ? this.selectedEntity.color : '#94a3b8'}</span>
+            </div>
+          </div>
+
+          <!-- Visual Shape -->
+          <div class="toggle-row" id="row-visual-shape" style="${this.selectedEntity instanceof Character ? 'display:none;' : ''}">
+            <label>Visual Shape</label>
+            <button id="toggle-entity-shape" class="btn-toggle ${this.selectedEntity.visualShape === 'box' ? 'active' : ''}">
+              ${this.selectedEntity.visualShape === 'box' ? 'Box 📦' : 'Circle ⚪'}
+            </button>
+          </div>
+
+          <!-- Dynamic Module Cards Container -->
+          <div id="entity-modules-container" style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px;">
+          </div>
+
+          <!-- Add Behavior Button & Dropdown Menu -->
+          <div class="add-behavior-container" id="add-behavior-section" style="margin-top: 12px; position: relative;">
+            <button id="btn-add-behavior" class="btn-add-behavior" type="button">
+              <span>➕</span> Add Behavior
+            </button>
+            <div id="dropdown-add-behavior" class="dropdown-add-behavior" style="display: none;">
+            </div>
+          </div>
+          </div>
         </div>
 
         <!-- Live Diagnostics Inspector -->
@@ -732,50 +836,6 @@ export class DevPanel {
 
           <!-- Rollback Result Banner -->
           <div id="banner-rollback-result" style="display: none; padding: 8px 10px; border-radius: 6px; font-size: 0.72rem; line-height: 1.4; margin-top: 4px; border: 1px solid transparent;">
-          </div>
-          </div>
-        </div>
-
-        <!-- 🧩 Modular Capabilities & Physical Behaviors -->
-
-        <div class="dev-section">
-          ${this.renderCollapsibleHeader("behaviors", "🧩 Physical Behaviors")}
-          <div id="collapse-body-behaviors" style="display: ${this.isSectionCollapsed('behaviors') ? 'none' : 'block'}; margin-top: 8px;">
-          <p class="section-desc">Attach or detach isolated physics behaviors for the selected entity.</p>
-
-          <!-- Object Name & Color Controls (Non-character objects) -->
-          <div id="row-entity-name" style="${this.selectedEntity instanceof Character ? 'display:none;' : 'margin-bottom: 8px;'}">
-            <label style="font-size: 0.74rem; color: #94a3b8; display: block; margin-bottom: 4px;">Object Name</label>
-            <input type="text" id="input-entity-name" class="dev-input" value="${this.selectedEntity ? this.selectedEntity.name : ''}" style="width: 100%;" />
-          </div>
-
-          <div id="row-entity-color" class="color-row" style="${this.selectedEntity instanceof Character ? 'display:none;' : 'margin-bottom: 8px;'}">
-            <label>Color</label>
-            <div class="color-input-wrapper">
-              <input type="color" id="input-entity-color" value="${this.selectedEntity ? this.selectedEntity.color : '#94a3b8'}">
-              <span id="val-entity-color" style="font-size: 0.76rem; font-family: monospace; color: #cbd5e1;">${this.selectedEntity ? this.selectedEntity.color : '#94a3b8'}</span>
-            </div>
-          </div>
-
-          <!-- Visual Shape -->
-          <div class="toggle-row" id="row-visual-shape" style="${this.selectedEntity instanceof Character ? 'display:none;' : ''}">
-            <label>Visual Shape</label>
-            <button id="toggle-entity-shape" class="btn-toggle ${this.selectedEntity.visualShape === 'box' ? 'active' : ''}">
-              ${this.selectedEntity.visualShape === 'box' ? 'Box 📦' : 'Circle ⚪'}
-            </button>
-          </div>
-
-          <!-- Dynamic Module Cards Container -->
-          <div id="entity-modules-container" style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px;">
-          </div>
-
-          <!-- Add Behavior Button & Dropdown Menu -->
-          <div class="add-behavior-container" id="add-behavior-section" style="margin-top: 12px; position: relative;">
-            <button id="btn-add-behavior" class="btn-add-behavior" type="button">
-              <span>➕</span> Add Behavior
-            </button>
-            <div id="dropdown-add-behavior" class="dropdown-add-behavior" style="display: none;">
-            </div>
           </div>
           </div>
         </div>
@@ -1031,6 +1091,30 @@ export class DevPanel {
           </div>
         </div>
 
+        <!-- 🤖 AI Bots (Sandbox) Section -->
+        <div class="dev-section" style="border: 1px solid rgba(56, 189, 248, 0.3); background: rgba(56, 189, 248, 0.04);">
+          ${this.renderCollapsibleHeader("ai-bots", "🤖 AI Bots (Sandbox)", `<span id="badge-bots-count" class="badge" style="background: rgba(56, 189, 248, 0.2); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4);">0</span>`)}
+          <div id="collapse-body-ai-bots" style="display: ${this.isSectionCollapsed('ai-bots') ? 'none' : 'block'}; margin-top: 8px;">
+            <p class="section-desc">Two-part bot testbed: tune Developer-side awareness &amp; input limits (noise, turn cap, latency) and hot-reload isolated runtime scripts.</p>
+
+            <div style="display: flex; gap: 6px; margin-bottom: 6px;">
+              <select id="bot-spawn-script-select" class="dev-select" style="flex: 1; padding: 3px 6px; font-size: 0.72rem;" title="Initial Bot Script"></select>
+            </div>
+
+            <div style="display: flex; gap: 6px; margin-bottom: 10px;">
+              <button id="btn-spawn-bot" class="btn-secondary-action" style="flex: 1; padding: 5px 10px; font-weight: 600; color: #38bdf8; border-color: rgba(56, 189, 248, 0.45);">
+                + Spawn Bot
+              </button>
+              <button id="btn-clear-bots" class="btn-secondary-action" style="padding: 5px 10px; font-size: 0.72rem; color: #f87171; border-color: rgba(248, 113, 113, 0.35);">
+                Clear
+              </button>
+            </div>
+
+            <div id="bots-list"></div>
+            <div id="bot-script-editor-container"></div>
+          </div>
+        </div>
+
         <!-- 🌍 World & Arena Physics -->
         <div class="dev-section">
           ${this.renderCollapsibleHeader("world-physics", "🌍 World Physics & Environment")}
@@ -1052,11 +1136,11 @@ export class DevPanel {
     this.modePlayBtn = this.container.querySelector("#mode-play")!;
     this.modeEditBtn = this.container.querySelector("#mode-edit")!;
 
-    this.updateSelectorOptions();
+    this.updateSelectorOptions(true);
     this.bindEvents();
-    this.renderEntityModules();
     this.renderScenePrefabs();
     this.renderSceneSpawners();
+    this.renderBotsSection();
   }
 
   public syncEntitySliders(): void {
@@ -1164,17 +1248,34 @@ export class DevPanel {
    * Also populates the Add Behavior dropdown with all behaviors not yet attached.
    */
   public renderEntityModules(): void {
+    if (this.isPanelCollapsed()) {
+      this.pendingUiRefresh = true;
+      return;
+    }
     const container = this.container.querySelector("#entity-modules-container") as HTMLElement;
     const addBtn = this.container.querySelector("#btn-add-behavior") as HTMLButtonElement;
     const dropdown = this.container.querySelector("#dropdown-add-behavior") as HTMLElement;
     if (!container || !addBtn || !dropdown) return;
 
+    PropertyControl.disposeInside(container);
+    TagSelectorControl.disposeInside(container);
+
+    if (this.isSectionCollapsed("behaviors")) {
+      this.lastRenderedModulesEntity = null;
+      if (container.innerHTML !== "") {
+        container.innerHTML = "";
+      }
+      return;
+    }
+
     const e = this.selectedEntity;
     if (!e) {
+      this.lastRenderedModulesEntity = null;
       container.innerHTML = `<div style="padding: 16px; text-align: center; color: var(--text-muted); font-size: 0.82rem;">No entity currently selected.<br><span style="font-size: 0.75rem; color: #64748b;">Press Spacebar or Controller (A) to spawn a player.</span></div>`;
       addBtn.style.display = "none";
       return;
     }
+    this.lastRenderedModulesEntity = e;
     addBtn.style.display = "flex";
     EntityModuleCardsHtml.renderCardsAndCatalog(this, e, container, addBtn, dropdown);
 
@@ -1465,6 +1566,15 @@ export class DevPanel {
       if (body) {
         body.style.display = isCollapsed ? "none" : (body.dataset.displayType || "block");
       }
+
+      if (collapseId === "behaviors") {
+        this.renderEntityModules();
+        if (!isCollapsed) {
+          this.syncEntitySliders();
+        }
+      } else if (collapseId === "diagnostics" && !isCollapsed) {
+        this.updateInspector();
+      }
     });
 
     // 1. Mode Switcher
@@ -1523,6 +1633,10 @@ export class DevPanel {
       this.reloadFromDisk();
     });
 
+    this.container.querySelector("#btn-discard-saved-data")?.addEventListener("click", () => {
+      this.discardSavedData();
+    });
+
 
     // 2. Selector Change
     this.entitySelectorEl.addEventListener("change", () => {
@@ -1531,10 +1645,12 @@ export class DevPanel {
       const foundChar = chars.find((c) => c.id === selectedId);
       if (foundChar) {
         this.selectedEntity = foundChar;
+        this.hasManualSelection = true;
       } else {
         const foundObj = this.objects.find((o) => o.id === selectedId);
         if (foundObj) {
           this.selectedEntity = foundObj;
+          this.hasManualSelection = true;
         }
       }
       this.updateSelectorOptions();
@@ -1620,6 +1736,9 @@ export class DevPanel {
       this.updateDirtyBadge();
       this.renderSceneSpawners();
     });
+
+    // 3c-2. AI Bots Sandbox controls
+    BotsPanelSection.bindStaticControls(this);
 
     // 3d. Object Name & Color Listeners
     const entityNameInput = this.container.querySelector("#input-entity-name") as HTMLInputElement | null;
@@ -2369,18 +2488,21 @@ export class DevPanel {
   }
 
   public updateInspector(): void {
+    if (this.isPanelCollapsed()) return;
     const e = this.selectedEntity;
     if (!e) {
-      this.inspectorEl.innerHTML = `
-        <div class="inspect-item" style="grid-column: span 2; text-align: center; color: var(--text-muted); padding: 12px 0;">
-          <span>⏸️ Simulation Paused — No entity selected</span>
-        </div>
-      `;
+      if (!this.isSectionCollapsed("diagnostics")) {
+        this.inspectorEl.innerHTML = `
+          <div class="inspect-item" style="grid-column: span 2; text-align: center; color: var(--text-muted); padding: 12px 0;">
+            <span>⏸️ Simulation Paused — No entity selected</span>
+          </div>
+        `;
+      }
       return;
     }
-    const speed = Math.hypot(e.velocity.x, e.velocity.y).toFixed(2);
     const isChar = e instanceof Character;
     const char = isChar ? (e as Character) : null;
+    this.updateSceneSaveButtonState();
 
     // Update Simulation Tick & Active Mode Badges
     const loop = this.getGameLoop?.();
@@ -2393,7 +2515,6 @@ export class DevPanel {
         ? (tickNum === 0 ? `⏸️ STOPPED (Tick 0)` : `⏸️ PAUSED (Tick ${tickNum})`)
         : `Tick ${tickNum} (${modeLabel})`;
     }
-    this.updateSceneSaveButtonState();
     const entityModeBadge = this.container.querySelector("#badge-entity-effective-mode") as HTMLElement | null;
     if (entityModeBadge && e) {
       const eff = e.getEffectiveCollisionMode(1 / 60);
@@ -2408,6 +2529,9 @@ export class DevPanel {
       const secs = (count / 60).toFixed(2);
       bufferBadge.textContent = `${count}/${cap} ticks (${secs}s)`;
     }
+
+    if (!this.isSectionCollapsed("diagnostics")) {
+      const speed = Math.hypot(e.velocity.x, e.velocity.y).toFixed(2);
 
     this.inspectorEl.innerHTML = `
       <div class="inspect-item">
@@ -2516,9 +2640,10 @@ export class DevPanel {
       </div>
       ` : ''}
     `;
+    }
 
     // Real-time update of live Energy Pool & Stamina status bars
-    if (isChar && char) {
+    if (!this.isSectionCollapsed("behaviors") && isChar && char) {
       if (char.energyPool) {
         const ep = char.energyPool;
         const curE = ep.getCurrentEnergy(char.properties);
@@ -2581,21 +2706,40 @@ export class DevPanel {
       }
     }
 
-    if (e.consumableModule) {
+    if (!this.isSectionCollapsed("behaviors") && e.consumableModule) {
       const cm = e.consumableModule;
-      const curE = cm.getRemainingEnergy(e.properties);
-      const maxE = cm.getTotalEnergy(e.properties);
-      const pct = maxE > 0 ? Math.min(100, Math.max(0, (curE / maxE) * 100)) : 0;
+      const overallPct = Math.min(100, Math.max(0, cm.getRemainingRatio(e.properties) * 100));
       const barFill = this.container.querySelector("#bar-consumable-fill") as HTMLElement | null;
-      if (barFill) barFill.style.width = `${pct}%`;
+      if (barFill) barFill.style.width = `${overallPct}%`;
       const labelStatus = this.container.querySelector("#label-consumable-status") as HTMLElement | null;
-      if (labelStatus) labelStatus.textContent = `${curE.toFixed(0)} / ${maxE.toFixed(0)} J (${pct.toFixed(0)}%)`;
+      if (labelStatus) {
+        labelStatus.textContent = cm.unlimited
+          ? "♾️ Unlimited"
+          : (cm.getEnabledEffects().length === 0 ? "No active properties" : `${overallPct.toFixed(0)}% remaining`);
+      }
+      for (const ef of cm.effects) {
+        const totalAmt = ef.getTotalAmount(e.properties);
+        const curAmt = ef.getRemainingAmount(e.properties, cm.unlimited);
+        const efPct = cm.unlimited ? 100 : (totalAmt > 0 ? Math.min(100, Math.max(0, (curAmt / totalAmt) * 100)) : 0);
+        const efBar = this.container.querySelector(`#bar-consumable-effect-fill-${ef.type}`) as HTMLElement | null;
+        if (efBar) efBar.style.width = `${efPct}%`;
+        const efLabel = this.container.querySelector(`#label-consumable-effect-status-${ef.type}`) as HTMLElement | null;
+        if (efLabel) {
+          const unit = ef.type === "health" ? "HP" : "J";
+          const rateUnit = ef.type === "health" ? "HP/s" : (ef.type === "energy" ? "W (J/s)" : "J/s");
+          efLabel.textContent = cm.unlimited
+            ? `♾️ Unlimited (${ef.getRate(e.properties).toFixed(0)} ${rateUnit})`
+            : `${curAmt.toFixed(0)} / ${totalAmt.toFixed(0)} ${unit} (${efPct.toFixed(0)}%)`;
+        }
+      }
     }
 
     this.updateSceneSpawnersTelemetry();
+    this.updateBotsTelemetry();
 
     if (isChar && char) {
       ControlsInspector.updateLiveDiagnostics(char);
+      EnergyGrowthAndVomitInspector.updateLiveTelemetry(char);
     }
   }
 
@@ -2629,15 +2773,35 @@ export class DevPanel {
   }
 
   public renderScenePrefabs(): void {
+    if (this.isPanelCollapsed()) {
+      this.pendingUiRefresh = true;
+      return;
+    }
     PrefabsPanelSection.renderScenePrefabs(this);
   }
 
   public renderSceneSpawners(): void {
+    if (this.isPanelCollapsed()) {
+      this.pendingUiRefresh = true;
+      return;
+    }
     SpawnersPanelSection.renderSceneSpawners(this);
   }
 
   public updateSceneSpawnersTelemetry(): void {
     SpawnersPanelSection.updateSceneSpawnersTelemetry(this);
+  }
+
+  public renderBotsSection(): void {
+    if (this.isPanelCollapsed()) {
+      this.pendingUiRefresh = true;
+      return;
+    }
+    BotsPanelSection.renderBots(this);
+  }
+
+  public updateBotsTelemetry(): void {
+    BotsPanelSection.updateBotsTelemetry(this);
   }
 
   public markDirty(category: "arena" | "globalPhysics" | "player" | "objects", targetEntity?: GameObject): void {
@@ -2679,6 +2843,7 @@ export class DevPanel {
       btnSimPause.style.color = paused ? "#10b981" : "#f1f5f9";
     }
     this.updateSceneSpawnersTelemetry();
+    this.updateBotsTelemetry();
   }
 
   public updateSceneSaveButtonState(): void {
@@ -2830,6 +2995,10 @@ export class DevPanel {
 
   public async pushDataToGit(): Promise<void> {
     return DevConfigPersistence.pushDataToGit(this);
+  }
+
+  public async discardSavedData(): Promise<void> {
+    return DevConfigPersistence.discardSavedData(this);
   }
 
   public async reloadFromDisk(): Promise<void> {

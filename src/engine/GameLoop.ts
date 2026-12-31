@@ -61,6 +61,36 @@ export class GameLoop {
   private lastInspectorUpdateMs = 0;
   private accumulator = 0;
   private readonly fixedDt = 1 / 60; // 60Hz fixed simulation timestep
+  private rafId: number | null = null;
+  private clockResyncGraceUntilMs = 0;
+  private clockListenersBound = false;
+  private readonly handleWindowFocusOrVisible = () => {
+    if (typeof document !== "undefined" && document.hidden) {
+      this.syncBackgroundDriver();
+      return;
+    }
+    this.syncBackgroundDriver();
+    const now = performance.now();
+    this.lastTime = now;
+    this.accumulator = 0;
+    this.clockResyncGraceUntilMs = now + 300;
+    if (this.activeMode !== "online") {
+      this.timeDilation = 1.0;
+      this.targetTimeDilation = 1.0;
+    }
+  };
+
+  private syncBackgroundDriver(): void {
+    const isHidden = typeof document !== "undefined" && document.hidden;
+    if (isHidden && this.isRunning) {
+      if (this.backgroundTimerId === null) {
+        this.backgroundTimerId = setInterval(() => this.stepIfBackgrounded(performance.now()), 16);
+      }
+    } else if (this.backgroundTimerId !== null) {
+      clearInterval(this.backgroundTimerId);
+      this.backgroundTimerId = null;
+    }
+  }
 
   public getGhostSnapshot?: (dt: number) => import("../network/RelayClient.js").GhostSnapshot | null;
   public getShowGhostClones?: () => boolean;
@@ -106,6 +136,7 @@ export class GameLoop {
   public lastAppliedObjectSeq = -1;
   public deletedConsumableIds = new Set<string>();
   public energyHud?: { update: (deltaSeconds?: number) => void };
+  public onTouchFrame?: () => void;
 
   public get isSplitScreen(): boolean {
     return this.playerManager.players.size >= 2;
@@ -151,6 +182,18 @@ export class GameLoop {
     this.onSimulationStateChanged?.();
   }
 
+  public runInitialSpawnerPrefill(): void {
+    const isOnlineModeActive = this.activeMode === "online" || this.playerManager.isOnlineMode;
+    if (isOnlineModeActive) return;
+    const spawned = sceneSpawnerManager.prefillAll(this.arena, this.objects);
+    if (spawned.length > 0) {
+      this.arena.syncEntitiesWithWalls(spawned);
+      this.markRuntimeSpawned();
+      this.devPanel.updateSelectorOptions();
+      this.devPanel.renderScenePrefabs();
+    }
+  }
+
   public setPhysicsPaused(paused: boolean): void {
     this.isPhysicsPaused = paused;
     if (paused) {
@@ -159,6 +202,7 @@ export class GameLoop {
       this.inputManager.clearHeldInputs();
     } else {
       this._hasSimulationStarted = true;
+      this.runInitialSpawnerPrefill();
       this.lastTime = performance.now();
       this.accumulator = 0;
     }
@@ -255,23 +299,40 @@ export class GameLoop {
   public start(): void {
     if (this.isRunning) return;
     if (this.backgroundTimerId !== null) clearInterval(this.backgroundTimerId);
-    this.backgroundTimerId = setInterval(() => this.stepIfBackgrounded(performance.now()), 16);
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (!this.clockListenersBound && typeof window !== "undefined") {
+      window.addEventListener("focus", this.handleWindowFocusOrVisible);
+      if (typeof document !== "undefined") {
+        document.addEventListener("visibilitychange", this.handleWindowFocusOrVisible);
+      }
+      this.clockListenersBound = true;
+    }
     this.isRunning = true;
+    this.syncBackgroundDriver();
     this.lastTime = performance.now();
+    this.accumulator = 0;
+    this.clockResyncGraceUntilMs = this.lastTime + 300;
+    if (!this.isPhysicsPaused) {
+      this.runInitialSpawnerPrefill();
+    }
     this.syncKeyboardViewport(false);
-    requestAnimationFrame((t) => this.tick(t));
+    this.rafId = requestAnimationFrame(() => this.tick());
   }
 
   public stepIfBackgrounded(nowMs: number = performance.now()): void {
-    if (!this.isRunning || this.isPhysicsPaused) return;
+    if (!this.isRunning || this.isPhysicsPaused || this.activeMode !== "online") return;
     const isHidden = typeof document !== "undefined" && document.hidden;
     if (!isHidden) return;
 
     let deltaSeconds = (nowMs - this.lastTime) / 1000;
     this.lastTime = nowMs;
     if (deltaSeconds <= 0) return;
-    if (deltaSeconds > 0.2) {
-      deltaSeconds = 0.2;
+    if (deltaSeconds > 0.1) {
+      deltaSeconds = this.fixedDt;
+      this.accumulator = 0;
     }
 
     if (Math.abs(this.timeDilation - this.targetTimeDilation) > 0.0001) {
@@ -281,8 +342,9 @@ export class GameLoop {
     }
 
     this.accumulator += deltaSeconds * this.timeDilation;
-    if (this.accumulator > this.fixedDt * 4) {
-      this.accumulator = this.fixedDt * 4;
+    const maxAccum = this.fixedDt * 2;
+    if (this.accumulator > maxAccum) {
+      this.accumulator = maxAccum;
     }
     while (this.accumulator >= this.fixedDt) {
       this.syncKeyboardViewport(false);
@@ -299,6 +361,17 @@ export class GameLoop {
       clearInterval(this.backgroundTimerId);
       this.backgroundTimerId = null;
     }
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.clockListenersBound && typeof window !== "undefined") {
+      window.removeEventListener("focus", this.handleWindowFocusOrVisible);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", this.handleWindowFocusOrVisible);
+      }
+      this.clockListenersBound = false;
+    }
     this.isRunning = false;
   }
 
@@ -309,7 +382,7 @@ export class GameLoop {
       const isQuadrant = activeEntries.length >= 3;
       const vpW = this.inputManager.canvas.width / 2;
       const vpH = isQuadrant ? this.inputManager.canvas.height / 2 : this.inputManager.canvas.height;
-      const ppu = isQuadrant ? 38 : 44;
+      const ppu = Renderer.computeSplitScreenPpu(vpW, isQuadrant);
 
       const quadOffsets = [
         { x: 0, y: 0 },
@@ -602,17 +675,18 @@ export class GameLoop {
 
     const isRecentlyLaunchedByLocal = Boolean(
       (char.isInFlight || nowMs < char.knockbackUntilTime) &&
-        char.lastThrower &&
-        isLocalPlayerChar(char.lastThrower)
+      char.lastThrower &&
+      isLocalPlayerChar(char.lastThrower)
     );
     if (isRecentlyLaunchedByLocal) return true;
 
     return false;
   }
 
-  private tick(currentTime: number): void {
+  private tick(): void {
     if (!this.isRunning) return;
 
+    const currentTime = performance.now();
     let deltaSeconds = (currentTime - this.lastTime) / 1000;
     this.lastTime = currentTime;
 
@@ -620,9 +694,10 @@ export class GameLoop {
       deltaSeconds = 0;
     }
 
-    // Prevent spiral of death on tab unfocus
-    if (deltaSeconds > 0.2) {
-      deltaSeconds = 0.2;
+    // Discard large inactivity / unfocus / freeze gaps instead of running multi-step catch-up bursts
+    if (deltaSeconds > 0.1) {
+      deltaSeconds = this.fixedDt;
+      this.accumulator = 0;
     }
 
     if (!this.isPhysicsPaused) {
@@ -634,8 +709,9 @@ export class GameLoop {
       }
 
       this.accumulator += deltaSeconds * this.timeDilation;
-      if (this.accumulator > this.fixedDt * 4) {
-        this.accumulator = this.fixedDt * 4;
+      const maxAccum = currentTime < this.clockResyncGraceUntilMs ? this.fixedDt : this.fixedDt * 2;
+      if (this.accumulator > maxAccum) {
+        this.accumulator = maxAccum;
       }
 
       // Fixed timestep simulation updates
@@ -661,18 +737,27 @@ export class GameLoop {
       }
     }
     this.energyHud?.update(deltaSeconds);
+    this.onTouchFrame?.();
 
-    requestAnimationFrame((t) => this.tick(t));
+    this.rafId = requestAnimationFrame(() => this.tick());
   }
 
   private updatePhysics(dt: number): void {
     this.currentTick++;
     const input = this.inputManager;
 
+    if (!this.isPhysicsPaused) {
+      this.runInitialSpawnerPrefill();
+    }
+
     // Synchronize active entities and visual altitude scale on arena
     (this.arena as any).worldObjects = this.objects;
     this.arena.entities = [...this.allCharacters, ...this.objects];
     this.arena.visualAltitudeScale = this.renderer.getHoverScale();
+
+    // Snapshot start-of-tick 3D positions for continuous swept grab detection
+    for (const ch of this.allCharacters) ch.snapshotPrevPosition(this.arena.wallHeight);
+    for (const obj of this.objects) obj.snapshotPrevPosition(this.arena.wallHeight);
 
     // 1. Poll connected Gamepads (rising-edge A button to join, analog sticks, triggers)
     input.pollGamepadSlots(
@@ -713,8 +798,8 @@ export class GameLoop {
         isLocalPlayerChar((rc as any).telekinesedBy);
       const isRecentlyLaunchedByLocal = Boolean(
         (rc.isInFlight || nowPhys < rc.knockbackUntilTime) &&
-          rc.lastThrower &&
-          isLocalPlayerChar(rc.lastThrower)
+        rc.lastThrower &&
+        isLocalPlayerChar(rc.lastThrower)
       );
 
       const interp =
@@ -839,9 +924,12 @@ export class GameLoop {
       Boolean(this.playerManager?.isOnlineMode);
     for (const ch of this.allCharacters) {
       if (!(ch as any).isServerEntity) {
-        (ch as any)._isInOnlineMode = isOnlineModeActive;
+        const isLocalAiBot = ch.controllerType === "ai" && ch.role === "local_ai";
+        (ch as any)._isInOnlineMode = isLocalAiBot ? false : isOnlineModeActive;
         if (ch.healthModule) {
-          ch.healthModule.isServerAuthoritativeOnly = isOnlineModeActive || Boolean((ch as any).isRemotePlayer);
+          ch.healthModule.isServerAuthoritativeOnly = isLocalAiBot
+            ? false
+            : (isOnlineModeActive || Boolean((ch as any).isRemotePlayer));
         }
       }
     }
@@ -885,6 +973,9 @@ export class GameLoop {
 
     // 3d. Update active ballistic bullets and gun overheat cooldown
     BulletManager.getInstance().update(dt, this.arena, this.allCharacters, this.objects);
+
+    // 3e. Continuous swept grab interception (catches fast objects passing through reach mid-tick before collision impact)
+    this.playerManager.processContinuousSweptGrabs(this.objects, this.devPanel.isEditMode);
 
     // 4. Resolve collisions across all characters and objects via CollisionResolver
     CollisionResolver.resolveEntityCollisions(

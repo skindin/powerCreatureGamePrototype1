@@ -11,6 +11,7 @@ export interface MeleeModuleOptions {
   reach?: number;
   width?: number;
   energyBusId?: string;
+  consumesEnergy?: boolean;
   allowPartialPower?: boolean;
   enabled?: boolean;
 }
@@ -61,6 +62,9 @@ export class MeleeModule {
   // Behavior-driven maximum melee power capacity (Watts)
   public maxPowerProp: DynamicProperty;
 
+  /** Whether melee punches consume energy from EnergyPool */
+  public consumesEnergy: boolean = false;
+
   /** Whether to allow punches at partial force when pool cannot grant 100% burst energy */
   public allowPartialPower: boolean = true;
 
@@ -74,6 +78,7 @@ export class MeleeModule {
 
   constructor(options?: MeleeModuleOptions & { maxPower?: number }) {
     if (options?.enabled !== undefined) this.enabled = options.enabled;
+    if (options?.consumesEnergy !== undefined) this.consumesEnergy = options.consumesEnergy;
     if (options?.allowPartialPower !== undefined) this.allowPartialPower = options.allowPartialPower;
 
     this.maxForceProp = new DynamicProperty(options?.maxForce ?? 350.0);
@@ -190,11 +195,12 @@ export class MeleeModule {
     // Demanded burst Joules is budgeted up to the ability's maxPower capacity:
     const demandedJoules = Math.min(rawDemandedJoules, Math.max(0, maxPower));
 
+    const powerCapRatio = Math.min(1.0, demandedJoules / Math.max(1.0, mechanicalWorkJoules));
     const pool = attacker.energyPool;
-    let actualForce = maxForce;
+    let actualForce = maxForce * powerCapRatio;
     let energySpent = 0;
 
-    if (pool) {
+    if (this.consumesEnergy && pool && pool.enabled) {
       if (pool.isExhausted) {
         pool.notifyInsufficientEnergy({
           abilityId: "melee",
@@ -215,7 +221,6 @@ export class MeleeModule {
       if (!burstRes.granted || burstRes.fraction <= 0.001) {
         return null;
       }
-      const powerCapRatio = Math.min(1.0, demandedJoules / Math.max(1.0, mechanicalWorkJoules));
       actualForce = maxForce * burstRes.fraction * powerCapRatio;
       energySpent = burstRes.grantedJoules;
     }
@@ -352,12 +357,12 @@ export class MeleeModule {
         const attackerId = getCanonicalEntityId(attacker);
         recordHostileImpulse(target, attackerId, now);
 
-        // Apply HP damage via target's DamageSolverModule
-        const targetBounce = target.hasBounce && target.bounceMod !== null ? target.bounceMod : (target.isCharacter ? 0.2 : 0);
-        const absFrac = Math.max(0.1, 1.0 - Math.min(1.0, targetBounce * targetBounce));
+        // Apply HP damage via target's DamageSolverModule.
+        // Direct melee strikes deliver full trauma shock without target bounciness cushioning
+        // (per-creature melee resistance/vulnerability is controlled cleanly via DamageSolverModule.meleeMultiplier).
         const damageRefMass = target.isCharacter ? 1.2 : Math.min(1.5, targetMass);
         const traumaDv = impulsePerTarget / damageRefMass;
-        const shock = traumaDv * 60 * absFrac;
+        const shock = traumaDv * 60;
 
         const damageDealt = target.dispatchImpact({
           absorbedShock: shock,
@@ -366,6 +371,7 @@ export class MeleeModule {
           normalX: -uX,
           normalY: -uY,
           bypassCooldown: true,
+          source: "melee",
         });
 
         // Ensure punch attack damage is registered even if target lacks damageSolverModule

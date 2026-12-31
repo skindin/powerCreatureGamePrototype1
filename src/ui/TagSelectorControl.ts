@@ -27,18 +27,39 @@ export type TagSelectorOptions = SingleTagSelectorOptions | MultiTagSelectorOpti
  * - Inline Delete ("🗑") with cascading unlinking
  */
 export class TagSelectorControl {
+  private static _activeInstances: Set<TagSelectorControl> = new Set();
+
+  public static disposeInside(rootEl: HTMLElement): void {
+    for (const ctrl of Array.from(TagSelectorControl._activeInstances)) {
+      if (rootEl.contains(ctrl._container) || (ctrl._wasConnected && !ctrl._container.isConnected)) {
+        ctrl.destroy();
+      }
+    }
+  }
+
   private _container: HTMLElement;
   private _options: TagSelectorOptions;
   private _isDropdownOpen: boolean = false;
   private _searchTerm: string = "";
   private _unsubscribeRegistry?: () => void;
+  private _wasConnected: boolean = false;
 
   constructor(options: TagSelectorOptions) {
     this._options = options;
     this._container = document.createElement("div");
     this._container.className = "tag-selector-control";
 
+    TagSelectorControl._activeInstances.add(this);
+
     this._unsubscribeRegistry = consumableTagRegistry.subscribe(() => {
+      if (this._container.isConnected) {
+        this._wasConnected = true;
+      } else if (this._wasConnected) {
+        this.destroy();
+        return;
+      } else {
+        return;
+      }
       this.render();
     });
 
@@ -52,10 +73,15 @@ export class TagSelectorControl {
   public destroy(): void {
     if (this._unsubscribeRegistry) {
       this._unsubscribeRegistry();
+      this._unsubscribeRegistry = undefined;
     }
+    TagSelectorControl._activeInstances.delete(this);
   }
 
   public render(): void {
+    if (this._container.isConnected) {
+      this._wasConnected = true;
+    }
     this._container.innerHTML = "";
 
     // 1. Header / Label Row

@@ -216,6 +216,154 @@ export class TrajectoryRenderer {
     const useBigger = viewSettings.verticalVisuals === "bigger" || viewSettings.verticalVisuals === "both";
     const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
 
+    // Direction-only horizontal vomit preview:
+    // Hide the parabolic arc & shrinking landing contact point; show a clean dotted sightline
+    // extending until it first hits a wall, an object/character, or the world boundary,
+    // plus a stationary growing ball size indicator in front of the character.
+    if ((traj as any).isHorizontalDirectionOnly) {
+      const dirAngle = typeof (traj as any).dirAngle === "number"
+        ? (traj as any).dirAngle
+        : (character?.facingAngle ?? 0);
+      const dirX = Math.cos(dirAngle);
+      const dirY = Math.sin(dirAngle);
+      const originX = character ? character.position.x : (traj.launchPos?.x ?? points[0].x);
+      const originY = character ? character.position.y : (traj.launchPos?.y ?? points[0].y);
+      const startZ = traj.launchPos?.z ?? (character ? Math.max(0, (character.position.z || 0) + (character.colliderRadius ?? 0.35) * 0.45) : 0);
+      const charR = character?.colliderRadius ?? 0.35;
+      const globR = traj.colliderRadius ?? 0.24;
+
+      const lineStartDist = charR + 0.12;
+
+      // 1. Ray vs World Boundary [0, arena.width] x [0, arena.height]
+      let hitDist = Infinity;
+      if (dirX > 1e-6) hitDist = Math.min(hitDist, (arena.width - originX) / dirX);
+      else if (dirX < -1e-6) hitDist = Math.min(hitDist, (0 - originX) / dirX);
+      if (dirY > 1e-6) hitDist = Math.min(hitDist, (arena.height - originY) / dirY);
+      else if (dirY < -1e-6) hitDist = Math.min(hitDist, (0 - originY) / dirY);
+      if (!Number.isFinite(hitDist) || hitDist < lineStartDist) {
+        hitDist = Math.max(lineStartDist, Math.hypot(arena.width, arena.height));
+      }
+
+      // 2. Ray vs Walls (only walls tall enough to block at startZ)
+      const rayAabb = (minX: number, minY: number, maxX: number, maxY: number): number | null => {
+        let tmin = -Infinity;
+        let tmax = Infinity;
+        if (Math.abs(dirX) > 1e-8) {
+          const tx1 = (minX - originX) / dirX;
+          const tx2 = (maxX - originX) / dirX;
+          tmin = Math.max(tmin, Math.min(tx1, tx2));
+          tmax = Math.min(tmax, Math.max(tx1, tx2));
+        } else if (originX < minX || originX > maxX) {
+          return null;
+        }
+        if (Math.abs(dirY) > 1e-8) {
+          const ty1 = (minY - originY) / dirY;
+          const ty2 = (maxY - originY) / dirY;
+          tmin = Math.max(tmin, Math.min(ty1, ty2));
+          tmax = Math.min(tmax, Math.max(ty1, ty2));
+        } else if (originY < minY || originY > maxY) {
+          return null;
+        }
+        if (tmax < 0 || tmin > tmax) return null;
+        return tmin >= 0 ? tmin : (tmax >= 0 ? 0 : null);
+      };
+
+      for (const wall of arena.walls) {
+        if (startZ >= wall.wallHeight - 0.02) continue;
+        const t = rayAabb(wall.x, wall.y, wall.x + wall.width, wall.y + wall.height);
+        if (t !== null && t >= 0 && t < hitDist) {
+          hitDist = t;
+        }
+      }
+
+      // 3. Ray vs Objects & Characters in the horizontal plane
+      const seenEntities = new Set<any>();
+      const entityLists: any[][] = [];
+      if (Array.isArray(arena.entities)) entityLists.push(arena.entities);
+      const worldObjs = (arena as any).worldObjects;
+      if (Array.isArray(worldObjs)) entityLists.push(worldObjs);
+      const winObjs = typeof window !== "undefined" ? (window as any).gameObjects : undefined;
+      if (Array.isArray(winObjs)) entityLists.push(winObjs);
+
+      for (const list of entityLists) {
+        for (const ent of list) {
+          if (!ent || seenEntities.has(ent)) continue;
+          seenEntities.add(ent);
+          if (ent === character) continue;
+          if (character && (ent === character.heldObject || ent === character.grappledTarget)) continue;
+          if ((ent as any).isDying || (ent as any).isHeld) continue;
+          const entR = Number(ent.colliderRadius ?? 0);
+          if (entR <= 0.01 || !ent.position) continue;
+
+          const entZ = Number(ent.position.z ?? 0);
+          const entHeight = Math.max(0.7, entR * 2.2);
+          if (startZ < entZ - globR || startZ > entZ + entHeight + globR) continue;
+
+          const ocX = originX - ent.position.x;
+          const ocY = originY - ent.position.y;
+          const bDot = ocX * dirX + ocY * dirY;
+          const cVal = ocX * ocX + ocY * ocY - entR * entR;
+          const disc = bDot * bDot - cVal;
+          if (disc < 0) continue;
+          const sqrtDisc = Math.sqrt(disc);
+          const t1 = -bDot - sqrtDisc;
+          const t2 = -bDot + sqrtDisc;
+          const tHit = t1 >= lineStartDist * 0.5 ? t1 : (t2 >= lineStartDist * 0.5 ? t2 : -1);
+          if (tHit >= 0 && tHit < hitDist) {
+            hitDist = tHit;
+          }
+        }
+      }
+
+      hitDist = Math.max(lineStartDist, hitDist);
+
+      // Draw crisp dotted sightline from character all the way to the first wall, object, or boundary hit
+      const dotSpacing = Math.max(base3DSpacing, 16 / Math.max(1, ppu));
+      const dotRadius = baseRadius;
+      const isLayer2 = startZ >= layer2Threshold;
+      ctx.fillStyle = isLayer2 ? colorTransparent : colorOpaque;
+
+      for (let d = lineStartDist + dotSpacing * 0.5; d <= hitDist - dotSpacing * 0.25; d += dotSpacing) {
+        const px = (originX + dirX * d) * ppu;
+        const py = (originY + dirY * d - startZ * hoverScale) * ppu;
+        ctx.beginPath();
+        ctx.arc(px, py, dotRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Crisp terminating dot right at the contact point
+      if (hitDist > lineStartDist + 0.05) {
+        const ex = (originX + dirX * hitDist) * ppu;
+        const ey = (originY + dirY * hitDist - startZ * hoverScale) * ppu;
+        ctx.beginPath();
+        ctx.arc(ex, ey, dotRadius * 1.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Stationary growing barf ball size indicator anchored in front of the character
+      const ghostDist = charR + 1.05;
+      const gx = (originX + dirX * ghostDist) * ppu;
+      const gy = (originY + dirY * ghostDist - startZ * hoverScale) * ppu;
+      const ghostRadiusPx = globR * ppu;
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "rgba(132, 204, 22, 0.24)";
+      ctx.strokeStyle = "#84cc16";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(gx, gy, ghostRadiusPx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Center pinpoint inside growing size ring
+      ctx.fillStyle = "#a3e635";
+      ctx.beginPath();
+      ctx.arc(gx, gy, Math.min(3.5, Math.max(2.0, ghostRadiusPx * 0.16)), 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+      return;
+    }
+
     // Helper to draw a dotted arc path
     const drawDottedArc = (arcPoints: TrajectoryPoint[], opColor: string, transColor: string, isGhost: boolean = false) => {
       let lastX = arcPoints[0].x;
@@ -293,6 +441,76 @@ export class TrajectoryRenderer {
         }
       }
     };
+
+    // Power Throw / Shove preview: full 3D dotted path continuing past ground touch until wall, boundary, or entity hit
+    if ((traj as any).isPowerThrow) {
+      if ((traj as any).insufficientEnergy) {
+        ctx.restore();
+        return;
+      }
+      const chargeProg = Math.max(0, Math.min(1, Number((traj as any).powerThrowChargeProgress ?? 1)));
+      const opPowerColor = chargeProg >= 0.98
+        ? "rgba(239, 68, 68, 0.95)"
+        : (chargeProg >= 0.5 ? "rgba(249, 115, 22, 0.92)" : "rgba(245, 158, 11, 0.9)");
+      const transPowerColor = chargeProg >= 0.98
+        ? "rgba(239, 68, 68, 0.55)"
+        : "rgba(249, 115, 22, 0.55)";
+
+      drawDottedArc(points, opPowerColor, transPowerColor, false);
+
+      // Subtle touchdown ring if the object hits the ground before its final hit/rest point
+      const gt = (traj as any).groundTouchPoint as { x: number; y: number; z: number } | null | undefined;
+      if (gt && traj.landPoint && Math.hypot(gt.x - traj.landPoint.x, gt.y - traj.landPoint.y) > 0.35) {
+        const gtx = gt.x * ppu;
+        const gty = (gt.y - (gt.z ?? 0) * hoverScale) * ppu;
+        ctx.save();
+        ctx.strokeStyle = "rgba(248, 250, 252, 0.45)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.arc(gtx, gty, Math.max(4, (traj.colliderRadius ?? 0.25) * ppu * 0.65), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Final contact / stop indicator
+      if (traj.landPoint) {
+        const lx = traj.landPoint.x * ppu;
+        const ly = (traj.landPoint.y - (traj.landPoint.z ?? 0) * hoverScale) * ppu;
+        const hitType = (traj as any).powerThrowHitType as string | undefined;
+        const isSelfHit = Boolean(hitType === "entity" && character && traj.targetObject === character);
+        const rPx = Math.max(5, (traj.colliderRadius ?? 0.25) * ppu * 0.85);
+        ctx.save();
+        ctx.strokeStyle = isSelfHit ? "#ef4444" : (hitType === "entity" ? "#facc15" : opPowerColor);
+        ctx.fillStyle = isSelfHit
+          ? "rgba(239, 68, 68, 0.28)"
+          : (hitType === "entity" ? "rgba(250, 204, 21, 0.25)" : "rgba(249, 115, 22, 0.2)");
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(lx, ly, rPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        if (hitType === "wall" || hitType === "boundary" || isSelfHit) {
+          const xr = Math.min(7, rPx * 0.55);
+          ctx.beginPath();
+          ctx.moveTo(lx - xr, ly - xr);
+          ctx.lineTo(lx + xr, ly + xr);
+          ctx.moveTo(lx + xr, ly - xr);
+          ctx.lineTo(lx - xr, ly + xr);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = hitType === "entity" ? "#facc15" : opPowerColor;
+          ctx.beginPath();
+          ctx.arc(lx, ly, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      ctx.restore();
+      return;
+    }
 
     // Render ghost preview arcs for the flattest and steepest reachable curves when locked or user has adjusted arc ratio
     // When aiming wall clear or static hold-and-release, do not draw min and max curves: only the active arc and straight sightline

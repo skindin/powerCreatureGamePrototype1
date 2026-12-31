@@ -2,29 +2,97 @@ import type { Arena } from "../Arena.js";
 import type { GameObject } from "../GameObject.js";
 import type { ViewSettings } from "../Renderer.js";
 
+interface TileBounds {
+  minCol: number;
+  maxCol: number;
+  minRow: number;
+  maxRow: number;
+}
+
+/**
+ * Computes visible tile bounds in arena coordinates using the current canvas transform.
+ * Falls back to full arena bounds if getTransform() or canvas dimensions are unavailable.
+ */
+function getVisibleTileBounds(
+  ctx: CanvasRenderingContext2D,
+  arena: Arena,
+  ppu: number,
+  marginTiles = 2
+): TileBounds {
+  const full: TileBounds = {
+    minCol: 0,
+    maxCol: Math.max(0, arena.cols - 1),
+    minRow: 0,
+    maxRow: Math.max(0, arena.rows - 1),
+  };
+  if (arena.cols <= 0 || arena.rows <= 0 || ppu <= 0) return full;
+  const canvas = ctx.canvas;
+  if (!canvas || canvas.width <= 0 || canvas.height <= 0) return full;
+  if (typeof ctx.getTransform !== "function") return full;
+
+  try {
+    const m = ctx.getTransform();
+    const det = m.a * m.d - m.b * m.c;
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-8) return full;
+    const inv = m.inverse();
+    const p1x = inv.a * 0 + inv.c * 0 + inv.e;
+    const p1y = inv.b * 0 + inv.d * 0 + inv.f;
+    const p2x = inv.a * canvas.width + inv.c * 0 + inv.e;
+    const p2y = inv.b * canvas.width + inv.d * 0 + inv.f;
+    const p3x = inv.a * 0 + inv.c * canvas.height + inv.e;
+    const p3y = inv.b * 0 + inv.d * canvas.height + inv.f;
+    const p4x = inv.a * canvas.width + inv.c * canvas.height + inv.e;
+    const p4y = inv.b * canvas.width + inv.d * canvas.height + inv.f;
+
+    const minX = Math.min(p1x, p2x, p3x, p4x) / ppu;
+    const maxX = Math.max(p1x, p2x, p3x, p4x) / ppu;
+    const minY = Math.min(p1y, p2y, p3y, p4y) / ppu;
+    const maxY = Math.max(p1y, p2y, p3y, p4y) / ppu;
+    const tileSize = arena.tileSize || 1;
+
+    return {
+      minCol: Math.max(0, Math.floor(minX / tileSize) - marginTiles),
+      maxCol: Math.min(arena.cols - 1, Math.floor(maxX / tileSize) + marginTiles),
+      minRow: Math.max(0, Math.floor(minY / tileSize) - marginTiles),
+      maxRow: Math.min(arena.rows - 1, Math.floor(maxY / tileSize) + marginTiles),
+    };
+  } catch {
+    return full;
+  }
+}
+
 export class WallRoofPass {
   /**
-   * Draws the arena floor background and 1-unit grid tiles.
+   * Draws the arena floor background and visible 1-unit grid tiles in a single batched stroke.
    */
   public static drawFloorGrid(ctx: CanvasRenderingContext2D, arena: Arena, ppu: number): void {
     ctx.fillStyle = "#0f172a"; // Deep solid floor
     ctx.fillRect(0, 0, arena.width * ppu, arena.height * ppu);
 
-    // Subtle 1-unit grid lines (1 unit = 1 wall block)
+    const bounds = getVisibleTileBounds(ctx, arena, ppu, 1);
+    const startX = Math.max(1, bounds.minCol);
+    const endX = Math.min(arena.width - 1, bounds.maxCol + 1);
+    const startY = Math.max(1, bounds.minRow);
+    const endY = Math.min(arena.height - 1, bounds.maxRow + 1);
+    const visMinY = Math.max(0, bounds.minRow * arena.tileSize * ppu);
+    const visMaxY = Math.min(arena.height * ppu, (bounds.maxRow + 1) * arena.tileSize * ppu);
+    const visMinX = Math.max(0, bounds.minCol * arena.tileSize * ppu);
+    const visMaxX = Math.min(arena.width * ppu, (bounds.maxCol + 1) * arena.tileSize * ppu);
+
     ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
     ctx.lineWidth = 1;
-    for (let x = 1; x < arena.width; x++) {
-      ctx.beginPath();
-      ctx.moveTo(x * ppu, 0);
-      ctx.lineTo(x * ppu, arena.height * ppu);
-      ctx.stroke();
+    ctx.beginPath();
+    for (let x = startX; x <= endX; x++) {
+      const sx = x * ppu;
+      ctx.moveTo(sx, visMinY);
+      ctx.lineTo(sx, visMaxY);
     }
-    for (let y = 1; y < arena.height; y++) {
-      ctx.beginPath();
-      ctx.moveTo(0, y * ppu);
-      ctx.lineTo(arena.width * ppu, y * ppu);
-      ctx.stroke();
+    for (let y = startY; y <= endY; y++) {
+      const sy = y * ppu;
+      ctx.moveTo(visMinX, sy);
+      ctx.lineTo(visMaxX, sy);
     }
+    ctx.stroke();
 
     // Arena border
     ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
@@ -35,6 +103,7 @@ export class WallRoofPass {
   /**
    * Wall Bases: In Hover / Both mode with visualAltitudeScale > 0:
    * Bottom square (front face) is rendered in an intermediate shade at ground level.
+   * Culled directly from arena.tileGrid in top-to-bottom order for smooth 100×100 rendering.
    */
   public static drawWallBases(
     ctx: CanvasRenderingContext2D,
@@ -46,27 +115,33 @@ export class WallRoofPass {
     const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
     if (hoverScale <= 0) return; // In flat mode, walls are drawn in drawWallTops
 
-    const sortedWalls = [...arena.walls].sort((a, b) => a.y - b.y);
+    const tileSize = arena.tileSize || 1;
+    const wallW = tileSize * ppu;
+    const wallH = tileSize * ppu;
+    const bounds = getVisibleTileBounds(ctx, arena, ppu, 2);
 
-    for (const wall of sortedWalls) {
-      const wallW = wall.width * ppu;
-      const wallH = wall.height * ppu;
-      const baseX = wall.x * ppu;
-      const baseY = wall.y * ppu;
-
-      ctx.save();
-      ctx.fillStyle = "#1e293b";
-      ctx.fillRect(baseX, baseY, wallW, wallH);
-      ctx.strokeStyle = "#334155";
-      ctx.lineWidth = 1.6;
-      ctx.strokeRect(baseX, baseY, wallW, wallH);
-      ctx.restore();
+    ctx.save();
+    ctx.fillStyle = "#1e293b";
+    ctx.strokeStyle = "#334155";
+    ctx.lineWidth = 1.6;
+    for (let r = bounds.minRow; r <= bounds.maxRow; r++) {
+      const row = arena.tileGrid[r];
+      if (!row) continue;
+      const baseY = r * tileSize * ppu;
+      for (let c = bounds.minCol; c <= bounds.maxCol; c++) {
+        if (row[c] !== 1) continue;
+        const baseX = c * tileSize * ppu;
+        ctx.fillRect(baseX, baseY, wallW, wallH);
+        ctx.strokeRect(baseX, baseY, wallW, wallH);
+      }
     }
+    ctx.restore();
   }
 
   /**
    * Top of Wall Squares: Renders OVER ground entities.
    * Features dynamic transparency when any entity is occluded beneath the roof.
+   * Culled directly from arena.tileGrid in top-to-bottom order for smooth 100×100 rendering.
    */
   public static drawWallTops(
     ctx: CanvasRenderingContext2D,
@@ -79,101 +154,99 @@ export class WallRoofPass {
   ): void {
     const useHover = viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both";
     const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
+    const tileSize = arena.tileSize || 1;
+    const wallW = tileSize * ppu;
+    const wallH = tileSize * ppu;
+    const bounds = getVisibleTileBounds(ctx, arena, ppu, 3);
 
     if (hoverScale <= 0) {
-      for (const wall of arena.walls) {
-        ctx.fillStyle = "#1e293b";
-        ctx.fillRect(wall.x * ppu, wall.y * ppu, wall.width * ppu, wall.height * ppu);
-        ctx.strokeStyle = "#475569";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(wall.x * ppu, wall.y * ppu, wall.width * ppu, wall.height * ppu);
+      ctx.fillStyle = "#1e293b";
+      ctx.strokeStyle = "#475569";
+      ctx.lineWidth = 2;
+      for (let r = bounds.minRow; r <= bounds.maxRow; r++) {
+        const row = arena.tileGrid[r];
+        if (!row) continue;
+        const baseY = r * tileSize * ppu;
+        for (let c = bounds.minCol; c <= bounds.maxCol; c++) {
+          if (row[c] !== 1) continue;
+          const baseX = c * tileSize * ppu;
+          ctx.fillRect(baseX, baseY, wallW, wallH);
+          ctx.strokeRect(baseX, baseY, wallW, wallH);
+        }
       }
       return;
     }
 
-    const sortedWalls = [...arena.walls].sort((a, b) => a.y - b.y);
+    // Pre-filter ground entities inside visible tile bounds once per frame
+    const roofOffsetWorld = arena.wallHeight * hoverScale;
+    const visMinX = bounds.minCol * tileSize - 2;
+    const visMaxX = (bounds.maxCol + 1) * tileSize + 2;
+    const visMinY = bounds.minRow * tileSize - 2;
+    const visMaxY = (bounds.maxRow + 1) * tileSize + 2;
+    const groundOcclusionEntities: Array<{ x: number; y: number; r: number }> = [];
+    for (const obj of entities) {
+      const eff = getEffectiveObjectPosition(obj);
+      if (eff.z >= arena.wallHeight - 0.05) continue;
+      if (eff.x < visMinX || eff.x > visMaxX || eff.y < visMinY || eff.y > visMaxY) continue;
+      const objR = obj.hasCollider ? obj.colliderRadius : (obj.colliderModule?.radius ?? 0.35);
+      groundOcclusionEntities.push({ x: eff.x, y: eff.y, r: objR });
+    }
 
-    for (const wall of sortedWalls) {
-      const wallW = wall.width * ppu;
-      const wallH = wall.height * ppu;
-      const baseX = wall.x * ppu;
-      const topY = (wall.y - arena.wallHeight * hoverScale) * ppu;
-      const topSquareY = wall.y - arena.wallHeight * hoverScale;
+    const groundAimTargets =
+      aimTargets && aimTargets.length > 0
+        ? aimTargets.filter((t) => (t.z ?? 0) < arena.wallHeight - 0.05)
+        : [];
 
-      // Walls should only be able to become transparent if the tile right above them is not a wall
-      const row = Math.floor((wall.y + wall.height * 0.5) / arena.tileSize);
-      const startCol = Math.floor(wall.x / arena.tileSize);
-      const endCol = Math.floor((wall.x + wall.width - 0.001) / arena.tileSize);
-      let tileAboveIsWall = false;
-      for (let c = startCol; c <= endCol; c++) {
-        if (arena.hasWall(c, row - 1)) {
-          tileAboveIsWall = true;
-          break;
-        }
-      }
+    const maxRowWithRoof = Math.min(arena.rows - 1, bounds.maxRow + Math.ceil(roofOffsetWorld / tileSize) + 1);
+    ctx.save();
+    ctx.fillStyle = "#334155";
+    ctx.strokeStyle = "#64748b";
+    ctx.lineWidth = 1.8;
 
-      let isAnyCovered = false;
-      if (!tileAboveIsWall) {
-        for (const obj of entities) {
-          const objR = obj.hasCollider ? obj.colliderRadius : (obj.colliderModule?.radius ?? 0.35);
-          const eff = getEffectiveObjectPosition(obj);
-          const objX = eff.x;
-          const objY = eff.y;
-          const isObjOnGround = eff.z < arena.wallHeight - 0.05;
-          if (!isObjOnGround) continue;
+    for (let r = bounds.minRow; r <= maxRowWithRoof; r++) {
+      const row = arena.tileGrid[r];
+      if (!row) continue;
+      const wallY = r * tileSize;
+      const topSquareY = wallY - roofOffsetWorld;
+      const topY = topSquareY * ppu;
+      for (let c = bounds.minCol; c <= bounds.maxCol; c++) {
+        if (row[c] !== 1) continue;
+        const wallX = c * tileSize;
+        const baseX = wallX * ppu;
 
-          const overlapX = (objX + objR > wall.x) && (objX - objR < wall.x + wall.width);
-          if (!overlapX) continue;
-
-          const isCompletelyAboveWallCollider = (objY + objR <= wall.y + 0.05);
-          if (!isCompletelyAboveWallCollider) continue;
-
-          const overlapsTopSquare = (objY + objR >= topSquareY - 0.05);
-          if (overlapsTopSquare) {
-            isAnyCovered = true;
-            break;
-          }
-        }
-
-        // Check if any aim target (throw landing pos, laser aim/endpoint, or cursor) is targeting the ground behind this wall:
-        if (!isAnyCovered && aimTargets && aimTargets.length > 0) {
-          for (const target of aimTargets) {
-            const targetZ = target.z ?? 0;
-            const isTargetOnGround = targetZ < arena.wallHeight - 0.05;
-            if (!isTargetOnGround) continue;
-
-            // Target is in the horizontal column of the wall
-            const overlapX = target.x >= wall.x - 0.15 && target.x <= wall.x + wall.width + 0.15;
-            if (!overlapX) continue;
-
-            // Target is physically behind (north of) the wall's front footprint:
-            const isAboveWallCollider = target.y <= wall.y + 0.05;
-            if (!isAboveWallCollider) continue;
-
-            // Target falls under the area covered by the visual roof square:
-            const overlapsTopSquare = target.y >= topSquareY - 0.15;
-            if (overlapsTopSquare) {
+        // Walls should only be able to become transparent if the tile right above them is not a wall
+        const tileAboveIsWall = arena.hasWall(c, r - 1);
+        let isAnyCovered = false;
+        if (!tileAboveIsWall) {
+          for (let i = 0; i < groundOcclusionEntities.length; i++) {
+            const g = groundOcclusionEntities[i];
+            if (g.x + g.r <= wallX || g.x - g.r >= wallX + tileSize) continue;
+            if (g.y + g.r > wallY + 0.05) continue;
+            if (g.y + g.r >= topSquareY - 0.05) {
               isAnyCovered = true;
               break;
             }
           }
+
+          if (!isAnyCovered && groundAimTargets.length > 0) {
+            for (let i = 0; i < groundAimTargets.length; i++) {
+              const target = groundAimTargets[i];
+              if (target.x < wallX - 0.15 || target.x > wallX + tileSize + 0.15) continue;
+              if (target.y > wallY + 0.05) continue;
+              if (target.y >= topSquareY - 0.15) {
+                isAnyCovered = true;
+                break;
+              }
+            }
+          }
         }
-      }
 
-      ctx.save();
-      if (isAnyCovered) {
-        ctx.globalAlpha = 0.35;
-      } else {
-        ctx.globalAlpha = 1.0;
+        ctx.globalAlpha = isAnyCovered ? 0.35 : 1.0;
+        ctx.fillRect(baseX, topY, wallW, wallH);
+        ctx.strokeRect(baseX, topY, wallW, wallH);
       }
-
-      ctx.fillStyle = "#334155";
-      ctx.fillRect(baseX, topY, wallW, wallH);
-      ctx.strokeStyle = "#64748b";
-      ctx.lineWidth = 1.8;
-      ctx.strokeRect(baseX, topY, wallW, wallH);
-      ctx.restore();
     }
+    ctx.restore();
   }
 
   /**

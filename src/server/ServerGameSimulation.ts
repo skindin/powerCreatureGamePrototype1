@@ -104,6 +104,7 @@ export class ServerGameSimulation {
   // Authoritative grab result priority broadcast callback
   public onGrabResult?: (result: any) => void;
   public onGrappleStateEvent?: (event: GrappleStateEvent, targetClientId?: string) => void;
+  public onDeathRespawn?: (char: Character, event: DeathRespawnEvent) => void;
   public getConnectedClientIds?: () => string[];
 
   // Authoritative kills leaderboard keyed by canonical serverCharId
@@ -130,6 +131,7 @@ export class ServerGameSimulation {
       deltaCompression: config?.deltaCompression ?? true,
     });
     this.prefabManager = new PrefabManager();
+    (this.arena as any).prefabManager = this.prefabManager;
     this.sceneSpawnerManager = new SceneSpawnerManager(this.prefabManager);
   }
 
@@ -437,10 +439,13 @@ export class ServerGameSimulation {
     victim.healthModule?.clearAttackerState();
   }
 
-  public getLeaderboard(limit: number = 10): LeaderboardEntry[] {
+  public getLeaderboard(limit: number = 10, forClientId?: string): LeaderboardEntry[] {
     const entries: Array<Omit<LeaderboardEntry, "rank">> = [];
     for (const [key, ch] of this.characters.entries()) {
-      if (isDummyEntity(ch)) continue;
+      if (isDummyEntity(ch) || key === "player-1") continue;
+      if ((ch as any).isAwaitingCharacterSelect || (ch.isDying && (ch as any).isAwaitingRespawn)) {
+        continue;
+      }
       const pNum = ch.playerNumber || 1;
       const displayName = resolvePlayerDisplayName(ch.name, pNum, this.prefabManager);
       entries.push({
@@ -456,33 +461,49 @@ export class ServerGameSimulation {
       a.playerNumber - b.playerNumber ||
       a.id.localeCompare(b.id)
     ));
-    return entries.slice(0, Math.max(0, limit)).map((entry, idx) => ({
+    const ranked: LeaderboardEntry[] = entries.map((entry, idx) => ({
       rank: idx + 1,
       ...entry,
     }));
+    const topCount = Math.max(0, limit);
+    const top = ranked.slice(0, topCount);
+    const extraSelf = forClientId
+      ? ranked
+          .slice(topCount)
+          .filter((e) => e.id === forClientId || e.id.startsWith(`${forClientId}:`))
+      : [];
+    return [...top, ...extraSelf];
   }
 
   public ensureDeathRespawnHook(char: Character): void {
     (char as any).isServerEntity = true;
     if (char.healthModule && !char.healthModule.onDeathRespawn) {
       char.healthModule.onDeathRespawn = (entity, respawnPos) => {
-        this.recordCharacterDeath(entity as Character);
+        const dyingChar = entity as Character;
+        this.recordCharacterDeath(dyingChar);
         this.syncGrappleTransitions();
-        const charId = (entity as Character).playerId || (entity as any).serverCharId || entity.id;
+        const charId = dyingChar.playerId || (dyingChar as any).serverCharId || dyingChar.id;
+        if (!isDummyEntity(dyingChar)) {
+          this.clearCharacterTelemetry(charId);
+          this.jitterBuffer.clear(charId);
+        }
         const eventId = `death-${charId}-${this.currentTick}`;
+        const event: DeathRespawnEvent = {
+          eventId,
+          targetEntityId: charId,
+          tick: this.currentTick,
+          respawnX: respawnPos.x,
+          respawnY: respawnPos.y,
+          respawnZ: respawnPos.z,
+          maxHp: entity.healthModule ? entity.healthModule.getMaxHp(entity.properties) : 100,
+          spawnEpoch: (dyingChar as any).spawnEpoch ?? 0,
+        };
         this.pendingDeathRespawnEvents.set(eventId, {
-          event: {
-            eventId,
-            targetEntityId: charId,
-            tick: this.currentTick,
-            respawnX: respawnPos.x,
-            respawnY: respawnPos.y,
-            respawnZ: respawnPos.z,
-            maxHp: entity.healthModule ? entity.healthModule.getMaxHp(entity.properties) : 100,
-          },
+          event,
           createdTick: this.currentTick,
           acks: new Set<string>(),
         });
+        this.onDeathRespawn?.(dyingChar, event);
       };
     }
   }
@@ -494,28 +515,34 @@ export class ServerGameSimulation {
     if (!isUsing || (!char.heldObject && !char.grappledTarget && !char.telekineticTarget)) return;
     const heldObj = char.heldObject || char.grappledTarget || char.telekineticTarget;
     if (!heldObj) return;
+    const prevRem = heldObj.consumableModule ? heldObj.consumableModule.getRemainingEnergy(heldObj.properties) : 0;
+    if ((char as any)._serverEatSessionObjId !== heldObj.id) {
+      (char as any)._serverEatSessionObjId = heldObj.id;
+      (char as any)._serverEatSessionConsumedJ = 0;
+    }
+    let isDepleted = false;
     if (heldObj.hasOwnPrimaryItemAbility?.()) {
       const res = heldObj.usePrimaryItemAbility(dt, char, this.objects, this.arena);
-      if (res.isDepleted && !heldObj.consumableModule?.unlimited) {
-        if (char.grappledTarget === heldObj) {
-          char.releaseGrapple();
-        }
-        if (char.telekineticTarget === heldObj) {
-          TelekinesisCapability.releaseTarget(char);
-        }
-        this.triggerObjectDeletion(heldObj.id);
-      }
+      isDepleted = Boolean(res.isDepleted);
     } else if (char.consumeModule && char.consumeModule.canConsume(heldObj)) {
       const result = char.consumeModule.consume(dt, char, heldObj, this.objects, this.arena);
-      if (result.isDepleted && !heldObj.consumableModule?.unlimited) {
-        if (char.grappledTarget === heldObj) {
-          char.releaseGrapple();
-        }
-        if (char.telekineticTarget === heldObj) {
-          TelekinesisCapability.releaseTarget(char);
-        }
-        this.triggerObjectDeletion(heldObj.id);
+      isDepleted = Boolean(result.isDepleted);
+    }
+    const nextRem = heldObj.consumableModule ? heldObj.consumableModule.getRemainingEnergy(heldObj.properties) : 0;
+    if (prevRem > nextRem) {
+      (char as any)._serverEatSessionConsumedJ = Number((char as any)._serverEatSessionConsumedJ ?? 0) + (prevRem - nextRem);
+    }
+    if (isDepleted && !heldObj.consumableModule?.unlimited) {
+      char.isUsingItem = false;
+      (char as any)._serverEatingActive = false;
+      (char as any)._serverEatSessionConsumedJ = 0;
+      if (char.grappledTarget === heldObj) {
+        char.releaseGrapple();
       }
+      if (char.telekineticTarget === heldObj) {
+        TelekinesisCapability.releaseTarget(char);
+      }
+      this.triggerObjectDeletion(heldObj.id);
     }
   }
 
@@ -534,21 +561,29 @@ export class ServerGameSimulation {
     this.arena.entities = [...this.allCharacters, ...this.objects];
     for (const c of this.allCharacters) {
       (c as any).isServerEntity = true;
+      c.snapshotPrevPosition(this.arena.wallHeight);
     }
     for (const o of this.objects) {
       (o as any).isServerEntity = true;
+      o.snapshotPrevPosition(this.arena.wallHeight);
     }
 
     // 2. Consume queued inputs per character
     const grabRequests: { char: Character; target: GameObject; pkt: PlayerInputPacket }[] = [];
+    const sweptGrabSeekers: { char: Character; pkt: PlayerInputPacket; aimTarget: { x: number; y: number } | null }[] = [];
     const inputDrivenChars = new Set<Character>();
 
     const applyPacketCapabilities = (char: Character, p: any, isStarvedPkt: boolean = false) => {
-      if (p.locomotionMode !== undefined) {
+      if (p.locomotionMode !== undefined && p.locomotionMode !== char.locomotionMode) {
         char.locomotionMode = p.locomotionMode;
       }
       if (p.isBraking !== undefined) {
         (char as any).isBraking = Boolean(p.isBraking);
+      }
+      if (p.rollSteerX !== undefined && p.rollSteerY !== undefined) {
+        char.rollSteerDirection = { x: p.rollSteerX, y: p.rollSteerY };
+      } else {
+        char.rollSteerDirection = null;
       }
       if (char.flightModule && p.flightEnabled !== undefined) {
         char.flightModule.enabled = Boolean(p.flightEnabled);
@@ -584,7 +619,14 @@ export class ServerGameSimulation {
         if (p.tkIsGroundedHold !== undefined) {
           char.telekinesisModule.isGroundedHold = Boolean(p.tkIsGroundedHold);
         }
-        if (p.tkTargetHoldZ !== undefined) {
+        if (p.tkIsMovementDisabled !== undefined) {
+          char.telekinesisModule.isMovementDisabled = Boolean(p.tkIsMovementDisabled);
+          if (char.telekinesisModule.isMovementDisabled) {
+            char.telekinesisModule.targetHoldZ = null;
+            char.isTelekineticElevationControl = false;
+          }
+        }
+        if (p.tkTargetHoldZ !== undefined && !char.telekinesisModule.isMovementDisabled) {
           char.telekinesisModule.targetHoldZ = p.tkTargetHoldZ;
         }
       }
@@ -629,6 +671,24 @@ export class ServerGameSimulation {
           }
           continue;
         }
+        if (char.vomitModule && char.vomitModule.enabled) {
+          const activeCatchupBall = char.heldObject || char.grappledTarget;
+          const holdingApproved = Boolean(
+            activeCatchupBall &&
+            activeCatchupBall.id.startsWith("vomit_glob_") &&
+            activeCatchupBall.consumableModule
+          );
+          if (typeof (catchupPkt as any).vomitDepositRateWatts === "number") {
+            char.vomitDepositRateWatts = Math.max(100, Math.min(20000, (catchupPkt as any).vomitDepositRateWatts));
+          }
+          if ((catchupPkt as any).vomitDepositTargetCapEnergy !== undefined) {
+            const cap = (catchupPkt as any).vomitDepositTargetCapEnergy;
+            char.vomitDepositTargetCapEnergy = typeof cap === "number" && cap > 0 ? cap : null;
+          }
+          char.isVomitDepositing = Boolean((catchupPkt as any).isVomitDepositing) && holdingApproved;
+        } else {
+          char.isVomitDepositing = false;
+        }
         char.updateCharacter(
           dt,
           { x: catchupPkt.moveX, y: catchupPkt.moveY },
@@ -653,16 +713,43 @@ export class ServerGameSimulation {
       }
 
       if (pkt && char.isDying) {
+        (char as any)._serverEatingActive = false;
+        (char as any)._serverVomitDepositActive = false;
+        char.isUsingItem = false;
+        char.isVomitDepositing = false;
         char.updateCharacter(dt, { x: 0, y: 0 }, false, null, this.arena, false, this.arena.entities, false);
         continue;
       }
 
       if (pkt) {
         applyPacketCapabilities(char, pkt, isStarved);
-        if ((pkt as any).isUsingItem !== undefined) {
-          char.isUsingItem = Boolean((pkt as any).isUsingItem);
-        } else if ((!char.heldObject && !char.grappledTarget && !char.telekineticTarget) || !char.canConsumeHeldObject()) {
-          char.isUsingItem = false;
+        const nowEatCheckMs = performance.now();
+        if (!isStarved) {
+          (char as any)._eatStarvedTicks = 0;
+          if ((pkt as any).isUsingItem !== undefined) {
+            if (nowEatCheckMs - ((char as any)._lastPriorityEatMs ?? 0) > 150) {
+              char.isUsingItem = Boolean((pkt as any).isUsingItem);
+              (char as any)._serverEatingActive = char.isUsingItem;
+            }
+          } else if ((!char.heldObject && !char.grappledTarget && !char.telekineticTarget) || !char.canConsumeHeldObject()) {
+            char.isUsingItem = false;
+            (char as any)._serverEatingActive = false;
+          }
+        } else {
+          // Starved jitter-buffer tick: keep assuming the player is still eating until they stop (mirrors laser)
+          if ((char as any)._serverEatingActive && char.canConsumeHeldObject()) {
+            const eatStarved = ((char as any)._eatStarvedTicks ?? 0) + 1;
+            (char as any)._eatStarvedTicks = eatStarved;
+            if (eatStarved <= 120) {
+              char.isUsingItem = true;
+            } else {
+              (char as any)._serverEatingActive = false;
+              char.isUsingItem = false;
+            }
+          } else {
+            (char as any)._serverEatingActive = false;
+            char.isUsingItem = false;
+          }
         }
         if (char.isSprinting !== pkt.isSprinting) {
           char.setSprinting(pkt.isSprinting);
@@ -672,6 +759,10 @@ export class ServerGameSimulation {
 
         // Process dedicated Drop (Q / Y) across all grab modes
         if (pkt.isDrop) {
+          (char as any)._serverEatingActive = false;
+          (char as any)._serverVomitDepositActive = false;
+          char.isUsingItem = false;
+          char.isVomitDepositing = false;
           const nowDropMs = performance.now();
           const recentlyHandedByReliable =
             nowDropMs - ((char as any)._lastServerDropTime ?? 0) < 300 ||
@@ -689,6 +780,10 @@ export class ServerGameSimulation {
 
         // Process dedicated Throw (RT / RB / Left Click) for held objects or telekinetic fling
         if (pkt.isThrow && !char.heldObject && char.telekineticTarget) {
+          (char as any)._serverEatingActive = false;
+          (char as any)._serverVomitDepositActive = false;
+          char.isUsingItem = false;
+          char.isVomitDepositing = false;
           const aimX = aimTarget ? aimTarget.x : (char.position.x + Math.cos(char.facingAngle) * 5);
           const aimY = aimTarget ? aimTarget.y : (char.position.y + Math.sin(char.facingAngle) * 5);
           const launchVel = (pkt as any).launchVx !== undefined ? {
@@ -702,6 +797,10 @@ export class ServerGameSimulation {
             (char as any)._pendingThrowUntilMs = 0;
           }
         } else if (pkt.isThrow && char.heldObject && char.throwModule) {
+          (char as any)._serverEatingActive = false;
+          (char as any)._serverVomitDepositActive = false;
+          char.isUsingItem = false;
+          char.isVomitDepositing = false;
           const aimX = aimTarget ? aimTarget.x : (pkt.aimX !== undefined ? pkt.aimX : (char.position.x + Math.cos(char.facingAngle) * 3));
           const aimY = aimTarget ? aimTarget.y : (pkt.aimY !== undefined ? pkt.aimY : (char.position.y + Math.sin(char.facingAngle) * 3));
           const launchVel = (pkt as any).launchVx !== undefined ? {
@@ -714,36 +813,63 @@ export class ServerGameSimulation {
             y: (pkt as any).launchStartY,
             z: (pkt as any).launchStartZ ?? 0
           } : undefined;
-          if (char.energyPool && launchVel) {
-            const pool = char.energyPool;
-            const heldMass = char.heldObject.hasMass ? Math.max(0.1, char.heldObject.mass) : 1.0;
-            const launchSpeed = Math.hypot(launchVel.vx, launchVel.vy, launchVel.vz);
-            const poolEfficiency = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
-            const neededJoules = (0.5 * heldMass * launchSpeed * launchSpeed) / poolEfficiency + 100;
-            pool.isExhausted = false;
-            const curStam = pool.getCurrentStamina(char.properties);
-            if (curStam < neededJoules) {
-              pool.currentStaminaProp.set(neededJoules, char.properties);
+          const savedMaxPower = char.throwModule.maxPowerProp.literalValue;
+          let bumpedMaxPower = false;
+          let usedRttStaminaTopUp = false;
+          const throwConsumesEnergy = Boolean(char.throwModule.consumesEnergy && char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy);
+          let thrown: GameObject | null = null;
+          if (!throwConsumesEnergy || !(char.energyPool!.isExhausted || char.energyPool!.getCurrentStamina(char.properties) <= 0.5)) {
+            if (char.energyPool && launchVel) {
+              const pool = char.energyPool;
+              const heldMass = char.heldObject.hasMass ? Math.max(0.1, char.heldObject.mass) : 1.0;
+              const launchSpeed = Math.hypot(launchVel.vx, launchVel.vy, launchVel.vz);
+              const poolEfficiency = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
+              const actualCost = (0.5 * heldMass * launchSpeed * launchSpeed) / poolEfficiency;
+              const curStam = pool.getCurrentStamina(char.properties);
+              if (
+                !pool.isExhausted &&
+                !pool.infiniteEnergy &&
+                curStam < actualCost &&
+                curStam >= actualCost * 0.85 &&
+                actualCost - curStam <= 60
+              ) {
+                pool.currentStaminaProp.set(
+                  Math.min(pool.getMaxStamina(char.properties), actualCost),
+                  char.properties
+                );
+                usedRttStaminaTopUp = true;
+              }
+              if (char.throwModule.maxPowerProp.get(char.properties) < actualCost) {
+                char.throwModule.maxPowerProp.set(actualCost, char.properties);
+                bumpedMaxPower = true;
+              }
             }
-            if (!pool.infiniteEnergy && pool.getCurrentEnergy(char.properties) < neededJoules) {
-              pool.currentEnergyProp.set(neededJoules, char.properties);
-            }
-            if (char.throwModule && char.throwModule.maxPowerProp.get(char.properties) < neededJoules) {
-              char.throwModule.maxPowerProp.set(neededJoules, char.properties);
+            try {
+              thrown = char.throwModule.throwHeldObject(
+                char,
+                aimX,
+                aimY,
+                this.arena,
+                undefined,
+                undefined,
+                pkt.isLockHeld,
+                launchVel,
+                launchPos
+              );
+            } finally {
+              if (bumpedMaxPower && char.throwModule) {
+                char.throwModule.maxPowerProp.literalValue = savedMaxPower;
+              }
             }
           }
-          const thrown = char.throwModule.throwHeldObject(
-            char,
-            aimX,
-            aimY,
-            this.arena,
-            undefined,
-            undefined,
-            pkt.isLockHeld,
-            launchVel,
-            launchPos
-          );
           if (thrown) {
+            if (
+              throwConsumesEnergy &&
+              char.energyPool &&
+              (usedRttStaminaTopUp || char.energyPool.getCurrentStamina(char.properties) <= 5.0)
+            ) {
+              char.energyPool.setCurrentStamina(0, char.properties);
+            }
             thrown.applyKnockbackWindow(2500);
             thrown.isInFlight = true;
             thrown.wakeUp();
@@ -768,18 +894,16 @@ export class ServerGameSimulation {
               (!(explicitTarget as any).grappledBy || (explicitTarget as any).grappledBy === char) &&
               (!(explicitTarget as any).telekinesedBy || (explicitTarget as any).telekinesedBy === char)
             ) {
-              const pickupR = char.pickupModule?.enabled ? char.pickupModule.pickupReachProp.get(char.properties) : 0;
-              const grappleR = char.grappleModule?.enabled ? char.grappleModule.getGrappleReach(char.properties) : 0;
+              const basePickupR = char.pickupModule?.enabled && char.pickupModule.isWithinRelativeVelocity(char, explicitTarget)
+                ? char.pickupModule.pickupReachProp.get(char.properties)
+                : 0;
+              const baseGrappleR = char.grappleModule?.enabled && char.grappleModule.isWithinRelativeVelocity(char, explicitTarget)
+                ? char.grappleModule.getGrappleReach(char.properties)
+                : 0;
               const tkR = char.telekinesisModule?.enabled ? char.telekinesisModule.getTelekinesisReach(char.properties) : 0;
-              const maxReach = Math.max(pickupR, grappleR, tkR) * 1.4;
-              const charZ = Math.max(char.position.z, char.supportingSurfaceHeight ?? 0);
-              const targetZ = Math.max(explicitTarget.position.z, explicitTarget.supportingSurfaceHeight ?? 0);
-              const dist3D = Math.hypot(
-                explicitTarget.position.x - char.position.x,
-                explicitTarget.position.y - char.position.y,
-                targetZ - charZ
-              );
-              if (dist3D <= maxReach) {
+              const maxReach = Math.max(basePickupR, baseGrappleR, tkR) * 1.4;
+              const dist3D = GrabIntentArbiter.computeSweptGrabApproach(char, explicitTarget, this.arena.wallHeight).minDist3D;
+              if (maxReach > 0 && dist3D <= maxReach) {
                 return explicitTarget;
               }
             }
@@ -814,11 +938,17 @@ export class ServerGameSimulation {
             (!(target as any).telekinesedBy || (target as any).telekinesedBy === char)
           ) {
             grabRequests.push({ char, target, pkt });
+          } else if (!char.isDying) {
+            sweptGrabSeekers.push({ char, pkt, aimTarget });
           }
         }
 
         // Process Swap Item (drop held object, then arbitrate grab excluding dropped object)
         if ((pkt as any).isSwap && hasAnyGrabCapability) {
+          (char as any)._serverEatingActive = false;
+          (char as any)._serverVomitDepositActive = false;
+          char.isUsingItem = false;
+          char.isVomitDepositing = false;
           const nowSwapMs = performance.now();
           const activeHeld = char.heldObject || char.grappledTarget || char.telekineticTarget;
           const alreadyHoldingSwapTarget = Boolean(
@@ -865,6 +995,9 @@ export class ServerGameSimulation {
           if ((pkt as any).laserAimX !== undefined && (pkt as any).laserAimY !== undefined) {
             char.laserAimTarget = { x: (pkt as any).laserAimX, y: (pkt as any).laserAimY };
           }
+          char.laserAimDir = (pkt as any).laserAimDirX !== undefined && (pkt as any).laserAimDirY !== undefined
+            ? { x: (pkt as any).laserAimDirX, y: (pkt as any).laserAimDirY }
+            : null;
           char.laserPowerFraction = typeof (pkt as any).laserPowerFraction === "number"
             ? (pkt as any).laserPowerFraction
             : 1.0;
@@ -896,6 +1029,64 @@ export class ServerGameSimulation {
           char.telepunchAimDir = (pkt as any).telepunchAimDirX !== undefined && (pkt as any).telepunchAimDirY !== undefined
             ? { x: (pkt as any).telepunchAimDirX, y: (pkt as any).telepunchAimDirY }
             : null;
+        }
+
+        // Ground Slam inputs (deduplicated with reliable slam action)
+        if (char.slamModule) {
+          const recentlySlammedByReliable =
+            performance.now() - ((char as any)._lastServerSlamTime ?? 0) < 300;
+          char.isSlamHeld = Boolean((pkt as any).isSlamHeld) && !recentlySlammedByReliable;
+          if (!char.meleeModule) {
+            char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
+          }
+          char.onSlamExecuted = () => {
+            (char as any)._lastServerSlamTime = performance.now();
+          };
+        } else {
+          char.isSlamHeld = false;
+          char.isSlamArmed = false;
+        }
+
+        // Continuous Barf Ball deposit: only grow an already-approved authoritative barf ball
+        // (initial creation is validated via reliable `vomit_deposit` action so IDs match 1-to-1)
+        if (char.vomitModule && char.vomitModule.enabled) {
+          const activeVomitBall = char.heldObject || char.grappledTarget;
+          const holdingApprovedBarfBall = Boolean(
+            activeVomitBall &&
+            activeVomitBall.id.startsWith("vomit_glob_") &&
+            activeVomitBall.consumableModule
+          );
+          if (!isStarved) {
+            if (typeof (pkt as any).vomitDepositRateWatts === "number") {
+              char.vomitDepositRateWatts = Math.max(100, Math.min(20000, (pkt as any).vomitDepositRateWatts));
+            }
+            if ((pkt as any).vomitDepositTargetCapEnergy !== undefined) {
+              const cap = (pkt as any).vomitDepositTargetCapEnergy;
+              char.vomitDepositTargetCapEnergy = typeof cap === "number" && cap > 0 ? cap : null;
+            }
+            (char as any)._vomitDepositStarvedTicks = 0;
+            if (nowEatCheckMs - ((char as any)._lastPriorityVomitDepositMs ?? 0) > 150) {
+              (char as any)._serverVomitDepositActive = Boolean((pkt as any).isVomitDepositing) && holdingApprovedBarfBall;
+            }
+            char.isVomitDepositing = Boolean((char as any)._serverVomitDepositActive) && holdingApprovedBarfBall;
+          } else {
+            if ((char as any)._serverVomitDepositActive && holdingApprovedBarfBall) {
+              const depStarved = ((char as any)._vomitDepositStarvedTicks ?? 0) + 1;
+              (char as any)._vomitDepositStarvedTicks = depStarved;
+              if (depStarved <= 60) {
+                char.isVomitDepositing = true;
+              } else {
+                (char as any)._serverVomitDepositActive = false;
+                char.isVomitDepositing = false;
+              }
+            } else {
+              (char as any)._serverVomitDepositActive = false;
+              char.isVomitDepositing = false;
+            }
+          }
+        } else {
+          (char as any)._serverVomitDepositActive = false;
+          char.isVomitDepositing = false;
         }
 
         let moveX = pkt.moveX;
@@ -969,13 +1160,41 @@ export class ServerGameSimulation {
           char.heldObject.position.y = heldPos.y;
           char.heldObject.position.z = heldPos.z;
         }
-        if (!isStarved) {
-          this.applyItemUse(char, char.isUsingItem, dt);
-        }
+        this.applyItemUse(char, char.isUsingItem, dt);
       } else {
         // Neutral step for character without input packet this tick
         if ((!char.heldObject && !char.grappledTarget && !char.telekineticTarget) || !char.canConsumeHeldObject()) {
           char.isUsingItem = false;
+          (char as any)._serverEatingActive = false;
+        } else if ((char as any)._serverEatingActive) {
+          const eatStarved = ((char as any)._eatStarvedTicks ?? 0) + 1;
+          (char as any)._eatStarvedTicks = eatStarved;
+          if (eatStarved <= 120) {
+            char.isUsingItem = true;
+          } else {
+            (char as any)._serverEatingActive = false;
+            char.isUsingItem = false;
+          }
+        }
+        const activeVomitBall = char.heldObject || char.grappledTarget;
+        const holdingApprovedBarfBall = Boolean(
+          char.vomitModule?.enabled &&
+          activeVomitBall &&
+          activeVomitBall.id.startsWith("vomit_glob_") &&
+          activeVomitBall.consumableModule
+        );
+        if ((char as any)._serverVomitDepositActive && holdingApprovedBarfBall) {
+          const depStarved = ((char as any)._vomitDepositStarvedTicks ?? 0) + 1;
+          (char as any)._vomitDepositStarvedTicks = depStarved;
+          if (depStarved <= 60) {
+            char.isVomitDepositing = true;
+          } else {
+            (char as any)._serverVomitDepositActive = false;
+            char.isVomitDepositing = false;
+          }
+        } else {
+          (char as any)._serverVomitDepositActive = false;
+          char.isVomitDepositing = false;
         }
         if (char.laserModule) {
           const starved = ((char as any).laserStarvedTicks ?? 0) + 1;
@@ -984,6 +1203,7 @@ export class ServerGameSimulation {
             char.isLaserAiming = false;
             char.isLaserFiring = false;
             char.laserAimTarget = null;
+            char.laserAimDir = null;
           }
         }
         if (char.meleeModule) {
@@ -1018,6 +1238,9 @@ export class ServerGameSimulation {
           );
         } else {
           char.updateCharacter(dt, { x: 0, y: 0 }, false, null, this.arena, false, this.arena.entities, false);
+        }
+        if (char.isUsingItem && (char as any)._serverEatingActive) {
+          this.applyItemUse(char, true, dt);
         }
       }
 
@@ -1068,7 +1291,14 @@ export class ServerGameSimulation {
     // Ensure every character has its death respawn hook before any damage sources resolve
     for (const char of this.allCharacters) {
       this.ensureDeathRespawnHook(char);
+      if (char.isDying || (char as any).isAwaitingCharacterSelect) continue;
       if (char.heldObject && char.heldObject instanceof Character) {
+        if (char.heldObject.isDying || (char.heldObject as any).isAwaitingCharacterSelect) {
+          char.heldObject.isHeld = false;
+          char.heldObject.heldBy = null;
+          char.heldObject = null;
+          continue;
+        }
         const relPos = char.calculateHeldObjectPosition(this.arena);
         char.heldObject.position.x = relPos.x;
         char.heldObject.position.y = relPos.y;
@@ -1086,19 +1316,24 @@ export class ServerGameSimulation {
 
     // 4. Update all freebody objects & character-level gun cooldowns (object guns are updated inside bulletManager.update)
     for (const c of this.allCharacters) {
-      if (c.isDying) continue;
+      if (c.isDying || (c as any).isAwaitingCharacterSelect) continue;
       c.gunModule?.update(dt, Boolean(c.isUsingItem));
     }
     for (const obj of this.objects) {
       if (obj.isHeld && obj.heldBy && obj.heldBy instanceof Character) {
-        const relPos = obj.heldBy.calculateHeldObjectPosition(this.arena);
-        obj.position.x = relPos.x;
-        obj.position.y = relPos.y;
-        obj.position.z = relPos.z;
-        obj.velocity.x = obj.heldBy.velocity.x;
-        obj.velocity.y = obj.heldBy.velocity.y;
-        obj.verticalVelocity = 0;
-        continue;
+        if (obj.heldBy.isDying || (obj.heldBy as any).isAwaitingCharacterSelect) {
+          obj.isHeld = false;
+          obj.heldBy = null;
+        } else {
+          const relPos = obj.heldBy.calculateHeldObjectPosition(this.arena);
+          obj.position.x = relPos.x;
+          obj.position.y = relPos.y;
+          obj.position.z = relPos.z;
+          obj.velocity.x = obj.heldBy.velocity.x;
+          obj.velocity.y = obj.heldBy.velocity.y;
+          obj.verticalVelocity = 0;
+          continue;
+        }
       }
       obj.updatePosition(dt, this.arena);
       if (obj.healthModule && obj.healthModule.enabled && !obj.isCharacter) {
@@ -1106,20 +1341,55 @@ export class ServerGameSimulation {
       }
     }
 
+    const activeCharacters = this.allCharacters.filter(
+      (c) => !c.isDying && !(c as any).isAwaitingCharacterSelect
+    );
+
     // 4a. Step authoritative bullets (cooldown, ray-swept damage & knockback)
-    this.bulletManager.update(dt, this.arena, this.allCharacters, this.objects);
+    this.bulletManager.update(dt, this.arena, activeCharacters, this.objects);
+
+    // 4a-bis. Pre-collision continuous swept grab interception for fast-moving objects
+    if (sweptGrabSeekers.length > 0) {
+      const sweptGrabRequests: { char: Character; target: GameObject; pkt: PlayerInputPacket }[] = [];
+      for (const seeker of sweptGrabSeekers) {
+        const c = seeker.char;
+        if (c.isDying || (c as any).isAwaitingCharacterSelect) continue;
+        if (c.heldObject || c.grappledTarget || c.telekineticTarget) continue;
+        const others = [...activeCharacters.filter((other) => other !== c), ...this.objects];
+        const grabAimX = seeker.aimTarget ? seeker.aimTarget.x : c.position.x + Math.cos(c.facingAngle);
+        const grabAimY = seeker.aimTarget ? seeker.aimTarget.y : c.position.y + Math.sin(c.facingAngle);
+        const target = GrabIntentArbiter.findTarget(
+          c,
+          grabAimX,
+          grabAimY,
+          others,
+          this.arena.wallHeight
+        );
+        if (
+          target &&
+          (!target.isHeld || target.heldBy === c) &&
+          (!(target as any).grappledBy || (target as any).grappledBy === c) &&
+          (!(target as any).telekinesedBy || (target as any).telekinesedBy === c)
+        ) {
+          sweptGrabRequests.push({ char: c, target, pkt: seeker.pkt });
+        }
+      }
+      if (sweptGrabRequests.length > 0) {
+        this.arbitrateContestedGrabs(sweptGrabRequests);
+      }
+    }
 
     // 4b. Consumption for non-player characters
-    for (const char of this.allCharacters) {
+    for (const char of activeCharacters) {
       if (!inputDrivenChars.has(char)) {
         this.applyItemUse(char, char.isUsingItem, dt);
       }
     }
 
     // 4c. Process Damage Aura emitters across all entities
-    const allEntities = [...this.allCharacters, ...this.objects];
+    const allEntities = [...activeCharacters, ...this.objects];
     for (const ent of allEntities) {
-      if ((ent as any).isDying) continue;
+      if ((ent as any).isDying || (ent as any).isAwaitingCharacterSelect) continue;
       if (ent.damageAuraModule && ent.damageAuraModule.enabled) {
         ent.damageAuraModule.update(dt, ent, this.arena);
       }
@@ -1133,9 +1403,12 @@ export class ServerGameSimulation {
       this.ensureDeathRespawnHook(char);
     }
 
-    // 5. Deterministic collision resolution across all entities
+    // 5. Deterministic collision resolution across all active entities
+    const activeForCollisions = this.allCharacters.filter(
+      (c) => !c.isDying && !(c as any).isAwaitingCharacterSelect
+    );
     CollisionResolver.resolveEntityCollisions(
-      [...this.allCharacters, ...this.objects],
+      [...activeForCollisions, ...this.objects],
       this.arena,
       dt,
       null,
@@ -1191,7 +1464,7 @@ export class ServerGameSimulation {
       this.prefabManager,
       this.getActiveBulletShotEvents(),
       this.getActiveGrappleEvents(forPlayerId),
-      this.getLeaderboard(10)
+      this.getLeaderboard(10, forPlayerId)
     );
   }
 }

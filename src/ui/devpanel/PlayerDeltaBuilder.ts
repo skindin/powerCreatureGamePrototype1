@@ -81,6 +81,21 @@ export class PlayerDeltaBuilder {
         if (prop === char.telepunchModule.maxPowerProp) return "telepunchModule.maxPower";
         if (prop === char.telepunchModule.frequencyProp) return "telepunchModule.frequency";
         if (prop === char.telepunchModule.damageMultiplierProp) return "telepunchModule.damageMultiplier";
+        if (prop === char.telepunchModule.kickbackMultiplierProp) return "telepunchModule.kickbackMultiplier";
+      }
+      if (char.slamModule) {
+        if (prop === char.slamModule.maxForceProp) return "slamModule.maxForce";
+        if (prop === char.slamModule.maxPowerProp) return "slamModule.maxPower";
+        if (prop === char.slamModule.momentumScaleProp) return "slamModule.momentumScale";
+        if (prop === char.slamModule.baseRadiusProp) return "slamModule.baseRadius";
+        if (prop === char.slamModule.maxRadiusProp) return "slamModule.maxRadius";
+        if (prop === char.slamModule.radiusScaleProp) return "slamModule.radiusScale";
+        if (prop === char.slamModule.outwardKnockbackScaleProp) return "slamModule.outwardKnockbackScale";
+        if (prop === char.slamModule.upwardLaunchScaleProp) return "slamModule.upwardLaunchScale";
+        if (prop === char.slamModule.damageMultiplierProp) return "slamModule.damageMultiplier";
+        if (prop === char.slamModule.minTriggerHeightProp) return "slamModule.minTriggerHeight";
+        if (prop === char.slamModule.groundHeightToleranceProp) return "slamModule.groundHeightTolerance";
+        if (prop === char.slamModule.cooldownSecProp) return "slamModule.cooldownSec";
       }
       if (char.healthModule) {
         if (prop === char.healthModule.maxHpProp) return "healthModule.maxHp";
@@ -108,6 +123,8 @@ export class PlayerDeltaBuilder {
         if (prop === char.rollMovementModule.brakeDecelerationProp) return "rollMovementModule.brakeDeceleration";
         if (prop === char.rollMovementModule.freeRollResistanceProp) return "rollMovementModule.freeRollResistance";
         if (prop === char.rollMovementModule.brakeRollResistanceProp) return "rollMovementModule.brakeRollResistance";
+        if (prop === char.rollMovementModule.rollBounceProp) return "rollMovementModule.rollBounce";
+        if (prop === char.rollMovementModule.brakeBounceProp) return "rollMovementModule.brakeBounce";
         if (prop === char.rollMovementModule.antiDriftResistanceProp) return "rollMovementModule.antiDriftResistance";
         if (prop === char.rollMovementModule.maxRollPowerProp) return "rollMovementModule.rollPowerCapacity";
         if (prop === char.rollMovementModule.maxSprintPowerProp) return "rollMovementModule.sprintPowerCapacity";
@@ -115,6 +132,9 @@ export class PlayerDeltaBuilder {
       }
       if (char.vomitModule) {
         if (prop === char.vomitModule.energyPerGlobProp) return "vomitModule.energyPerGlob";
+        if (prop === char.vomitModule.maxBallEnergyProp) return "vomitModule.maxBallEnergy";
+        if (prop === char.vomitModule.maxBallRadiusProp) return "vomitModule.maxBallRadius";
+        if (prop === char.vomitModule.maxLaunchEnergyProp) return "vomitModule.maxLaunchEnergy";
         if (prop === char.vomitModule.minRemainingEnergyFloorProp) return "vomitModule.minRemainingEnergyFloor";
         if (prop === char.vomitModule.launchSpeedProp) return "vomitModule.launchSpeed";
         if (prop === char.vomitModule.launchVerticalSpeedProp) return "vomitModule.launchVerticalSpeed";
@@ -129,6 +149,12 @@ export class PlayerDeltaBuilder {
         if (prop === char.flightModule.maxFlightAltitudeProp) return "flightModule.maxFlightAltitude";
         if (prop === char.flightModule.groundAnchorRangeProp) return "flightModule.groundAnchorRange";
         if (prop === char.flightModule.stabilityProp) return "flightModule.stability";
+        if (prop === char.flightModule.minEnergyProp) return "flightModule.minEnergy";
+        if (prop === char.flightModule.dashHorizontalSpeedProp) return "flightModule.dashHorizontalSpeed";
+        if (prop === char.flightModule.dashUpwardSpeedProp) return "flightModule.dashUpwardSpeed";
+        if (prop === char.flightModule.dashMaxPowerProp) return "flightModule.dashMaxPower";
+        if (prop === char.flightModule.dashCooldownSecProp) return "flightModule.dashCooldownSec";
+        if (prop === char.flightModule.dashMinEnergyProp) return "flightModule.dashMinEnergy";
       }
       if (char.telekinesisModule) {
         if (prop === char.telekinesisModule.maxPowerProp) return "telekinesisModule.maxPower";
@@ -137,6 +163,7 @@ export class PlayerDeltaBuilder {
         if (prop === char.telekinesisModule.holdHoverHeightProp) return "telekinesisModule.holdHoverHeight";
         if (prop === char.telekinesisModule.groundAnchorRangeProp) return "telekinesisModule.groundAnchorRange";
         if (prop === char.telekinesisModule.stabilityProp) return "telekinesisModule.stability";
+        if (prop === char.telekinesisModule.minEnergyProp) return "telekinesisModule.minEnergy";
       }
       if (char.colliderModule && prop === char.colliderModule.radiusProp) return "colliderRadius";
       if (char.rigidbodyModule && prop === char.rigidbodyModule.massProp) return "mass";
@@ -154,10 +181,11 @@ export class PlayerDeltaBuilder {
       if (prop === owner.rollModule.bumpinessProp) return "bumpiness";
     }
     if (owner.consumableModule) {
-      if (prop === owner.consumableModule.totalEnergyJoulesProp) return "consumableModule.totalEnergyJoules";
-      if (prop === owner.consumableModule.remainingEnergyJoulesProp) return "consumableModule.remainingEnergyJoules";
-      if (prop === owner.consumableModule.consumeRateWattsProp) return "consumableModule.consumeRateWatts";
-      if (prop === owner.consumableModule.healRateProp) return "consumableModule.healRate";
+      for (const ef of owner.consumableModule.effects) {
+        if (prop === ef.totalAmountProp) return `consumableModule.effects.${ef.type}.totalAmount`;
+        if (prop === ef.remainingAmountProp) return `consumableModule.effects.${ef.type}.remainingAmount`;
+        if (prop === ef.rateProp) return `consumableModule.effects.${ef.type}.rate`;
+      }
     }
     if ((owner as any).consumeModule) {
       if (prop === (owner as any).consumeModule.consumptionSpeedMultiplierProp) return "consumeModule.consumptionSpeedMultiplier";
@@ -214,6 +242,16 @@ export class PlayerDeltaBuilder {
       if (l.includes("beam range") || l.includes("laser range")) return "laserModule.maxRange";
       if (l.includes("beam damage") || l.includes("laser damage")) return "laserModule.damageRate";
       if (l.includes("beam width") || l.includes("beam thickness") || l.includes("laser thickness")) return "laserModule.thickness";
+      if (l.includes("ground punch force")) return "slamModule.maxForce";
+      if (l.includes("max slam power")) return "slamModule.maxPower";
+      if (l.includes("momentum contribution")) return "slamModule.momentumScale";
+      if (l.includes("base radius")) return "slamModule.baseRadius";
+      if (l.includes("max radius")) return "slamModule.maxRadius";
+      if (l.includes("radius impact scaling")) return "slamModule.radiusScale";
+      if (l.includes("outward knockback scale")) return "slamModule.outwardKnockbackScale";
+      if (l.includes("upward pop scale")) return "slamModule.upwardLaunchScale";
+      if (l.includes("min fall height to arm")) return "slamModule.minTriggerHeight";
+      if (l.includes("shockwave height tolerance")) return "slamModule.groundHeightTolerance";
       if (l.includes("punch force") || l.includes("attack force")) return "meleeModule.impactForce";
       if (l.includes("attack power") || l.includes("punch power") || l.includes("melee max power")) return "meleeModule.maxPower";
       if (l.includes("punch freq") || l.includes("attack freq")) return "meleeModule.punchFrequency";
@@ -227,6 +265,7 @@ export class PlayerDeltaBuilder {
       if (l.includes("max wave power")) return "telepunchModule.maxPower";
       if (l.includes("wave frequency")) return "telepunchModule.frequency";
       if (l.includes("damage shock multiplier")) return "telepunchModule.damageMultiplier";
+      if (l.includes("kickback multiplier")) return "telepunchModule.kickbackMultiplier";
       if (l.includes("current hp") || l.includes("current health")) return "healthModule.currentHp";
       if (l.includes("max hp") || l.includes("max health")) return "healthModule.maxHp";
       if (l.includes("heal rate") || l.includes("natural heal")) return "healthModule.naturalHealRate";
@@ -240,6 +279,15 @@ export class PlayerDeltaBuilder {
       if (l.includes("max power out")) return "energyPool.maxPowerOutput";
       if (l.includes("muscle") || l.includes("metabolic eff")) return "energyPool.muscleEfficiency";
       if (l.includes("edge assist") || l.includes("hang radius")) return "wallEdgeAssistModule.hangDistance";
+      if (l.includes("min / base barf ball energy")) return "vomitModule.energyPerGlob";
+      if (l.includes("max barf ball energy")) return "vomitModule.maxBallEnergy";
+      if (l.includes("max barf ball radius")) return "vomitModule.maxBallRadius";
+      if (l.includes("max launch velocity energy")) return "vomitModule.maxLaunchEnergy";
+      if (l.includes("min remaining energy floor")) return "vomitModule.minRemainingEnergyFloor";
+      if (l.includes("recoil multiplier")) return "vomitModule.recoilMultiplier";
+      if (l.includes("cooldown (s)") && isChar && (owner as Character).vomitModule && !(owner as Character).slamModule) {
+        return "vomitModule.cooldownSeconds";
+      }
       if (l.includes("mass")) return "mass";
       if (l.includes("strength")) return "strength";
       if (l.includes("collider radius")) return "colliderRadius";
@@ -337,12 +385,14 @@ export class PlayerDeltaBuilder {
       laserMaxRange: "laserModule.maxRange",
       laserDamageRate: "laserModule.damageRate",
       laserThickness: "laserModule.thickness",
+      laserConsumesEnergy: "laserModule.consumesEnergy",
       laserAllowPartialPower: "laserModule.allowPartialPower",
       meleeImpactForce: "meleeModule.impactForce",
       meleeMaxPower: "meleeModule.maxPower",
       meleePunchFrequency: "meleeModule.punchFrequency",
       meleeReach: "meleeModule.reach",
       meleeWidth: "meleeModule.width",
+      meleeConsumesEnergy: "meleeModule.consumesEnergy",
       telepunchStartOffset: "telepunchModule.startOffset",
       telepunchMaxRange: "telepunchModule.maxRange",
       telepunchWaveSpeed: "telepunchModule.waveSpeed",
@@ -351,6 +401,22 @@ export class PlayerDeltaBuilder {
       telepunchMaxPower: "telepunchModule.maxPower",
       telepunchFrequency: "telepunchModule.frequency",
       telepunchDamageMultiplier: "telepunchModule.damageMultiplier",
+      telepunchKickbackMultiplier: "telepunchModule.kickbackMultiplier",
+      telepunchConsumesEnergy: "telepunchModule.consumesEnergy",
+      slamMaxForce: "slamModule.maxForce",
+      slamMaxPower: "slamModule.maxPower",
+      slamMomentumScale: "slamModule.momentumScale",
+      slamBaseRadius: "slamModule.baseRadius",
+      slamMaxRadius: "slamModule.maxRadius",
+      slamRadiusScale: "slamModule.radiusScale",
+      slamOutwardKnockbackScale: "slamModule.outwardKnockbackScale",
+      slamUpwardLaunchScale: "slamModule.upwardLaunchScale",
+      slamDamageMultiplier: "slamModule.damageMultiplier",
+      slamMinTriggerHeight: "slamModule.minTriggerHeight",
+      slamGroundHeightTolerance: "slamModule.groundHeightTolerance",
+      slamCooldownSec: "slamModule.cooldownSec",
+      slamConsumesEnergy: "slamModule.consumesEnergy",
+      slamAllowPartialPower: "slamModule.allowPartialPower",
       consumptionSpeedMultiplier: "consumeModule.consumptionSpeedMultiplier",
       "Consumption Speed Multiplier (x)": "consumeModule.consumptionSpeedMultiplier",
       "Consumption Speed Multiplier": "consumeModule.consumptionSpeedMultiplier",
@@ -378,6 +444,23 @@ export class PlayerDeltaBuilder {
       "Edge Assist Radius (u)": "wallEdgeAssistModule.hangDistance",
       "rollMovementModule.rollConsumesEnergy": "rollMovementModule.consumesEnergy",
       "rollMovementModule.rollAllowPartialPower": "rollMovementModule.allowPartialPower",
+      vomitEnergyPerGlob: "vomitModule.energyPerGlob",
+      "Min / Base Barf Ball Energy (J)": "vomitModule.energyPerGlob",
+      vomitMaxBallEnergy: "vomitModule.maxBallEnergy",
+      "Max Barf Ball Energy Cap (J)": "vomitModule.maxBallEnergy",
+      vomitMaxBallRadius: "vomitModule.maxBallRadius",
+      "Max Barf Ball Radius (u)": "vomitModule.maxBallRadius",
+      vomitMaxLaunchEnergy: "vomitModule.maxLaunchEnergy",
+      "Max Launch Velocity Energy Cap (J)": "vomitModule.maxLaunchEnergy",
+      vomitLaunchConsumesEnergy: "vomitModule.launchConsumesEnergy",
+      vomitMinRemainingEnergyFloor: "vomitModule.minRemainingEnergyFloor",
+      "Min Remaining Energy Floor (J)": "vomitModule.minRemainingEnergyFloor",
+      vomitLaunchSpeed: "vomitModule.launchSpeed",
+      vomitLaunchVerticalSpeed: "vomitModule.launchVerticalSpeed",
+      vomitCooldownSeconds: "vomitModule.cooldownSeconds",
+      "Cooldown (s)": "vomitModule.cooldownSeconds",
+      vomitRecoilMultiplier: "vomitModule.recoilMultiplier",
+      "Recoil Multiplier (×)": "vomitModule.recoilMultiplier",
     };
 
     if (aliasMap[norm]) {

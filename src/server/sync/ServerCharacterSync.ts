@@ -116,7 +116,14 @@ export class ServerCharacterSync {
       if (clientChar.tkIsGroundedHold !== undefined) {
         sChar.telekinesisModule.isGroundedHold = Boolean(clientChar.tkIsGroundedHold);
       }
-      if (clientChar.tkTargetHoldZ !== undefined && clientChar.tkTargetHoldZ !== null) {
+      if (clientChar.tkIsMovementDisabled !== undefined) {
+        sChar.telekinesisModule.isMovementDisabled = Boolean(clientChar.tkIsMovementDisabled);
+        if (sChar.telekinesisModule.isMovementDisabled) {
+          sChar.telekinesisModule.targetHoldZ = null;
+          sChar.isTelekineticElevationControl = false;
+        }
+      }
+      if (clientChar.tkTargetHoldZ !== undefined && clientChar.tkTargetHoldZ !== null && !sChar.telekinesisModule.isMovementDisabled) {
         sChar.telekinesisModule.targetHoldZ = clientChar.tkTargetHoldZ;
       }
     }
@@ -143,24 +150,56 @@ export class ServerCharacterSync {
     const isClientMoving = Math.hypot(clientChar.vx, clientChar.vy) > 0.1;
 
     // If telekinetically levitated by another character on the server, let caster's TK actuation + victim's live input solve in one shared tick
-    const serverTkCaster =
+    const rawServerTkCaster =
       ((sChar as any).telekinesedBy instanceof Character ? ((sChar as any).telekinesedBy as Character) : null) ||
       sim.allCharacters.find((other) => other !== sChar && other.telekineticTarget === sChar) ||
       null;
+    const serverTkCaster =
+      rawServerTkCaster && !rawServerTkCaster.telekinesisModule?.isMovementSuppressed(rawServerTkCaster)
+        ? rawServerTkCaster
+        : null;
     const serverGrappler =
       ((sChar as any).grappledBy instanceof Character ? ((sChar as any).grappledBy as Character) : null) ||
       sim.allCharacters.find((other) => other !== sChar && other.grappledTarget === sChar) ||
       null;
     const isGrapplingCharacter = Boolean(sChar.grappledTarget instanceof Character);
-    const isTelekinesingCharacter = Boolean(sChar.telekineticTarget instanceof Character);
+    const isTelekinesingCharacter = Boolean(
+      sChar.telekineticTarget instanceof Character &&
+      !sChar.telekinesisModule?.isMovementSuppressed(sChar)
+    );
+
+    const syncClientExhaustion = () => {
+      if (clientChar.isExhausted === undefined) return;
+      const prevClientExhausted = Boolean((sChar as any)._prevClientExhausted);
+      const nextClientExhausted = Boolean(clientChar.isExhausted);
+      (sChar as any)._prevClientExhausted = nextClientExhausted;
+      if (
+        nextClientExhausted &&
+        !prevClientExhausted &&
+        sChar.energyPool?.enabled &&
+        !sChar.energyPool.infiniteEnergy &&
+        !sChar.energyPool.isExhausted
+      ) {
+        const maxS = sChar.energyPool.getMaxStamina(sChar.properties);
+        const curS = sChar.energyPool.getCurrentStamina(sChar.properties);
+        if (curS < maxS * Math.max(0.25, sChar.energyPool.recoveryThresholdRatio * 1.25)) {
+          sChar.energyPool.setCurrentStamina(0, sChar.properties);
+        }
+      }
+    };
 
     const syncCoupledMetadata = () => {
       if (clientChar.facingAngle !== undefined) {
         sChar.facingAngle = clientChar.facingAngle;
       }
-      if (clientChar.isUsingItem !== undefined) {
+      if (
+        clientChar.isUsingItem !== undefined &&
+        !(sChar as any)._serverEatingActive &&
+        performance.now() - ((sChar as any)._lastPriorityEatMs ?? 0) > 200
+      ) {
         sChar.isUsingItem = Boolean(clientChar.isUsingItem);
       }
+      syncClientExhaustion();
       if (clientChar.locomotionMode !== undefined) {
         sChar.locomotionMode = clientChar.locomotionMode;
       }
@@ -201,6 +240,12 @@ export class ServerCharacterSync {
       sChar.lastCollisionTime > 0 &&
       (now - sChar.lastCollisionTime < impactWindowMs)
     );
+    const hasRecentServerDash =
+      ((sChar as any)._lastServerDashTime ?? 0) > 0 &&
+      now - ((sChar as any)._lastServerDashTime ?? 0) < 220;
+    const hasRecentDashReject =
+      ((sChar as any)._lastServerDashRejectTime ?? 0) > 0 &&
+      now - ((sChar as any)._lastServerDashRejectTime ?? 0) < 350;
 
     const prevX = sChar.position.x;
     const prevY = sChar.position.y;
@@ -209,7 +254,11 @@ export class ServerCharacterSync {
     const prevVy = sChar.velocity.y;
 
     // 1. Synchronize Linear and Vertical Velocity
-    if (hasRecentImpact) {
+    if (hasRecentDashReject) {
+      // Server rejected an unauthorized/unaffordable self-throw dash: keep authoritative server velocities
+    } else if (hasRecentServerDash && Math.hypot(clientChar.vx, clientChar.vy) < Math.hypot(sChar.velocity.x, sChar.velocity.y) - 4.0) {
+      // Protect freshly executed authoritative server self-throw velocity from stale pre-dash client packets
+    } else if (hasRecentImpact) {
       // Character has an active collision impulse on the server (e.g. was pushed or hit by thrown object).
       // Blend voluntary client velocity with impulse velocity instead of wiping out the impulse!
       if (isClientMoving) {
@@ -225,7 +274,7 @@ export class ServerCharacterSync {
       sChar.velocity.y = clientChar.vy;
     }
 
-    if (sChar.hasVerticalVelocity && clientChar.vz !== undefined) {
+    if (sChar.hasVerticalVelocity && clientChar.vz !== undefined && !hasRecentDashReject) {
       const surfaceZ = sChar.supportingSurfaceHeight ?? 0;
       const isServerGrounded = sChar.isRestingOnSurface ||
         (Math.abs(sChar.position.z - surfaceZ) <= 0.08 && Math.abs(sChar.verticalVelocity) <= 0.8);
@@ -246,7 +295,9 @@ export class ServerCharacterSync {
         sChar.jump(sim.arena, moveInput);
       }
 
-      if (!hasRecentImpact || clientChar.vz > sChar.verticalVelocity) {
+      if (hasRecentServerDash && clientChar.vz < sChar.verticalVelocity - 3.0) {
+        // Keep authoritative server upward launch velocity against stale pre-dash client packets
+      } else if (!hasRecentImpact || clientChar.vz > sChar.verticalVelocity) {
         sChar.verticalVelocity = clientChar.vz;
       }
     }
@@ -257,7 +308,9 @@ export class ServerCharacterSync {
     const dist = Math.hypot(dx, dy);
     const isHardSnap = dist > 3.5 || (dist > 2.5 && !serverGrappler);
 
-    if (isHardSnap) {
+    if (hasRecentDashReject) {
+      // Hold authoritative server coordinates while client reconciles back from a rejected dash
+    } else if (isHardSnap) {
       // Large difference (teleport or initial join): snap
       sChar.position.x = clientChar.x;
       sChar.position.y = clientChar.y;
@@ -335,9 +388,14 @@ export class ServerCharacterSync {
     if (clientChar.facingAngle !== undefined) {
       sChar.facingAngle = clientChar.facingAngle;
     }
-    if (clientChar.isUsingItem !== undefined) {
+    if (
+      clientChar.isUsingItem !== undefined &&
+      !(sChar as any)._serverEatingActive &&
+      now - ((sChar as any)._lastPriorityEatMs ?? 0) > 200
+    ) {
       sChar.isUsingItem = Boolean(clientChar.isUsingItem);
     }
+    syncClientExhaustion();
     if (clientChar.locomotionMode !== undefined) {
       sChar.locomotionMode = clientChar.locomotionMode;
     }
@@ -413,6 +471,20 @@ export class ServerCharacterSync {
         }
       }
     } else if (sChar.heldObject && clientChar.isHolding === false) {
+      const heldObj = sChar.heldObject;
+      const clientGrappledId = clientChar.grappledTargetId;
+      if (
+        clientGrappledId &&
+        sChar.grappleModule?.enabled &&
+        (heldObj.id === clientGrappledId ||
+          (heldObj as any).playerId === clientGrappledId ||
+          (heldObj as any).serverCharId === clientGrappledId)
+      ) {
+        sChar.transitionHeldToGrapple(sim.arena);
+        sim.syncGrappleTransitions();
+        return;
+      }
+
       // Dual Authority Channel Guard:
       // 1) Never allow raw telemetry to unhold/drop an object if a throw packet is queued or just executed.
       // 2) Never allow in-flight pre-ACK telemetry (sent before the client received grab_result) to drop
@@ -423,7 +495,12 @@ export class ServerCharacterSync {
       const timeSincePickup = now - ((sChar as any)._lastServerPickupTime ?? 0);
       const awaitingClientHoldConfirm =
         !(sChar as any)._serverPickupConfirmedByClient && timeSincePickup < 1500;
-      if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500) {
+      const isActivelyDepositingVomit = Boolean(
+        (sChar.isVomitDepositing || (sChar as any)._serverVomitDepositActive) &&
+        sChar.heldObject &&
+        sChar.heldObject.id.startsWith("vomit_glob_")
+      );
+      if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500 || isActivelyDepositingVomit) {
         return;
       }
 

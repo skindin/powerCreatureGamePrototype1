@@ -1,6 +1,89 @@
 import type { Arena } from "../../engine/Arena.js";
 import type { Vector2D } from "../../engine/GameObject.js";
 import type { CanvasViewport } from "../../ui/InputManager.js";
+import type { Character } from "../../character/Character.js";
+import type { RawVectorPreset, RawVectorClampSource } from "./ControlSchemaTypes.js";
+
+/**
+ * Resolves the effective max reach/clamp distance for a RawVectorPreset,
+ * supporting fixed literal radii as well as dynamic character capability reaches
+ * or named entity properties in `char.properties`.
+ */
+export function resolveRawVectorPresetMaxDistance(
+  preset: RawVectorPreset | undefined | null,
+  char: Character | null | undefined
+): number {
+  if (!preset || !(preset.clampMaxDistance || preset.mappingMode === "circle")) {
+    return 0;
+  }
+  const fallback =
+    typeof preset.maxDistance === "number" && Number.isFinite(preset.maxDistance) && preset.maxDistance > 0
+      ? preset.maxDistance
+      : 0;
+  const source: RawVectorClampSource = preset.maxDistanceSource ?? "fixed";
+  const mult =
+    typeof preset.maxDistanceMultiplier === "number" && Number.isFinite(preset.maxDistanceMultiplier) && preset.maxDistanceMultiplier > 0
+      ? preset.maxDistanceMultiplier
+      : 1.0;
+
+  if (source === "fixed" || !char) {
+    return fallback;
+  }
+
+  let baseVal = 0;
+  switch (source) {
+    case "grabReach": {
+      const pickupReach = char.pickupModule?.enabled
+        ? char.pickupModule.pickupReachProp.get(char.properties)
+        : 0;
+      const grappleReach = char.grappleModule?.enabled
+        ? char.grappleModule.grappleReachProp.get(char.properties)
+        : 0;
+      const tkReach = char.telekinesisModule?.enabled
+        ? char.telekinesisModule.getTelekinesisReach(char.properties)
+        : 0;
+      baseVal = Math.max(pickupReach, grappleReach, tkReach);
+      break;
+    }
+    case "pickupReach":
+      baseVal = char.pickupModule?.enabled
+        ? char.pickupModule.pickupReachProp.get(char.properties)
+        : 0;
+      break;
+    case "grappleReach":
+      baseVal = char.grappleModule?.enabled
+        ? char.grappleModule.grappleReachProp.get(char.properties)
+        : 0;
+      break;
+    case "telekinesisReach":
+      baseVal = char.telekinesisModule?.enabled
+        ? char.telekinesisModule.getTelekinesisReach(char.properties)
+        : 0;
+      break;
+    case "meleeReach":
+      baseVal = char.meleeModule?.enabled
+        ? char.meleeModule.reachProp.get(char.properties)
+        : 0;
+      break;
+    case "telepunchRange":
+      baseVal = char.telepunchModule?.enabled
+        ? char.telepunchModule.maxRangeProp.get(char.properties)
+        : 0;
+      break;
+    case "property": {
+      const key = (preset.maxDistancePropertyKey ?? "").trim();
+      if (key && char.properties && char.properties.has(key)) {
+        baseVal = char.properties.get(key) ?? 0;
+      }
+      break;
+    }
+  }
+
+  if (Number.isFinite(baseVal) && baseVal > 0) {
+    return Math.max(0.25, baseVal * mult);
+  }
+  return fallback;
+}
 
 export interface RawStickViewportProjection {
   x: number;
@@ -19,18 +102,20 @@ export interface RawStickProjectionOptions {
   maxDistance?: number;   // > 0 clamps reach from origin to min(viewportEdgeDist, maxDistance) so 0..100% stick maps smoothly with no wasted area
   minDistance?: number;   // >= 0 minimum reach when deflected (default 0)
   responseCurve?: number; // exponent (default 1.0)
+  originZOffset?: number; // visual altitude Y offset (z * hoverScale) shifting physical arena Y bounds to the elevated plane
 }
 
 function getClampedViewportBounds(
   vp: CanvasViewport | null | undefined,
   arena: Arena | null | undefined,
-  marginPx: number = 10
+  marginPx: number = 10,
+  originZOffset: number = 0
 ): { minX: number; maxX: number; minY: number; maxY: number } {
   const arenaMargin = marginPx > 0 ? 0.1 : 0;
   let minX = arenaMargin;
   let maxX = Math.max(minX, (arena ? arena.width : 1e6) - arenaMargin);
-  let minY = arenaMargin;
-  let maxY = Math.max(minY, (arena ? arena.height : 1e6) - arenaMargin);
+  let minY = arenaMargin - originZOffset;
+  let maxY = Math.max(minY, (arena ? arena.height : 1e6) - arenaMargin - originZOffset);
 
   if (vp && vp.scale > 0.0001 && vp.width > 0 && vp.height > 0) {
     const insetX = Math.min(marginPx, vp.width * 0.25) / vp.scale;
@@ -100,7 +185,7 @@ export function projectStickToViewportEdge(
   const minDistance = opts.minDistance ?? 0;
   const responseCurve = opts.responseCurve ?? 1.0;
 
-  const bounds = getClampedViewportBounds(vp, arena, marginPx);
+  const bounds = getClampedViewportBounds(vp, arena, marginPx, opts.originZOffset ?? 0);
   const ox = Math.max(bounds.minX, Math.min(bounds.maxX, origin.x));
   const oy = Math.max(bounds.minY, Math.min(bounds.maxY, origin.y));
 
