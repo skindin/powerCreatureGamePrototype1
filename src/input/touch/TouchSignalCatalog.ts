@@ -493,7 +493,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         snapBackOnRelease: true,
         centerDeadzone: 0.28,
         tapMaxMs: 220,
-        holdMinMs: 220,
+        holdMinMs: 0,
         enableDragCancel: true,
         showCharacterRing: true,
         rings: [
@@ -534,7 +534,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         snapBackOnRelease: true,
         centerDeadzone: 0.25,
         tapMaxMs: 220,
-        holdMinMs: 180,
+        holdMinMs: 0,
         enableDragCancel: true,
         showCharacterRing: true,
         rings: [
@@ -713,15 +713,15 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         name: "Item Interaction",
         enabled: true,
         pickup: {
-          code: "Touch:grab_stick:centerHold",
-          requireCleanPress: false,
+          code: null,
+          requireCleanPress: true,
         },
         drop: {
           code: "Touch:throw_stick:tap",
           requireCleanPress: true,
         },
         swap: {
-          code: "Touch:grab_stick:tapOrDragRelease",
+          code: "Touch:grab_stick:tapOrHoldOrDragRelease",
           requireCleanPress: true,
         },
         fireWeapon: {
