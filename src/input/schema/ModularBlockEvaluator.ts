@@ -1158,9 +1158,9 @@ export class ModularBlockEvaluator {
         const freezeVisualPos = { x: char.telekineticTarget.position.x, y: char.telekineticTarget.position.y };
         initTkScreenAnchor(freezeCenter);
         char.isTelekineticObjectControl = true;
-        if (!execCtx.gamepadStates) {
+        if (!execCtx.gamepadStates && !execCtx.touchStates) {
           input.beginTelekineticObjectControl(freezeVisualPos);
-        } else {
+        } else if (execCtx.gamepadStates) {
           const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
           if (slot) {
             slot.aimPos = { x: freezeCenter.x, y: freezeCenter.y };
@@ -1193,7 +1193,7 @@ export class ModularBlockEvaluator {
       } else {
         // Keep the telekinetic hold target locked to the same spot on screen / relative to the camera even as the player moves
         const synced = syncTkScreenAnchor(char.telekineticTarget.position);
-        if (!execCtx.gamepadStates && (Math.abs(synced.dx) > 1e-9 || Math.abs(synced.dy) > 1e-9)) {
+        if (!execCtx.gamepadStates && !execCtx.touchStates && (Math.abs(synced.dx) > 1e-9 || Math.abs(synced.dy) > 1e-9)) {
           input.actualMousePos.x += synced.dx;
           input.actualMousePos.y += synced.dy;
           input.clampWorldPosToView(input.actualMousePos, activeCursorVp, 10, execCtx.arena);
@@ -1885,7 +1885,7 @@ export class ModularBlockEvaluator {
         }
       };
 
-      if (!execCtx.gamepadStates) {
+      if (!execCtx.gamepadStates && !execCtx.touchStates) {
         activeRawDragThisFrame = true;
         ModularBlockEvaluator.activeRawDragBlockId = tkControlBlock?.id || "block-kestrel-tk";
         input.beginRawDrag((_dx, dy) => {
@@ -1897,7 +1897,7 @@ export class ModularBlockEvaluator {
           const dzPerPx = 1.0 / (ppu * hoverScale);
           applyElevationDelta(mod, tkObj, -dy * dzPerPx);
         });
-      } else if (tkMod) {
+      } else if (execCtx.gamepadStates && tkMod) {
         const gpRightStick = (execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick");
         const ry = gpRightStick?.y ?? 0;
         if (Math.abs(ry) > 0.12) {
@@ -2710,7 +2710,7 @@ export class ModularBlockEvaluator {
           slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
         }
       }
-    } else if (!execCtx.gamepadStates) {
+    } else if (!execCtx.gamepadStates && !execCtx.touchStates) {
       if (cursorControlBlock) {
         let actMode = cursorControlBlock.activationMode ?? "always";
         const cursorToggleSlot = cursorControlBlock.activationTrigger;
@@ -5892,7 +5892,7 @@ export class ModularBlockEvaluator {
 
               if (b.arcModulation && b.arcModulation.source !== "none" && isVomitAiming) {
                 const isMouseDelta = b.arcModulation.source === "mouseDeltaY";
-                if (isMouseDelta && b.arcModulation.autoCursorLock) {
+                if (!execCtx.gamepadStates && !execCtx.touchStates && isMouseDelta && b.arcModulation.autoCursorLock) {
                   activeRawDragThisFrame = true;
                   if (!input.isRawDragging) {
                     ModularBlockEvaluator.activeRawDragBlockId = b.id;
@@ -7148,7 +7148,7 @@ export class ModularBlockEvaluator {
               // Arc Height Modulation
               if (b.arcModulation && b.arcModulation.source !== "none" && isAimingTrajectory) {
                 const isMouseDelta = b.arcModulation.source === "mouseDeltaY";
-                if (isMouseDelta && b.arcModulation.autoCursorLock) {
+                if (!execCtx.gamepadStates && !execCtx.touchStates && isMouseDelta && b.arcModulation.autoCursorLock) {
                   activeRawDragThisFrame = true;
                   if (!input.isRawDragging) {
                     ModularBlockEvaluator.activeRawDragBlockId = b.id;

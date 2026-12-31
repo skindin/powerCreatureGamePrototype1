@@ -323,6 +323,13 @@ export class InputManager {
 
   public requestPointerLock(): void {
     if (typeof document === "undefined" || !this.canvas) return;
+    if (
+      this.activeInputDevice !== "keyboard" ||
+      this.isDevMobilePreview ||
+      (this.isTouchPrimarySession && !this.isKeyboardActive)
+    ) {
+      return;
+    }
     try {
       const p = (this.canvas as any).requestPointerLock?.();
       if (p && typeof p.catch === "function") {
@@ -355,6 +362,11 @@ export class InputManager {
     this.isGamepadAiming = false;
     this.isGamepadAimActive = false;
     this.isKeyboardActive = false;
+    this.isRawDragging = false;
+    this.telekineticVirtualMouseActive = false;
+    this.keyboardPlayerCursorVirtualActive = false;
+    this.wantsKeyboardPlayerCursorLock = false;
+    this.exitPointerLock();
     this.lastAuthenticTouchTime = performance.now();
   }
   public gamepadAimPos: Vector2D = { x: 0, y: 0 };
