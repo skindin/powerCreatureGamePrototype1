@@ -1188,14 +1188,55 @@ export class TouchControlsOverlay {
           const halfSpanPx = Math.max(38, radiusPx * Math.max(1.1, trackMult - 1.0) * 0.92);
           const trackLenPx = diam + halfSpanPx * 2 + 10;
           const curNotch = Math.max(0, Math.min(notchCount - 1, st?.switchNotch ?? 0));
+          const showTrack =
+            widget.switchAppearance === "full" ||
+            curNotch > 0 ||
+            Boolean(isTouching && st?.switchDragActive);
+          const defaultColors = ["#94a3b8", "#38bdf8", "#f59e0b"];
+          const defaultIcons = ["⏸", "🌀", "⚡"];
+
+          if (!showTrack) {
+            const isInstantBaseHold = isTouching;
+            const btnColor = widget.switchNotchColors?.[1] || color;
+            const btnIcon = widget.switchNotchIcons?.[1] || defaultIcons[1] || icon;
+            nodes.root.style.display = "block";
+            nodes.root.style.left = `${homePxX}px`;
+            nodes.root.style.top = `${homePxY}px`;
+            nodes.root.style.width = `${diam}px`;
+            nodes.root.style.height = `${diam}px`;
+            nodes.root.style.borderRadius = "999px";
+            nodes.root.style.background = "transparent";
+            if (nodes.base) nodes.base.style.display = "none";
+            if (nodes.handle) {
+              nodes.handle.style.display = "flex";
+              nodes.handle.style.left = `${homePxX}px`;
+              nodes.handle.style.top = `${homePxY}px`;
+              nodes.handle.style.width = `${diam}px`;
+              nodes.handle.style.height = `${diam}px`;
+              const scaleVal = isInstantBaseHold ? 0.92 : 1;
+              nodes.handle.style.transform = `translate(-50%, -50%) scale(${scaleVal})`;
+              nodes.handle.style.border = `2px solid ${isInstantBaseHold ? "#ffffff" : btnColor}`;
+              nodes.handle.style.background = isInstantBaseHold
+                ? `${btnColor}99`
+                : "rgba(15, 23, 42, 0.55)";
+              nodes.handle.style.boxShadow = isInstantBaseHold
+                ? `0 0 12px ${btnColor}88, inset 0 2px 6px rgba(0,0,0,0.45)`
+                : "0 4px 14px rgba(0,0,0,0.42)";
+              nodes.handle.style.opacity = isInstantBaseHold ? "0.98" : "0.72";
+            }
+            if (nodes.handleIcon) {
+              nodes.handleIcon.textContent = btnIcon;
+              nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.44)}px`;
+            }
+            continue;
+          }
+
           const visNotch = isTouching && st ? st.switchVisualNotch : curNotch;
           const frac = visNotch / (notchCount - 1);
           const offsetPx = isHorizontal ? (2 * frac - 1) * halfSpanPx : (1 - 2 * frac) * halfSpanPx;
           const offsetX = isHorizontal ? offsetPx : 0;
           const offsetY = isHorizontal ? 0 : offsetPx;
 
-          const defaultColors = ["#94a3b8", "#38bdf8", "#f59e0b"];
-          const defaultIcons = ["⏸", "🌀", "⚡"];
           const notchColor = widget.switchNotchColors?.[curNotch] || defaultColors[curNotch] || color;
           const notchIcon = widget.switchNotchIcons?.[curNotch] || defaultIcons[curNotch] || icon;
           const isActive = curNotch > 0;

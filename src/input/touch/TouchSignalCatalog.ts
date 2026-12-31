@@ -812,7 +812,7 @@ export function createDefaultSpeedBallTouchConfig(): TouchConfig {
     holdMinMs: 220,
     switchAxis: "vertical",
     switchTrackLength: 2.5,
-    switchAppearance: "full",
+    switchAppearance: "handleOnlyUntilDragged",
     switchSlideMode: "directional",
     switchNotches: 3,
     switchNotchIcons: ["⏸", "🌀", "⚡"],

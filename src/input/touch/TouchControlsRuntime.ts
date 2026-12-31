@@ -808,7 +808,13 @@ export class TouchControlsRuntime {
     st.ringVectors.clear();
     if (kind === "switch") {
       if ((widget.switchNotches ?? 2) >= 3) {
-        st.switchDragActive = true;
+        const startInButtonMode = widget.switchAppearance !== "full" && st.switchNotch === 0;
+        if (startInButtonMode) {
+          st.switchDragActive = false;
+          st.switchVisualNotch = 1;
+        } else {
+          st.switchDragActive = true;
+        }
       } else {
         st.switchOnAtTouchStart = st.switchOn;
         st.switchDragActive = false;
@@ -888,8 +894,14 @@ export class TouchControlsRuntime {
         }
       } else if (kind === "switch") {
         if ((widget?.switchNotches ?? 2) >= 3) {
-          st.switchVisualNotch = st.switchNotch;
-          st.switchOn = st.switchNotch > 0;
+          if (!st.switchDragActive) {
+            st.switchNotch = 0;
+            st.switchVisualNotch = 0;
+            st.switchOn = false;
+          } else {
+            st.switchVisualNotch = st.switchNotch;
+            st.switchOn = st.switchNotch > 0;
+          }
         } else if (!st.switchDragActive && heldMs < tapMaxMs) {
           this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
           if (st.switchOnAtTouchStart) {
@@ -1536,6 +1548,19 @@ export class TouchControlsRuntime {
 
       if (notchCount >= 3) {
         const radiusPx = Math.max(20, (widget.scale ?? 0.068) * containerH);
+        if (!st.switchDragActive) {
+          const axisDelta = isHorizontal ? localX - st.startPxX : localY - st.startPxY;
+          const dragStartPx = Math.max(10, radiusPx * 0.28);
+          if (Math.abs(axisDelta) >= dragStartPx) {
+            st.switchDragActive = true;
+            st.switchNotch = 1;
+            st.switchOn = true;
+          } else {
+            st.thumbPxX = st.basePxX;
+            st.thumbPxY = st.basePxY;
+            return;
+          }
+        }
         const trackMult = widget.switchTrackLength ?? 2.5;
         const halfSpanPx = Math.max(38, radiusPx * Math.max(1.1, trackMult - 1.0) * 0.92);
         const rawFrac = isHorizontal
@@ -1906,19 +1931,35 @@ export class TouchControlsRuntime {
       } else if (kind === "switch") {
         const notchCount = Math.max(2, Math.round(w.switchNotches ?? 2));
         if (notchCount >= 3) {
-          const curNotch = Math.max(0, Math.min(notchCount - 1, st.switchNotch));
-          if (st.touching) {
+          const isInstantButtonHold =
+            w.switchAppearance !== "full" &&
+            st.touching &&
+            !st.switchDragActive &&
+            st.switchNotch === 0;
+          if (isInstantButtonHold) {
             this.activeCodes.add(`Touch:${w.id}:touch`);
             this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
-          }
-          this.activeCodes.add(`Touch:${w.id}:notch:${curNotch}`);
-          this.analogValues.set(`Touch:${w.id}:notch:${curNotch}`, 1.0);
-          if (curNotch > 0) {
-            const level = curNotch / (notchCount - 1);
+            this.activeCodes.add(`Touch:${w.id}:notch:1`);
+            this.analogValues.set(`Touch:${w.id}:notch:1`, 1.0);
             this.activeCodes.add(`Touch:${w.id}:switchOn`);
-            this.analogValues.set(`Touch:${w.id}:switchOn`, level);
+            this.analogValues.set(`Touch:${w.id}:switchOn`, 0.5);
             this.activeCodes.add(`Touch:${w.id}:press`);
-            this.analogValues.set(`Touch:${w.id}:press`, level);
+            this.analogValues.set(`Touch:${w.id}:press`, 0.5);
+          } else {
+            const curNotch = Math.max(0, Math.min(notchCount - 1, st.switchNotch));
+            if (st.touching) {
+              this.activeCodes.add(`Touch:${w.id}:touch`);
+              this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
+            }
+            this.activeCodes.add(`Touch:${w.id}:notch:${curNotch}`);
+            this.analogValues.set(`Touch:${w.id}:notch:${curNotch}`, 1.0);
+            if (curNotch > 0) {
+              const level = curNotch / (notchCount - 1);
+              this.activeCodes.add(`Touch:${w.id}:switchOn`);
+              this.analogValues.set(`Touch:${w.id}:switchOn`, level);
+              this.activeCodes.add(`Touch:${w.id}:press`);
+              this.analogValues.set(`Touch:${w.id}:press`, level);
+            }
           }
         } else {
           if (st.touching) {
