@@ -36,6 +36,7 @@ import type { InputManager } from "../../ui/InputManager.js";
 import { InputPressTokenManager } from "./InputPressTokenManager.js";
 import type { PlayerInputPacket } from "../../engine/physics/StateHistoryBuffer.js";
 import { ThrowCapability } from "../../character/capabilities/ThrowCapability.js";
+import { ConsumeModule } from "../../character/ConsumeModule.js";
 import { VomitCapability } from "../../character/capabilities/VomitCapability.js";
 import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
@@ -3224,7 +3225,7 @@ export class ModularBlockEvaluator {
       }
       return ent.id ?? null;
     };
-    const grabTargetObjectId = getNetEntityId(execCtx.targetInReach);
+    let grabTargetObjectId = getNetEntityId(execCtx.targetInReach);
 
     // Shared directional key evaluator (WASD / D-Pad) for locomotion and flight blocks
     const evalDirectionalMoveKeys = (
@@ -7329,13 +7330,19 @@ export class ModularBlockEvaluator {
             b.consume?.code ? b.consume : b.pickupAndConsume;
           const consumeCodePre = effectiveConsumeSlotPre?.code ?? null;
           const allowPickupWhenEmptyPre = b.pickupAndConsumeWhenEmpty !== false;
-          const targetInReachPre = execCtx.targetInReach;
+          const targetInReachPre =
+            execCtx.consumeTargetInReach !== undefined
+              ? execCtx.consumeTargetInReach
+              : (execCtx.targetInReach && ConsumeModule.needsConsumable(char, execCtx.targetInReach)
+                  ? execCtx.targetInReach
+                  : null);
           const isTargetEdibleForCharPre = Boolean(
             targetInReachPre &&
             char.consumeModule &&
             char.consumeModule.enabled &&
             (char.consumeModule.canConsume(targetInReachPre) ||
-              (targetInReachPre.consumableModule && targetInReachPre.consumableModule.enabled))
+              (targetInReachPre.consumableModule && targetInReachPre.consumableModule.enabled)) &&
+            ConsumeModule.needsConsumable(char, targetInReachPre)
           );
 
           // Pickup (if bound to the same button as Eat and empty-hand grab-to-eat is enabled on an edible target, defer to Eat below)
@@ -7673,7 +7680,8 @@ export class ModularBlockEvaluator {
           const isConsumeJustReleased = !isConsumeActive && wasConsumeActive;
 
           const triggerEatGrab = (isHoldChain: boolean): boolean => {
-            if (!grabTargetObjectId || !isTargetEdibleForChar || !targetInReach) return false;
+            const eatTargetId = getNetEntityId(targetInReach);
+            if (!eatTargetId || !isTargetEdibleForChar || !targetInReach || !ConsumeModule.needsConsumable(char, targetInReach)) return false;
             const canEmptyGrab =
               isHandEmptyForEatGrab &&
               (isHoldChain
@@ -7682,7 +7690,7 @@ export class ModularBlockEvaluator {
             const canSwapGrab = canSwapNonFoodForEatGrab;
             if (!canEmptyGrab && !canSwapGrab) return false;
 
-            const targetNetId = getNetEntityId(targetInReach) || targetInReach.id;
+            const targetNetId = eatTargetId;
             const pendingSentAt = Number((char as any)._consumePendingGrabSentAt ?? 0);
             if (
               (char as any)._pendingConsumeAfterGrab &&
@@ -7692,6 +7700,7 @@ export class ModularBlockEvaluator {
               return false;
             }
 
+            grabTargetObjectId = eatTargetId;
             if (canSwapGrab) {
               isSwap = true;
               (char as any)._isConsumeToggledOn = false;

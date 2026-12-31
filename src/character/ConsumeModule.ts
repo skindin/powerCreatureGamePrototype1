@@ -84,6 +84,56 @@ export class ConsumeModule {
   }
 
   /**
+   * Checks whether the consumer actually needs any active effect on this consumable
+   * (e.g., returns false for a med pack at full HP or energy-only food at full energy).
+   */
+  public static needsConsumable(
+    consumer: Character,
+    obj: GameObject | null | undefined
+  ): boolean {
+    if (!obj) return false;
+    const cm = obj.consumableModule;
+    if (!cm || !cm.enabled || cm.isConsumed) return false;
+    const activeEffects = cm.getEnabledEffects();
+    if (activeEffects.length === 0) return false;
+
+    const pool = consumer.energyPool;
+    const hm = consumer.healthModule;
+    for (const ef of activeEffects) {
+      if (!cm.unlimited && ef.getRemainingAmount(obj.properties, false) <= 0.001) {
+        continue;
+      }
+      if (ef.type === "energy") {
+        if (
+          pool &&
+          pool.enabled &&
+          !pool.infiniteEnergy &&
+          pool.getCurrentEnergy(consumer.properties) < pool.getMaxEnergy(consumer.properties) - 0.5
+        ) {
+          return true;
+        }
+      } else if (ef.type === "health") {
+        if (
+          hm &&
+          hm.enabled &&
+          hm.currentHpProp.get(consumer.properties) < hm.maxHpProp.get(consumer.properties) - 0.1
+        ) {
+          return true;
+        }
+      } else if (ef.type === "stamina") {
+        if (
+          pool &&
+          pool.enabled &&
+          pool.getCurrentStamina(consumer.properties) < pool.getMaxStamina(consumer.properties) - 0.5
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
    * Performs continuous consumption of the held object.
    */
   public consume(

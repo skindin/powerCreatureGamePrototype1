@@ -1,6 +1,7 @@
 import { Arena } from "./Arena.js";
 import { Character } from "../character/Character.js";
 import { HealthModule } from "../character/HealthModule.js";
+import { ConsumeModule } from "../character/ConsumeModule.js";
 import { GameObject } from "./GameObject.js";
 import { InputManager, type GamepadSlotState } from "../ui/InputManager.js";
 import { ActiveAimCursor } from "./Renderer.js";
@@ -1477,6 +1478,7 @@ export class PlayerManager {
 
       // Target discovery in reach for pickup, grapple, swap, or telekinesis
       let grabTargetObject: GameObject | null = null;
+      let consumeTargetObject: GameObject | null = null;
       if (kChar.pickupModule || kChar.grappleModule || kChar.telekinesisModule) {
         const candidateEntities = [...this.allCharacters.filter((c) => c !== kChar), ...objects].filter(
           (c) => c !== kChar.heldObject && c !== (kChar as any).grappledTarget && c !== kChar.telekineticTarget
@@ -1492,6 +1494,22 @@ export class PlayerManager {
         );
         if (target) {
           grabTargetObject = target;
+        }
+        if (kChar.consumeModule?.enabled) {
+          const neededConsumables = candidateEntities.filter(
+            (c) => kChar.consumeModule!.canConsume(c) && ConsumeModule.needsConsumable(kChar, c)
+          );
+          if (neededConsumables.length > 0) {
+            consumeTargetObject = GrabIntentArbiter.findTarget(
+              kChar,
+              input.actualMousePos.x,
+              input.actualMousePos.y,
+              neededConsumables,
+              this.arena.wallHeight,
+              Infinity,
+              this.arena.visualAltitudeScale ?? 0.5
+            );
+          }
         }
       }
 
@@ -1524,6 +1542,7 @@ export class PlayerManager {
         heldItemIsEdible: isHoldingConsumable,
         heldItemHasPrimaryAbility: Boolean(kChar.hasPrimaryItemAbility ? kChar.hasPrimaryItemAbility() : false),
         targetInReach: grabTargetObject,
+        consumeTargetInReach: consumeTargetObject,
         isGrounded: Boolean(kChar.isRestingOnSurface),
         isClimbing: Boolean(kChar.isClimbing),
         stagedAction: kChar.stagedAction,
@@ -1545,7 +1564,7 @@ export class PlayerManager {
       }
       if (kSchema.keyboardMouse.blocks && kSchema.keyboardMouse.blocks.length > 0) {
         const packet = ModularBlockEvaluator.evaluateBlocks(kSchema.keyboardMouse.blocks, execCtx, input);
-        const targetId = touchUsingKeyboard ? "touch" : "keyboard";
+        const targetId = touchUsingKeyboard ? (tEntry?.id || "touch") : "keyboard";
         packet.playerId = targetId;
         map.set(targetId, packet);
         input.aimLockRawDelta = 0;
@@ -1553,7 +1572,7 @@ export class PlayerManager {
         input.aimLockRawDy = 0;
       } else if (kSchema.keyboardMouse.channels) {
         const packet = ControlSchemaArbiter.evaluateChannels(kSchema.keyboardMouse.channels, execCtx, input);
-        const targetId = touchUsingKeyboard ? "touch" : "keyboard";
+        const targetId = touchUsingKeyboard ? (tEntry?.id || "touch") : "keyboard";
         packet.playerId = targetId;
         map.set(targetId, packet);
         input.aimLockRawDelta = 0;
@@ -1810,6 +1829,7 @@ export class PlayerManager {
 
         // Target discovery: use active grab/consume selection cursor when dragging, otherwise closest target to character for quick-tap pickup
         let grabTargetObject: GameObject | null = null;
+        let consumeTargetObject: GameObject | null = null;
         if (tChar.pickupModule || tChar.grappleModule || tChar.telekinesisModule) {
           const candidateEntities = [...this.allCharacters.filter((c) => c !== tChar), ...objects].filter(
             (c) => c !== tChar.heldObject && c !== (tChar as any).grappledTarget && c !== tChar.telekineticTarget
@@ -1846,6 +1866,27 @@ export class PlayerManager {
             reach + 0.5,
             this.arena.visualAltitudeScale ?? 0.5
           );
+          if (tChar.consumeModule?.enabled) {
+            const neededConsumables = candidateEntities.filter(
+              (c) => tChar.consumeModule!.canConsume(c) && ConsumeModule.needsConsumable(tChar, c)
+            );
+            if (neededConsumables.length > 0) {
+              const consumeQueryPos = consumeCursor?.active
+                ? { x: consumeCursor.x, y: consumeCursor.y }
+                : (lastConsumeCursor && consumeReleased)
+                  ? lastConsumeCursor
+                  : { x: tChar.position.x, y: tChar.position.y };
+              consumeTargetObject = GrabIntentArbiter.findTarget(
+                tChar,
+                consumeQueryPos.x,
+                consumeQueryPos.y,
+                neededConsumables,
+                this.arena.wallHeight,
+                reach + 0.5,
+                this.arena.visualAltitudeScale ?? 0.5
+              );
+            }
+          }
         }
 
         const tExecCtx: ControlExecutionContext = {
@@ -1857,6 +1898,7 @@ export class PlayerManager {
           heldItemIsEdible: isHoldingConsumable,
           heldItemHasPrimaryAbility: Boolean(tChar.hasPrimaryItemAbility ? tChar.hasPrimaryItemAbility() : false),
           targetInReach: grabTargetObject,
+          consumeTargetInReach: consumeTargetObject,
           isGrounded: Boolean(tChar.isRestingOnSurface),
           isClimbing: Boolean(tChar.isClimbing),
           stagedAction: tChar.stagedAction,
@@ -1873,9 +1915,9 @@ export class PlayerManager {
         };
 
         const packet = ModularBlockEvaluator.evaluateBlocks(touchBlocks, tExecCtx, input);
-        packet.playerId = "touch";
+        packet.playerId = tEntry.id;
         packet.playerName = tChar.name;
-        map.set("touch", packet);
+        map.set(tEntry.id, packet);
       } else {
         (tChar as any)._touchCharacterRings = null;
         (tChar as any)._touchSuppressGrabHighlight = false;
@@ -1908,6 +1950,7 @@ export class PlayerManager {
       let aimY = slot.aimPos.y;
 
       let grabTargetObject: GameObject | null = null;
+      let consumeTargetObject: GameObject | null = null;
       if (cChar.pickupModule || cChar.grappleModule || cChar.telekinesisModule) {
         const candidateEntities = [...this.allCharacters.filter((c) => c !== cChar), ...objects].filter(
           (c) => c !== cChar.heldObject && c !== (cChar as any).grappledTarget && c !== cChar.telekineticTarget
@@ -1915,6 +1958,14 @@ export class PlayerManager {
         const target = this.findGamepadGrabTarget(cChar, slot, effectiveSlotIndex, candidateEntities);
         if (target) {
           grabTargetObject = target;
+        }
+        if (cChar.consumeModule?.enabled) {
+          const neededConsumables = candidateEntities.filter(
+            (c) => cChar.consumeModule!.canConsume(c) && ConsumeModule.needsConsumable(cChar, c)
+          );
+          if (neededConsumables.length > 0) {
+            consumeTargetObject = this.findGamepadGrabTarget(cChar, slot, effectiveSlotIndex, neededConsumables);
+          }
         }
       }
 
@@ -1963,6 +2014,7 @@ export class PlayerManager {
         heldItemIsEdible: isCharHoldingConsumable,
         heldItemHasPrimaryAbility: Boolean(cChar.hasPrimaryItemAbility ? cChar.hasPrimaryItemAbility() : false),
         targetInReach: grabTargetObject,
+        consumeTargetInReach: consumeTargetObject,
         isGrounded: Boolean(cChar.isRestingOnSurface),
         isClimbing: Boolean(cChar.isClimbing),
         stagedAction: cChar.stagedAction,
@@ -3756,7 +3808,7 @@ export class PlayerManager {
         !(tChar as any)._touchSuppressGrabHighlight &&
         (tChar.pickupModule?.enabled || tChar.grappleModule?.enabled || tChar.telekinesisModule?.enabled)
       ) {
-        const candidateEntities = [...this.allCharacters.filter((c) => c !== tChar), ...objects].filter(
+        const rawCandidateEntities = [...this.allCharacters.filter((c) => c !== tChar), ...objects].filter(
           (o) =>
             o !== tChar.heldObject &&
             o !== (tChar as any).grappledTarget &&
@@ -3765,6 +3817,12 @@ export class PlayerManager {
             !(o as any).grappledBy &&
             !(o as any).telekinesedBy
         );
+        const candidateEntities =
+          consumeCursor?.active && !grabCursor?.active && tChar.consumeModule?.enabled
+            ? rawCandidateEntities.filter(
+                (o) => tChar.consumeModule!.canConsume(o) && ConsumeModule.needsConsumable(tChar, o)
+              )
+            : rawCandidateEntities;
         const queryPos = grabCursor?.active
           ? { x: grabCursor.x, y: grabCursor.y }
           : consumeCursor?.active
