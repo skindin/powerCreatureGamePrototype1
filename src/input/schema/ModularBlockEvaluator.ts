@@ -2041,6 +2041,16 @@ export class ModularBlockEvaluator {
       }
       return false;
     };
+    const isBlockSlotHeldPre = (slot?: BlockInputSlot | null): boolean => Boolean(
+      slot?.code &&
+      isSlotStageSatisfied(slot) &&
+      !isSlotStageLocked(slot) &&
+      isAutoBarfCodeDownPre(slot.code) &&
+      (!slot.gateButtons?.length ||
+        slot.gateButtons.every((g) => !g || isAutoBarfCodeDownPre(g)))
+    );
+    const itemDropSlotPre = itemBlockForTk?.drop;
+    const isItemDropSlotHeldPre = isBlockSlotHeldPre(itemDropSlotPre);
     const autoBarfSlotPreEval = vomitBlock?.autoBarfTrigger;
     const computeAutoBarfStandby = (
       vomitBlk: VomitControlBlock | undefined,
@@ -2105,16 +2115,6 @@ export class ModularBlockEvaluator {
       ),
       isAutoBarfDownNow: Boolean(autoBarfSlotPreEval?.code && isAutoBarfCodeDownPre(autoBarfSlotPreEval.code)),
     });
-    const isBlockSlotHeldPre = (slot?: BlockInputSlot | null): boolean => Boolean(
-      slot?.code &&
-      isSlotStageSatisfied(slot) &&
-      !isSlotStageLocked(slot) &&
-      isAutoBarfCodeDownPre(slot.code) &&
-      (!slot.gateButtons?.length ||
-        slot.gateButtons.every((g) => !g || isAutoBarfCodeDownPre(g)))
-    );
-    const itemDropSlotPre = itemBlockForTk?.drop;
-    const isItemDropSlotHeldPre = isBlockSlotHeldPre(itemDropSlotPre);
     const vomitDepositSlotPre = vomitBlock?.depositTrigger?.code
       ? vomitBlock.depositTrigger
       : (vomitBlock?.aimTrigger?.code ? vomitBlock.aimTrigger : vomitBlock?.chargeTrigger);

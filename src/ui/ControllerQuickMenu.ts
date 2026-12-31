@@ -8,6 +8,7 @@
  */
 
 import { CharacterSelectModal } from "./CharacterSelectModal.js";
+import { DeployNotifier } from "./DeployNotifier.js";
 import { getPlayerViewportRect, type PlayerViewportRect } from "./ViewportLayout.js";
 import { musicMixer } from "../audio/MusicMixer.js";
 
@@ -88,6 +89,7 @@ type QuickMenuItemId =
   | "remove_player_target"
   | "toggle_mute"
   | "adjust_volume"
+  | "refresh_page"
   | "more_menus"
   | "back"
   | "resume";
@@ -581,6 +583,13 @@ export class ControllerQuickMenu {
           accent: "#38bdf8",
         };
       })(),
+      {
+        id: "refresh_page",
+        icon: "🔁",
+        title: "Refresh Page",
+        subtitle: "Reload the app to pick up updates or reset PWA",
+        accent: "#38bdf8",
+      },
       ...(opts.onOpenMoreMenus
         ? [
           {
@@ -1162,6 +1171,9 @@ export class ControllerQuickMenu {
     } else if (item.id === "adjust_volume") {
       musicMixer.cycleVolumePreset();
       this.syncAudioDom(menu);
+    } else if (item.id === "refresh_page") {
+      this.close(menu.key);
+      DeployNotifier.triggerReload();
     } else if (item.id === "more_menus") {
       this.close(menu.key);
       opts.onOpenMoreMenus?.();
