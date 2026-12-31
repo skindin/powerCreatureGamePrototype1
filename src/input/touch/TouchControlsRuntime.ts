@@ -811,7 +811,7 @@ export class TouchControlsRuntime {
         const startInButtonMode = widget.switchAppearance !== "full" && st.switchNotch === 0;
         if (startInButtonMode) {
           st.switchDragActive = false;
-          st.switchVisualNotch = 1;
+          st.switchVisualNotch = 0;
         } else {
           st.switchDragActive = true;
         }
@@ -1548,24 +1548,25 @@ export class TouchControlsRuntime {
 
       if (notchCount >= 3) {
         const radiusPx = Math.max(20, (widget.scale ?? 0.068) * containerH);
+        const trackMult = widget.switchTrackLength ?? 2.5;
+        const halfSpanPx = Math.max(38, radiusPx * Math.max(1.1, trackMult - 1.0) * 0.92);
+        const totalSpanPx = halfSpanPx * 2;
         if (!st.switchDragActive) {
-          const axisDelta = isHorizontal ? localX - st.startPxX : localY - st.startPxY;
-          const dragStartPx = Math.max(10, radiusPx * 0.28);
-          if (Math.abs(axisDelta) >= dragStartPx) {
+          const progressPx = isHorizontal ? localX - st.startPxX : st.startPxY - localY;
+          const dragStartPx = Math.max(10, radiusPx * 0.25);
+          if (progressPx >= dragStartPx) {
             st.switchDragActive = true;
-            st.switchNotch = 1;
-            st.switchOn = true;
+            st.switchNotch = 0;
+            st.switchOn = false;
           } else {
             st.thumbPxX = st.basePxX;
             st.thumbPxY = st.basePxY;
             return;
           }
         }
-        const trackMult = widget.switchTrackLength ?? 2.5;
-        const halfSpanPx = Math.max(38, radiusPx * Math.max(1.1, trackMult - 1.0) * 0.92);
         const rawFrac = isHorizontal
-          ? (localX - (st.basePxX - halfSpanPx)) / (2 * halfSpanPx)
-          : (st.basePxY + halfSpanPx - localY) / (2 * halfSpanPx);
+          ? (localX - st.basePxX) / totalSpanPx
+          : (st.basePxY - localY) / totalSpanPx;
         const t = Math.max(0, Math.min(notchCount - 1, rawFrac * (notchCount - 1)));
         let nextNotch = Math.max(0, Math.min(notchCount - 1, st.switchNotch));
         while (nextNotch < notchCount - 1 && t >= nextNotch + 0.52) nextNotch++;
@@ -1585,9 +1586,8 @@ export class TouchControlsRuntime {
         const pull = Math.sign(delta) * Math.pow(Math.min(1, Math.abs(delta) / 0.52), 1.35) * 0.28;
         st.switchVisualNotch = Math.max(0, Math.min(notchCount - 1, st.switchNotch + pull));
         const visFrac = st.switchVisualNotch / (notchCount - 1);
-        const offsetPx = isHorizontal ? (2 * visFrac - 1) * halfSpanPx : (1 - 2 * visFrac) * halfSpanPx;
-        st.thumbPxX = isHorizontal ? st.basePxX + offsetPx : st.basePxX;
-        st.thumbPxY = isHorizontal ? st.basePxY : st.basePxY + offsetPx;
+        st.thumbPxX = isHorizontal ? st.basePxX + visFrac * totalSpanPx : st.basePxX;
+        st.thumbPxY = isHorizontal ? st.basePxY : st.basePxY - visFrac * totalSpanPx;
         return;
       }
 

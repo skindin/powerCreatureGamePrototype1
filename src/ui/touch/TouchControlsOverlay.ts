@@ -698,9 +698,7 @@ export class TouchControlsOverlay {
         (widget.id === "brake_stick" || (widget.id === "move_stick" && char?.rollMovementModule?.enabled)) &&
         curStance === "walk"
           ? "🚶"
-          : widget.id === "move_stick" && char?.rollMovementModule?.enabled && curStance === "roll"
-            ? "🌀"
-            : getWidgetIcon(widget);
+          : getWidgetIcon(widget);
       const slotPos = stancePair
         ? (zoneStanceOk ? stancePair.leftSlot : stancePair.rightSlot)
         : { x: widget.x ?? 0.5, y: widget.y ?? 0.5 };
@@ -1186,7 +1184,10 @@ export class TouchControlsOverlay {
         if (notchCount >= 3) {
           const trackMult = widget.switchTrackLength ?? 2.5;
           const halfSpanPx = Math.max(38, radiusPx * Math.max(1.1, trackMult - 1.0) * 0.92);
-          const trackLenPx = diam + halfSpanPx * 2 + 10;
+          const totalSpanPx = halfSpanPx * 2;
+          const trackLenPx = diam + totalSpanPx + 10;
+          const trackCx = homePxX + (isHorizontal ? halfSpanPx : 0);
+          const trackCy = homePxY - (isHorizontal ? 0 : halfSpanPx);
           const curNotch = Math.max(0, Math.min(notchCount - 1, st?.switchNotch ?? 0));
           const showTrack =
             widget.switchAppearance === "full" ||
@@ -1198,7 +1199,7 @@ export class TouchControlsOverlay {
           if (!showTrack) {
             const isInstantBaseHold = isTouching;
             const btnColor = widget.switchNotchColors?.[1] || color;
-            const btnIcon = widget.switchNotchIcons?.[1] || defaultIcons[1] || icon;
+            const btnIcon = icon;
             nodes.root.style.display = "block";
             nodes.root.style.left = `${homePxX}px`;
             nodes.root.style.top = `${homePxY}px`;
@@ -1233,18 +1234,21 @@ export class TouchControlsOverlay {
 
           const visNotch = isTouching && st ? st.switchVisualNotch : curNotch;
           const frac = visNotch / (notchCount - 1);
-          const offsetPx = isHorizontal ? (2 * frac - 1) * halfSpanPx : (1 - 2 * frac) * halfSpanPx;
+          const offsetPx = isHorizontal ? frac * totalSpanPx : -frac * totalSpanPx;
           const offsetX = isHorizontal ? offsetPx : 0;
           const offsetY = isHorizontal ? 0 : offsetPx;
 
           const notchColor = widget.switchNotchColors?.[curNotch] || defaultColors[curNotch] || color;
-          const notchIcon = widget.switchNotchIcons?.[curNotch] || defaultIcons[curNotch] || icon;
+          const notchIcon =
+            curNotch === 1
+              ? ((widget.icon && widget.icon.trim()) || widget.switchNotchIcons?.[1] || defaultIcons[1] || icon)
+              : (widget.switchNotchIcons?.[curNotch] || defaultIcons[curNotch] || icon);
           const isActive = curNotch > 0;
 
-          // Hit target spans the full track so direct taps on any notch jump straight there
+          // Hit target spans the full track anchored upward/rightward from home bottom/left
           nodes.root.style.display = "block";
-          nodes.root.style.left = `${homePxX}px`;
-          nodes.root.style.top = `${homePxY}px`;
+          nodes.root.style.left = `${trackCx}px`;
+          nodes.root.style.top = `${trackCy}px`;
           nodes.root.style.width = `${isHorizontal ? trackLenPx + 12 : Math.max(diam + 18, 56)}px`;
           nodes.root.style.height = `${isHorizontal ? Math.max(diam + 18, 56) : trackLenPx + 12}px`;
           nodes.root.style.borderRadius = "999px";
@@ -1252,8 +1256,8 @@ export class TouchControlsOverlay {
 
           if (nodes.base) {
             nodes.base.style.display = "block";
-            nodes.base.style.left = `${homePxX}px`;
-            nodes.base.style.top = `${homePxY}px`;
+            nodes.base.style.left = `${trackCx}px`;
+            nodes.base.style.top = `${trackCy}px`;
             nodes.base.style.width = `${isHorizontal ? trackLenPx : diam + 10}px`;
             nodes.base.style.height = `${isHorizontal ? diam + 10 : trackLenPx}px`;
             nodes.base.style.borderColor = isActive ? notchColor : "rgba(255,255,255,0.34)";

@@ -1094,7 +1094,11 @@ export class TouchControlsBuilderUi {
 
     const iconInput = root.querySelector("#touch-w-icon") as HTMLInputElement | null;
     iconInput?.addEventListener("change", () => {
-      selected.icon = iconInput.value.trim();
+      const trimmed = iconInput.value.trim();
+      selected.icon = trimmed;
+      if (trimmed && Array.isArray(selected.switchNotchIcons) && selected.switchNotchIcons.length >= 2) {
+        selected.switchNotchIcons[1] = trimmed;
+      }
       cb.onMutated(true);
     });
 
