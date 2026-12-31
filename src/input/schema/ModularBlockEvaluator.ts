@@ -8041,7 +8041,7 @@ export class ModularBlockEvaluator {
           }
 
           // In Telekinetic Object Control Mode (or while holding a telekinetic gun trigger), continuously orient the floating gun toward compensated aim
-          if (!isTkRawAimLocked && (char.isTelekineticObjectControl || isHoldingTkGunTrigger) && char.telekineticTarget?.gunModule?.enabled) {
+          if (!execCtx.touchStates && !isTkRawAimLocked && (char.isTelekineticObjectControl || isHoldingTkGunTrigger) && char.telekineticTarget?.gunModule?.enabled) {
             const tkGun = char.telekineticTarget;
             const effAimGun = getEffectiveAimPos();
             const gunPlaneY = effAimGun.y + (tkGun.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
@@ -8127,6 +8127,12 @@ export class ModularBlockEvaluator {
             const isRawGunLockEnabled = Boolean(isRawHandGunMode && b.lockGunAimDirectionWhileFiring !== false);
             let effAim: { x: number; y: number };
             if (execCtx.touchStates && b.touchGunAimVectorCode) {
+              const touchGunVisualOrigin = isRemoteGun
+                ? {
+                  x: activeGunObj.position.x,
+                  y: activeGunObj.position.y - (activeGunObj.position.z ?? 0) * rawHoverScale,
+                }
+                : rawVisualOrigin;
               const gVec = getTouchVector(b.touchGunAimVectorCode);
               const gMag = Math.hypot(gVec.x, gVec.y);
               const gRawVec = touchGunWid ? getTouchVector(`Touch:${touchGunWid}:rawVector`) : { x: 0, y: 0 };
@@ -8151,19 +8157,19 @@ export class ModularBlockEvaluator {
                   : (char.lastMovementInputAngle ?? char.facingAngle ?? 0);
               }
               effAim = {
-                x: rawVisualOrigin.x + Math.cos(resolvedTouchGunAngle) * 10.0,
-                y: rawVisualOrigin.y + Math.sin(resolvedTouchGunAngle) * 10.0,
+                x: touchGunVisualOrigin.x + Math.cos(resolvedTouchGunAngle) * 10.0,
+                y: touchGunVisualOrigin.y + Math.sin(resolvedTouchGunAngle) * 10.0,
               };
               targetAimPos.x = effAim.x;
               targetAimPos.y = effAim.y;
               (char as any)._activeGunAimAngle = resolvedTouchGunAngle;
               (char as any)._touchGunAimPos = hasGunDragged
                 ? {
-                  x: rawVisualOrigin.x + Math.cos(resolvedTouchGunAngle) * 5.0,
-                  y: rawVisualOrigin.y + Math.sin(resolvedTouchGunAngle) * 5.0,
+                  x: touchGunVisualOrigin.x + Math.cos(resolvedTouchGunAngle) * 5.0,
+                  y: touchGunVisualOrigin.y + Math.sin(resolvedTouchGunAngle) * 5.0,
                   active: true,
                 }
-                : { x: rawVisualOrigin.x, y: rawVisualOrigin.y, active: false };
+                : { x: touchGunVisualOrigin.x, y: touchGunVisualOrigin.y, active: false };
             } else if (isRawHandGunMode) {
               let resolvedGunAngle: number;
               if (rawAimProj.deflected) {
@@ -8273,6 +8279,13 @@ export class ModularBlockEvaluator {
             (char as any)._lockedGunAimAngle = null;
             (char as any)._activeGunAimAngle = null;
             if (execCtx.touchStates && isHoldingGunItem && activeGunObj && b.touchGunAimVectorCode) {
+              const isRemoteTouchGun = activeGunObj === char.telekineticTarget;
+              const touchGunVisualOrigin = isRemoteTouchGun
+                ? {
+                  x: activeGunObj.position.x,
+                  y: activeGunObj.position.y - (activeGunObj.position.z ?? 0) * rawHoverScale,
+                }
+                : rawVisualOrigin;
               const gVec = getTouchVector(b.touchGunAimVectorCode);
               const gMag = Math.hypot(gVec.x, gVec.y);
               const gRawVec = touchGunWid ? getTouchVector(`Touch:${touchGunWid}:rawVector`) : { x: 0, y: 0 };
@@ -8289,7 +8302,12 @@ export class ModularBlockEvaluator {
                 }
               }
               if (aimAngle !== null) {
-                char.facingAngle = aimAngle;
+                if (isRemoteTouchGun) {
+                  (activeGunObj as any).facingAngle = aimAngle;
+                  (char as any).isHoldingTkGunFire = true;
+                } else {
+                  char.facingAngle = aimAngle;
+                }
                 gunAimFacingAngle = aimAngle;
                 isGunAimFiring = true;
                 (char as any)._activeGunAimAngle = aimAngle;
@@ -8300,12 +8318,12 @@ export class ModularBlockEvaluator {
                   activeGunObj.position.z = heldPos.z;
                 }
                 (char as any)._touchGunAimPos = {
-                  x: rawVisualOrigin.x + Math.cos(aimAngle) * 5.0,
-                  y: rawVisualOrigin.y + Math.sin(aimAngle) * 5.0,
+                  x: touchGunVisualOrigin.x + Math.cos(aimAngle) * 5.0,
+                  y: touchGunVisualOrigin.y + Math.sin(aimAngle) * 5.0,
                   active: true,
                 };
               } else {
-                (char as any)._touchGunAimPos = { x: rawVisualOrigin.x, y: rawVisualOrigin.y, active: false };
+                (char as any)._touchGunAimPos = { x: touchGunVisualOrigin.x, y: touchGunVisualOrigin.y, active: false };
               }
             } else if (execCtx.touchStates) {
               (char as any)._touchGunAimPos = { x: rawVisualOrigin.x, y: rawVisualOrigin.y, active: false };
@@ -9390,7 +9408,7 @@ export class ModularBlockEvaluator {
         (char as any)._touchTkCursorPos = {
           x: finalAimPos.x,
           y: finalAimPos.y,
-          active: Boolean(tkWid && execCtx.touchStates.isWidgetTouching(tkWid)),
+          active: Boolean(!isTkEnergyCutoff && tkWid && execCtx.touchStates.isWidgetTouching(tkWid)),
         };
         if (
           tkControlBlock.faceHeldObject !== false &&

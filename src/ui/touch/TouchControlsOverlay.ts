@@ -1,4 +1,5 @@
 import type { Character } from "../../character/Character.js";
+import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 import type { GameObject } from "../../engine/GameObject.js";
 import type { TouchWidgetConfig } from "../../input/schema/ControlSchemaTypes.js";
 import {
@@ -50,6 +51,7 @@ export class TouchControlsOverlay {
   private lastStanceCharId: string | null = null;
   private lastLocomotionMode: string | null = null;
   private lastSeededTkTargetId: string | null = null;
+  private lastTkMovementSuppressed = false;
 
   constructor(container: HTMLElement, runtime: TouchControlsRuntime) {
     this.container = container;
@@ -642,16 +644,21 @@ export class TouchControlsOverlay {
       (w) => w && w.id === "tk_move_stick" && w.positionLockTrigger === "always"
     );
     if (char?.telekineticTarget && char.telekinesisModule?.enabled && tkMoveWidget) {
-      if (char.telekineticTarget.id !== this.lastSeededTkTargetId) {
+      const isTkSuppressedNow = TelekinesisCapability.isMovementSuppressed(char);
+      const isNewTkTarget = char.telekineticTarget.id !== this.lastSeededTkTargetId;
+      const justResumedControl = !isNewTkTarget && this.lastTkMovementSuppressed && !isTkSuppressedNow;
+      if (isNewTkTarget || justResumedControl) {
         this.lastSeededTkTargetId = char.telekineticTarget.id;
         const reach = char.telekinesisModule.getTelekinesisReach(char.properties);
         const maxHold = Math.max(0.5, reach * 0.92);
         const nx = (char.telekineticTarget.position.x - char.position.x) / maxHold;
         const ny = (char.telekineticTarget.position.y - char.position.y) / maxHold;
-        this.runtime.seedAlwaysLockOffset(tkMoveWidget.id, nx, ny);
+        this.runtime.seedAlwaysLockOffset(tkMoveWidget.id, nx, ny, justResumedControl);
       }
+      this.lastTkMovementSuppressed = isTkSuppressedNow;
     } else {
       this.lastSeededTkTargetId = null;
+      this.lastTkMovementSuppressed = false;
     }
 
     const seenIds = new Set<string>();
@@ -938,6 +945,13 @@ export class TouchControlsOverlay {
             isTouching &&
             (char as any)?._touchRollForwardModeActive
           );
+          const isTkManuallyDisabled =
+            widget.id === "tk_move_stick" &&
+            Boolean(char?.telekinesisModule?.isMovementDisabled);
+          const isTkLowEnergyPaused =
+            widget.id === "tk_move_stick" &&
+            !isTkManuallyDisabled &&
+            Boolean(char && TelekinesisCapability.isBelowMinEnergy(char));
           const isSelfLockedFloat = Boolean(
             widget.tapTogglesHoldBeforeDrag && st?.lockedHoldBeforeDrag
           );
@@ -945,17 +959,21 @@ export class TouchControlsOverlay {
             (isTouching && st?.holdBeforeDragActive && widget.positionLockTrigger === "always") ||
               (!isTouching && st?.lockedHoldBeforeDrag && (st?.positionLockEnabled || widget.tapTogglesHoldBeforeDrag))
           );
-          const idleAccentColor = isTouchSprintOn
-            ? "#f59e0b"
-            : isSpringSwitchOn
-              ? "#22c55e"
-              : isHoldLiftOn
-                ? "#38bdf8"
-                : isRollForwardMode
-                  ? "#22d3ee"
-                  : isAltJoystickMode
-                    ? "#bef264"
-                    : color;
+          const idleAccentColor = isTkManuallyDisabled
+            ? "#ef4444"
+            : isTkLowEnergyPaused
+              ? "#f59e0b"
+              : isTouchSprintOn
+                ? "#f59e0b"
+                : isSpringSwitchOn
+                  ? "#22c55e"
+                  : isHoldLiftOn
+                    ? "#38bdf8"
+                    : isRollForwardMode
+                      ? "#22d3ee"
+                      : isAltJoystickMode
+                        ? "#bef264"
+                        : color;
 
           nodes.handle.style.display = "flex";
           nodes.handle.style.left = `${thumbPxX}px`;
@@ -1008,13 +1026,17 @@ export class TouchControlsOverlay {
                         : isLockEnabled || isTouchSprintOn
                           ? `0 0 7px ${idleAccentColor}88, 0 4px 14px rgba(0,0,0,0.45)`
                           : "0 4px 14px rgba(0,0,0,0.45)";
-          nodes.handle.style.opacity = isTouching
-            ? "0.95"
-            : isLockActive
-              ? "0.92"
-              : isLockEnabled || isTouchSprintOn
-                ? "0.84"
-                : "0.72";
+          nodes.handle.style.opacity = isTkManuallyDisabled
+            ? "0.48"
+            : isTkLowEnergyPaused
+              ? "0.72"
+              : isTouching
+                ? "0.95"
+                : isLockActive
+                  ? "0.92"
+                  : isLockEnabled || isTouchSprintOn
+                    ? "0.84"
+                    : "0.72";
           const isAlwaysLockWidget = widget.positionLockTrigger === "always";
           const isGroupedAlwaysLock = isAlwaysLockWidget && Boolean((widget.positionLockGroup || "").trim());
           if (nodes.lockPieRing) {
@@ -1034,12 +1056,14 @@ export class TouchControlsOverlay {
           if (nodes.lockBadge) {
             const showDropBadge = isSpringSwitchOn;
             const showHoverLockBadge = isHoveredByLockDrag;
+            const showTkPauseBadge = !showDropBadge && !showHoverLockBadge && (isTkManuallyDisabled || isTkLowEnergyPaused);
             const showManualLock =
-              ((!isAlwaysLockWidget || isGroupedAlwaysLock) && isLockEnabled) || isSelfLockedFloat;
-            const showLiftBadge = !showDropBadge && !showHoverLockBadge && !showManualLock && isHoldLiftOn;
-            const showAltBadge = !showDropBadge && !showHoverLockBadge && !showLiftBadge && isAltJoystickMode && !showManualLock;
-            nodes.lockBadge.style.display = (showManualLock || showAltBadge || showDropBadge || showHoverLockBadge || showLiftBadge) ? "flex" : "none";
-            if (showManualLock || showAltBadge || showDropBadge || showHoverLockBadge || showLiftBadge) {
+              !showTkPauseBadge &&
+              (((!isAlwaysLockWidget || isGroupedAlwaysLock) && isLockEnabled) || isSelfLockedFloat);
+            const showLiftBadge = !showDropBadge && !showHoverLockBadge && !showTkPauseBadge && !showManualLock && isHoldLiftOn;
+            const showAltBadge = !showDropBadge && !showHoverLockBadge && !showTkPauseBadge && !showLiftBadge && isAltJoystickMode && !showManualLock;
+            nodes.lockBadge.style.display = (showTkPauseBadge || showManualLock || showAltBadge || showDropBadge || showHoverLockBadge || showLiftBadge) ? "flex" : "none";
+            if (showTkPauseBadge || showManualLock || showAltBadge || showDropBadge || showHoverLockBadge || showLiftBadge) {
               const badgeSize = Math.max(16, Math.round(handleDiameter * 0.34));
               nodes.lockBadge.style.width = `${badgeSize}px`;
               nodes.lockBadge.style.height = `${badgeSize}px`;
@@ -1048,16 +1072,32 @@ export class TouchControlsOverlay {
                 ? "#ffffff"
                 : showDropBadge
                   ? "#22c55e"
-                  : isSelfLockedFloat || showLiftBadge
-                    ? "#38bdf8"
-                    : showAltBadge
-                      ? "#bef264"
-                      : isLockActive
-                        ? idleAccentColor
-                        : "rgba(255, 255, 255, 0.7)";
+                  : isTkManuallyDisabled
+                    ? "#ef4444"
+                    : isTkLowEnergyPaused
+                      ? "#f59e0b"
+                      : isSelfLockedFloat || showLiftBadge
+                        ? "#38bdf8"
+                        : showAltBadge
+                          ? "#bef264"
+                          : isLockActive
+                            ? idleAccentColor
+                            : "rgba(255, 255, 255, 0.7)";
               const springArrow =
                 springDir === "up" ? "⬆️" : springDir === "left" ? "⬅️" : springDir === "right" ? "➡️" : "⬇️";
-              nodes.lockBadge.textContent = showHoverLockBadge ? "🔒" : showDropBadge ? springArrow : showLiftBadge ? "⬆️" : showAltBadge ? "🎯" : "🔒";
+              nodes.lockBadge.textContent = showHoverLockBadge
+                ? "🔒"
+                : showDropBadge
+                  ? springArrow
+                  : isTkManuallyDisabled
+                    ? "⏸"
+                    : isTkLowEnergyPaused
+                      ? "⚡"
+                      : showLiftBadge
+                        ? "⬆️"
+                        : showAltBadge
+                          ? "🎯"
+                          : "🔒";
             }
           }
         }

@@ -3786,7 +3786,10 @@ export class PlayerManager {
         });
       }
 
-      if (gunAimPos?.active && tChar.heldObject?.gunModule?.enabled) {
+      if (
+        gunAimPos?.active &&
+        (tChar.heldObject?.gunModule?.enabled || tChar.telekineticTarget?.gunModule?.enabled)
+      ) {
         activeAimCursors.push({
           x: gunAimPos.x,
           y: gunAimPos.y,

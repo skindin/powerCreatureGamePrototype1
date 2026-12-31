@@ -34962,6 +34962,10 @@
                 "elevationControlTrigger": {
                   "code": "Touch:tk_move_stick:holdBeforeDrag",
                   "requireCleanPress": false
+                },
+                "movementToggleTrigger": {
+                  "code": "Touch:tk_move_stick:doubleTap",
+                  "requireCleanPress": true
                 }
               },
               {
@@ -37838,6 +37842,10 @@
               "elevationControlTrigger": {
                 "code": "Touch:tk_move_stick:holdBeforeDrag",
                 "requireCleanPress": false
+              },
+              "movementToggleTrigger": {
+                "code": "Touch:tk_move_stick:doubleTap",
+                "requireCleanPress": true
               }
             },
             {

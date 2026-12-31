@@ -291,7 +291,12 @@ export class TouchControlsRuntime {
     return Boolean(this.states.get(widgetId)?.altModeActive);
   }
 
-  public seedAlwaysLockOffset(widgetId: string, normX: number, normY: number): void {
+  public seedAlwaysLockOffset(
+    widgetId: string,
+    normX: number,
+    normY: number,
+    preserveHoldBeforeDrag = false
+  ): void {
     let st = this.states.get(widgetId);
     if (!st) {
       const w = this.lastWidgetsById.get(widgetId);
@@ -310,8 +315,10 @@ export class TouchControlsRuntime {
     st.lockedHasDraggedOut = mag > 0.04;
     st.lockedIsCenterHold = false;
     st.lockedPreFollowMag = mag;
-    st.holdBeforeDragActive = false;
-    st.lockedHoldBeforeDrag = false;
+    if (!preserveHoldBeforeDrag) {
+      st.holdBeforeDragActive = false;
+      st.lockedHoldBeforeDrag = false;
+    }
     st.rawVector = { x: cx, y: cy };
     st.vector = { x: cx, y: cy };
     st.rawMag = mag;
@@ -1142,16 +1149,47 @@ export class TouchControlsRuntime {
             const isQuickTap = heldMs < tapMaxMs && st.maxPointerTravelPx <= tapMaxTravelPx;
             if (widget?.tapTogglesHoldBeforeDrag) {
               if (isQuickTap) {
-                st.lockedHoldBeforeDrag = !st.lockedHoldBeforeDrag;
-                st.holdBeforeDragActive = st.lockedHoldBeforeDrag;
-                try {
-                  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-                    navigator.vibrate(12);
-                  }
-                } catch {}
+                if (st.isDoubleTapHold) {
+                  // Double-tap: cancel Tap 1's float flip and emit :doubleTap (e.g. toggle TK movement control)
+                  st.lockedHoldBeforeDrag = !st.lockedHoldBeforeDrag;
+                  st.holdBeforeDragActive = st.lockedHoldBeforeDrag;
+                  this.pendingPulseCodes.add(`Touch:${st.id}:doubleTap`);
+                  try {
+                    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+                      navigator.vibrate(16);
+                    }
+                  } catch {}
+                } else {
+                  st.lastTapReleaseMs = now;
+                  st.lockedHoldBeforeDrag = !st.lockedHoldBeforeDrag;
+                  st.holdBeforeDragActive = st.lockedHoldBeforeDrag;
+                  this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+                  try {
+                    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+                      navigator.vibrate(12);
+                    }
+                  } catch {}
+                }
               } else {
                 // Hold-before-drag momentary float drops on release unless float was already tap-toggled ON
                 st.holdBeforeDragActive = st.lockedHoldBeforeDrag;
+              }
+            } else if (isQuickTap) {
+              if (st.isDoubleTapHold) {
+                this.pendingPulseCodes.add(`Touch:${st.id}:doubleTap`);
+              } else {
+                st.lastTapReleaseMs = now;
+                this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+              }
+              if (st.positionLockEnabled) {
+                st.lockedHoldBeforeDrag = st.holdBeforeDragActive || st.lockedHoldBeforeDrag;
+                const lockGroup = this.getEffectiveLockGroup(widget);
+                if (lockGroup && st.lockedHoldBeforeDrag) {
+                  this.unlockOtherWidgetsInGroup(st.id, lockGroup);
+                }
+              } else {
+                st.holdBeforeDragActive = false;
+                st.lockedHoldBeforeDrag = false;
               }
             } else if (st.positionLockEnabled) {
               st.lockedHoldBeforeDrag = st.holdBeforeDragActive || st.lockedHoldBeforeDrag;
@@ -1163,6 +1201,7 @@ export class TouchControlsRuntime {
               st.holdBeforeDragActive = false;
               st.lockedHoldBeforeDrag = false;
             }
+            st.isDoubleTapHold = false;
             st.lockedActive = true;
             st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
             st.lockedOffsetNormX = offX * clampedScale;

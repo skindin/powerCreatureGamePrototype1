@@ -1180,6 +1180,10 @@ export function createDefaultTelepathTouchConfig(): TouchConfig {
         code: "Touch:tk_move_stick:holdBeforeDrag",
         requireCleanPress: false,
       },
+      movementToggleTrigger: {
+        code: "Touch:tk_move_stick:doubleTap",
+        requireCleanPress: true,
+      },
       touchAimVectorCode: "Touch:tk_move_stick:rawVector",
       elevationMode: "fixedSurfaceOffset",
       floatHeight: 1.5,

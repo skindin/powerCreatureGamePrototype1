@@ -1327,14 +1327,16 @@ export class Renderer {
               ? activeAimCursorsOrIsGamepad.find((c) => c.character === char)
               : null;
             const useCursorForGunTraj = Boolean(
-              cursor && !((char as any)._lastControlDevice === "touch" && !isRemoteGun)
+              cursor && (char as any)._lastControlDevice !== "touch"
             );
             let gunTrajAim: { x: number; y: number };
             if (useCursorForGunTraj && cursor) {
               gunTrajAim = { x: cursor.x, y: cursor.y };
             } else {
               const aimAngle = isRemoteGun
-                ? ((activeGunObj as any).facingAngle ?? char.facingAngle ?? 0)
+                ? (typeof (char as any)._activeGunAimAngle === "number"
+                  ? (char as any)._activeGunAimAngle
+                  : ((activeGunObj as any).facingAngle ?? char.facingAngle ?? 0))
                 : (typeof (char as any)._lockedGunAimAngle === "number"
                   ? (char as any)._lockedGunAimAngle
                   : (typeof (char as any)._activeGunAimAngle === "number"
