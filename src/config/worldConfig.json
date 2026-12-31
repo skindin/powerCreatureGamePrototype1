@@ -18784,10 +18784,10 @@
             "widgets": [
               {
                 "id": "move_stick",
-                "name": "Roll / Accel",
+                "name": "Move / Steer",
                 "type": "joystick",
                 "x": 0.11,
-                "y": 0.7156521739130435,
+                "y": 0.72,
                 "scale": 0.165,
                 "color": "#38bdf8",
                 "icon": "🌀",
@@ -18796,61 +18796,6 @@
                 "handleScale": 0.44,
                 "recenterOnTouch": true,
                 "activationZone": "leftHalf",
-                "activationZoneStance": "roll",
-                "followDrag": true,
-                "followDragThreshold": 1,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.3,
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "enableDragCancel": false,
-                "rings": [
-                  {
-                    "id": "ring_roll_aim",
-                    "name": "Aim Direction (No Accel)",
-                    "innerRadius": 0,
-                    "outerRadius": 0.3,
-                    "color": "#94a3b8",
-                    "icon": "🧭",
-                    "includeBeyondOuter": false
-                  },
-                  {
-                    "id": "ring_roll_base",
-                    "name": "Base Acceleration",
-                    "innerRadius": 0.3,
-                    "outerRadius": 1,
-                    "color": "#38bdf8",
-                    "icon": "🌀",
-                    "includeBeyondOuter": true
-                  },
-                  {
-                    "id": "ring_roll_max",
-                    "name": "Max Acceleration Edge",
-                    "innerRadius": 1,
-                    "outerRadius": 1,
-                    "color": "#f59e0b",
-                    "icon": "⚡",
-                    "includeBeyondOuter": true,
-                    "edgeOnly": true
-                  }
-                ],
-                "showCharacterRing": true
-              },
-              {
-                "id": "brake_stick",
-                "name": "Brake / Walk",
-                "type": "joystick",
-                "x": 0.16357142857142856,
-                "y": 0.4104347826086957,
-                "scale": 0.165,
-                "color": "#ef4444",
-                "icon": "🛑",
-                "visibilityCondition": "always",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.44,
-                "recenterOnTouch": true,
-                "activationZone": "leftHalf",
-                "activationZoneStance": "walk",
                 "followDrag": true,
                 "followDragThreshold": 1,
                 "snapBackOnRelease": true,
@@ -18858,17 +18803,31 @@
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "enableDragCancel": false,
+                "showCharacterRing": false,
                 "rings": [
                   {
-                    "id": "ring_brake_walk",
-                    "name": "Walk Move",
+                    "id": "ring_move",
+                    "name": "Move / Steer",
                     "innerRadius": 0,
                     "outerRadius": 1,
                     "color": "#38bdf8",
-                    "icon": "🚶",
+                    "icon": "🌀",
                     "includeBeyondOuter": true
                   }
                 ]
+              },
+              {
+                "id": "brake_btn",
+                "name": "Brake",
+                "type": "button",
+                "x": 0.26,
+                "y": 0.78,
+                "scale": 0.082,
+                "color": "#ef4444",
+                "icon": "🛑",
+                "visibilityCondition": "always",
+                "tapMaxMs": 220,
+                "holdMinMs": 220
               },
               {
                 "id": "throw_stick",
@@ -19144,6 +19103,34 @@
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "lockTargetGroup": "aim"
+              },
+              {
+                "id": "accel_switch",
+                "name": "Accel Throttle",
+                "type": "switch",
+                "x": 0.94,
+                "y": 0.74,
+                "scale": 0.068,
+                "color": "#38bdf8",
+                "icon": "🌀",
+                "visibilityCondition": "always",
+                "tapMaxMs": 220,
+                "holdMinMs": 220,
+                "switchAxis": "vertical",
+                "switchTrackLength": 2.5,
+                "switchAppearance": "full",
+                "switchSlideMode": "directional",
+                "switchNotches": 3,
+                "switchNotchIcons": [
+                  "⏸",
+                  "🌀",
+                  "⚡"
+                ],
+                "switchNotchColors": [
+                  "#94a3b8",
+                  "#38bdf8",
+                  "#f59e0b"
+                ]
               }
             ],
             "rules": [],
@@ -19157,16 +19144,16 @@
                 "mode": "stickDirectionDriveButton",
                 "touchMoveVectorCode": "Touch:move_stick:rawVector",
                 "forwardTrigger": {
-                  "code": "Touch:move_stick:ring:ring_roll_base",
+                  "code": "Touch:accel_switch:switchOn",
                   "requireCleanPress": false
                 },
                 "sprint": {
-                  "code": "Touch:move_stick:ring:ring_roll_max",
+                  "code": "Touch:accel_switch:notch:2",
                   "mode": "hold",
                   "requireCleanPress": false
                 },
                 "brake": {
-                  "code": "Touch:brake_stick:touch",
+                  "code": "Touch:brake_btn:press",
                   "requireCleanPress": false
                 },
                 "autoWalkOnFullBrakeStop": true,
@@ -19195,7 +19182,7 @@
                 "name": "Walk & Sprint",
                 "enabled": true,
                 "mode": "analogStick",
-                "touchMoveVectorCode": "Touch:brake_stick:ringVec:ring_brake_walk",
+                "touchMoveVectorCode": "Touch:move_stick:ringVec:ring_move",
                 "sprint": {
                   "code": null,
                   "mode": "hold",
@@ -21830,10 +21817,10 @@
           "widgets": [
             {
               "id": "move_stick",
-              "name": "Roll / Accel",
+              "name": "Move / Steer",
               "type": "joystick",
               "x": 0.11,
-              "y": 0.7156521739130435,
+              "y": 0.72,
               "scale": 0.165,
               "color": "#38bdf8",
               "icon": "🌀",
@@ -21842,61 +21829,6 @@
               "handleScale": 0.44,
               "recenterOnTouch": true,
               "activationZone": "leftHalf",
-              "activationZoneStance": "roll",
-              "followDrag": true,
-              "followDragThreshold": 1,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.3,
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "enableDragCancel": false,
-              "rings": [
-                {
-                  "id": "ring_roll_aim",
-                  "name": "Aim Direction (No Accel)",
-                  "innerRadius": 0,
-                  "outerRadius": 0.3,
-                  "color": "#94a3b8",
-                  "icon": "🧭",
-                  "includeBeyondOuter": false
-                },
-                {
-                  "id": "ring_roll_base",
-                  "name": "Base Acceleration",
-                  "innerRadius": 0.3,
-                  "outerRadius": 1,
-                  "color": "#38bdf8",
-                  "icon": "🌀",
-                  "includeBeyondOuter": true
-                },
-                {
-                  "id": "ring_roll_max",
-                  "name": "Max Acceleration Edge",
-                  "innerRadius": 1,
-                  "outerRadius": 1,
-                  "color": "#f59e0b",
-                  "icon": "⚡",
-                  "includeBeyondOuter": true,
-                  "edgeOnly": true
-                }
-              ],
-              "showCharacterRing": true
-            },
-            {
-              "id": "brake_stick",
-              "name": "Brake / Walk",
-              "type": "joystick",
-              "x": 0.16357142857142856,
-              "y": 0.4104347826086957,
-              "scale": 0.165,
-              "color": "#ef4444",
-              "icon": "🛑",
-              "visibilityCondition": "always",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.44,
-              "recenterOnTouch": true,
-              "activationZone": "leftHalf",
-              "activationZoneStance": "walk",
               "followDrag": true,
               "followDragThreshold": 1,
               "snapBackOnRelease": true,
@@ -21904,17 +21836,31 @@
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "enableDragCancel": false,
+              "showCharacterRing": false,
               "rings": [
                 {
-                  "id": "ring_brake_walk",
-                  "name": "Walk Move",
+                  "id": "ring_move",
+                  "name": "Move / Steer",
                   "innerRadius": 0,
                   "outerRadius": 1,
                   "color": "#38bdf8",
-                  "icon": "🚶",
+                  "icon": "🌀",
                   "includeBeyondOuter": true
                 }
               ]
+            },
+            {
+              "id": "brake_btn",
+              "name": "Brake",
+              "type": "button",
+              "x": 0.26,
+              "y": 0.78,
+              "scale": 0.082,
+              "color": "#ef4444",
+              "icon": "🛑",
+              "visibilityCondition": "always",
+              "tapMaxMs": 220,
+              "holdMinMs": 220
             },
             {
               "id": "throw_stick",
@@ -22190,6 +22136,34 @@
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "lockTargetGroup": "aim"
+            },
+            {
+              "id": "accel_switch",
+              "name": "Accel Throttle",
+              "type": "switch",
+              "x": 0.94,
+              "y": 0.74,
+              "scale": 0.068,
+              "color": "#38bdf8",
+              "icon": "🌀",
+              "visibilityCondition": "always",
+              "tapMaxMs": 220,
+              "holdMinMs": 220,
+              "switchAxis": "vertical",
+              "switchTrackLength": 2.5,
+              "switchAppearance": "full",
+              "switchSlideMode": "directional",
+              "switchNotches": 3,
+              "switchNotchIcons": [
+                "⏸",
+                "🌀",
+                "⚡"
+              ],
+              "switchNotchColors": [
+                "#94a3b8",
+                "#38bdf8",
+                "#f59e0b"
+              ]
             }
           ],
           "rules": [],
@@ -22203,16 +22177,16 @@
               "mode": "stickDirectionDriveButton",
               "touchMoveVectorCode": "Touch:move_stick:rawVector",
               "forwardTrigger": {
-                "code": "Touch:move_stick:ring:ring_roll_base",
+                "code": "Touch:accel_switch:switchOn",
                 "requireCleanPress": false
               },
               "sprint": {
-                "code": "Touch:move_stick:ring:ring_roll_max",
+                "code": "Touch:accel_switch:notch:2",
                 "mode": "hold",
                 "requireCleanPress": false
               },
               "brake": {
-                "code": "Touch:brake_stick:touch",
+                "code": "Touch:brake_btn:press",
                 "requireCleanPress": false
               },
               "autoWalkOnFullBrakeStop": true,
@@ -22241,7 +22215,7 @@
               "name": "Walk & Sprint",
               "enabled": true,
               "mode": "analogStick",
-              "touchMoveVectorCode": "Touch:brake_stick:ringVec:ring_brake_walk",
+              "touchMoveVectorCode": "Touch:move_stick:ringVec:ring_move",
               "sprint": {
                 "code": null,
                 "mode": "hold",

@@ -649,6 +649,13 @@ export class TouchControlsBuilderUi {
               </select>
             </label>
             <label style="display:inline-flex;align-items:center;gap:4px;">
+              <span style="color:#94a3b8;font-weight:700;">Notches:</span>
+              <select id="touch-w-switch-notches" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
+                <option value="2" ${(widget.switchNotches ?? 2) < 3 ? "selected" : ""}>2 (On / Off)</option>
+                <option value="3" ${(widget.switchNotches ?? 2) >= 3 ? "selected" : ""}>3 (Bottom / Mid / Top)</option>
+              </select>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;">
               <span style="color:#94a3b8;">Track Len (×):</span>
               <input id="touch-w-switch-len" type="number" step="0.1" min="1.4" max="3.8" class="dev-input" value="${(widget.switchTrackLength ?? 2.2).toFixed(1)}" style="width:52px;font-size:0.66rem;padding:1px 4px;" />
             </label>
@@ -1284,6 +1291,12 @@ export class TouchControlsBuilderUi {
     swModeSel?.addEventListener("change", () => {
       selected.switchSlideMode = swModeSel.value as "eitherDirectionToggles" | "directional";
       cb.onMutated(false);
+    });
+
+    const swNotchesSel = root.querySelector("#touch-w-switch-notches") as HTMLSelectElement | null;
+    swNotchesSel?.addEventListener("change", () => {
+      selected.switchNotches = Math.max(2, Math.min(3, Math.round(Number(swNotchesSel.value) || 2)));
+      cb.onMutated(true);
     });
 
     const swLenInput = root.querySelector("#touch-w-switch-len") as HTMLInputElement | null;

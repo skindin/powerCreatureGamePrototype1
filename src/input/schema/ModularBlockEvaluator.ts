@@ -3780,7 +3780,11 @@ export class ModularBlockEvaluator {
           tryAutoWalkOnFullBrakeStop(b);
 
           // Direct touch on the Roll/Accel joystick while in Walk mode immediately returns to ball/roll mode
-          // (even at empty energy or inside the aim deadzone, without accelerating).
+          // (only when Roll & Walk use separate left sticks — never hijacking a shared move/steer stick).
+          const touchWalkWid =
+            execCtx.touchStates && walkBlockForPreEval?.touchMoveVectorCode?.startsWith("Touch:")
+              ? walkBlockForPreEval.touchMoveVectorCode.split(":")[1]
+              : null;
           const prevTouchRollKey = `_touchRollPrevDown_${b.id}`;
           const isTouchRollDown = Boolean(
             execCtx.touchStates &&
@@ -3799,6 +3803,7 @@ export class ModularBlockEvaluator {
           }
           if (
             touchRollJustTouched &&
+            touchRollWid !== touchWalkWid &&
             char.locomotionMode === "walk" &&
             !isBraking
           ) {
@@ -3875,6 +3880,27 @@ export class ModularBlockEvaluator {
             (char as any)[prevFwdKey] = isFwdDownNow;
             const fwdJustPressed = isFwdDownNow && !wasFwdDown;
 
+            const isSprintDownNow = Boolean(
+              b.sprint?.code &&
+              isSlotActive(b.sprint, "hold", false, b.id, "roll.reenterSprint")
+            );
+            const prevSprintKey = `_rollReenterPrevSprint_${b.id}`;
+            const wasSprintDown = Boolean((char as any)[prevSprintKey]);
+            (char as any)[prevSprintKey] = isSprintDownNow;
+            const sprintJustPressed = isSprintDownNow && !wasSprintDown;
+
+            const touchAccelWid =
+              execCtx.touchStates && resolvedForwardTrigger?.code?.startsWith("Touch:")
+                ? resolvedForwardTrigger.code.split(":")[1]
+                : null;
+            const isTouchAccelWidgetTouching = Boolean(
+              touchAccelWid && execCtx.touchStates?.isWidgetTouching(touchAccelWid)
+            );
+            const prevAccelTouchKey = `_rollReenterPrevAccelTouch_${b.id}`;
+            const wasTouchAccelWidgetTouching = Boolean((char as any)[prevAccelTouchKey]);
+            (char as any)[prevAccelTouchKey] = isTouchAccelWidgetTouching;
+            const touchAccelJustTouched = isTouchAccelWidgetTouching && !wasTouchAccelWidgetTouching;
+
             const isMotionAccelDownNow = Boolean(
               b.accelerateInMotionTrigger?.code &&
               isSlotActive(b.accelerateInMotionTrigger, "hold", false, b.id, "roll.accelerateInMotion")
@@ -3942,7 +3968,9 @@ export class ModularBlockEvaluator {
             }
 
             if (char.locomotionMode === "walk" && !isBraking) {
-              const wantsAccelReenter = Boolean(b.reenterRollOnAccelerateTrigger) && (fwdJustPressed || motionAccelJustPressed);
+              const wantsAccelReenter =
+                Boolean(b.reenterRollOnAccelerateTrigger) &&
+                (fwdJustPressed || sprintJustPressed || (isFwdDownNow && touchAccelJustTouched) || motionAccelJustPressed);
               const wantsDirDoubleTapReenter = Boolean(b.reenterRollOnDoubleTapDirection) && dirDoubleTapped;
               if (wantsAccelReenter || wantsDirDoubleTapReenter) {
                 const hasRollEnergyNow = RollMovementCapability.hasRollEnergy(char, execCtx.dt);
@@ -3996,7 +4024,10 @@ export class ModularBlockEvaluator {
             rollHandledHorizontal = true;
             const rawVec = getTouchVector(b.touchMoveVectorCode);
             const rawMag = Math.hypot(rawVec.x, rawVec.y);
-            if (isTouchRollDown && !(char as any)[forwardModeKey]) {
+            const accelOnSameStick = Boolean(
+              touchRollWid && b.forwardTrigger?.code?.startsWith(`Touch:${touchRollWid}:`)
+            );
+            if (accelOnSameStick && isTouchRollDown && !(char as any)[forwardModeKey]) {
               if (rawMag > 0.08) {
                 (char as any)[draggedBeforeHoldKey] = true;
               } else if (
@@ -4007,7 +4038,7 @@ export class ModularBlockEvaluator {
                 (char as any)[forwardModeKey] = true;
               }
             }
-            const isForwardMode = Boolean(isTouchRollDown && (char as any)[forwardModeKey]);
+            const isForwardMode = Boolean(accelOnSameStick && isTouchRollDown && (char as any)[forwardModeKey]);
             (char as any)._touchRollForwardModeActive = isForwardMode;
 
             const inBaseLayer = Boolean(
@@ -4095,6 +4126,29 @@ export class ModularBlockEvaluator {
                   isSprinting = false;
                   char.isSprinting = false;
                 }
+              } else {
+                isSprinting = false;
+                char.isSprinting = false;
+              }
+            } else if (wantsAccel && !isBraking) {
+              // Separate throttle switch is engaged (Mid / Top) with left stick released: accelerate along velocity / facing
+              const velSpeed = Math.hypot(char.velocity.x, char.velocity.y);
+              let fwdDirX = Math.cos(char.facingAngle ?? 0);
+              let fwdDirY = Math.sin(char.facingAngle ?? 0);
+              if (velSpeed > 0.05) {
+                fwdDirX = char.velocity.x / velSpeed;
+                fwdDirY = char.velocity.y / velSpeed;
+              }
+              if (inMaxLayer && hasBaseRollEnergy && hasSprintEnergy) {
+                moveX += fwdDirX;
+                moveY += fwdDirY;
+                isSprinting = true;
+                char.isSprinting = true;
+              } else if ((inBaseLayer || (inMaxLayer && !sprintNeedsEnergy)) && hasBaseRollEnergy) {
+                moveX += fwdDirX;
+                moveY += fwdDirY;
+                isSprinting = false;
+                char.isSprinting = false;
               } else {
                 isSprinting = false;
                 char.isSprinting = false;

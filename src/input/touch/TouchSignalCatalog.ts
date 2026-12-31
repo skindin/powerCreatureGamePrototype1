@@ -8,6 +8,7 @@ import type {
 export type TouchSignalKind =
   | "press"
   | "switchOn"
+  | "notch"
   | "touch"
   | "tap"
   | "doubleTap"
@@ -118,13 +119,23 @@ export function getCompatibleTriggerOptions(widgets: TouchWidgetConfig[]): Touch
         { code: `Touch:${w.id}:hold`, label: `${name} — Hold (Past Threshold)` }
       );
     } else if (type === "switch") {
-      opts.push(
-        { code: `Touch:${w.id}:press`, label: `${name} — Active (Hold or Switch ON)` },
-        { code: `Touch:${w.id}:switchOn`, label: `${name} — Switch Locked ON` },
-        { code: `Touch:${w.id}:touch`, label: `${name} — Physical Touch / Hold` },
-        { code: `Touch:${w.id}:tap`, label: `${name} — Quick Tap (No Slide)` },
-        { code: `Touch:${w.id}:hold`, label: `${name} — Hold (No Slide)` }
-      );
+      const notchCount = Math.max(2, Math.round(w.switchNotches ?? 2));
+      if (notchCount >= 3) {
+        opts.push({ code: `Touch:${w.id}:switchOn`, label: `${name} — Any Active Notch (> 0)` });
+        for (let i = 0; i < notchCount; i++) {
+          const posLabel = i === 0 ? " (Bottom)" : i === notchCount - 1 ? " (Top)" : " (Middle)";
+          opts.push({ code: `Touch:${w.id}:notch:${i}`, label: `${name} — Notch ${i + 1}${posLabel}` });
+        }
+        opts.push({ code: `Touch:${w.id}:touch`, label: `${name} — Physical Touch` });
+      } else {
+        opts.push(
+          { code: `Touch:${w.id}:press`, label: `${name} — Active (Hold or Switch ON)` },
+          { code: `Touch:${w.id}:switchOn`, label: `${name} — Switch Locked ON` },
+          { code: `Touch:${w.id}:touch`, label: `${name} — Physical Touch / Hold` },
+          { code: `Touch:${w.id}:tap`, label: `${name} — Quick Tap (No Slide)` },
+          { code: `Touch:${w.id}:hold`, label: `${name} — Hold (No Slide)` }
+        );
+      }
     } else if (type === "joystick") {
       opts.push(
         { code: `Touch:${w.id}:touch`, label: `${name} — Any Touch / Hold` },
@@ -244,9 +255,15 @@ export function formatTouchSignalLabel(
     return `${wName} · ${rName}`;
   }
 
+  if (parsed.kind === "notch") {
+    const idx = Number(parsed.ringId ?? 0);
+    return `${wName} · Notch ${Number.isFinite(idx) ? idx + 1 : parsed.ringId}`;
+  }
+
   const kindLabels: Record<TouchSignalKind, string> = {
     press: "Press",
     switchOn: "Switch ON",
+    notch: "Notch",
     touch: "Touch",
     tap: "Tap",
     doubleTap: "Double Tap",
@@ -732,11 +749,11 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
 
 export function createDefaultSpeedBallTouchConfig(): TouchConfig {
   const base = createDefaultLaserGoatTouchConfig();
-  const widgets = (base.widgets || []).filter((w) => w.id !== "sprint_btn");
+  const widgets = (base.widgets || []).filter((w) => w.id !== "sprint_btn" && w.id !== "brake_stick");
   const moveIdx = widgets.findIndex((w) => w.id === "move_stick");
-  const rollStick: TouchWidgetConfig = {
+  const moveStick: TouchWidgetConfig = {
     id: "move_stick",
-    name: "Roll / Accel",
+    name: "Move / Steer",
     type: "joystick",
     x: 0.11,
     y: 0.72,
@@ -748,92 +765,72 @@ export function createDefaultSpeedBallTouchConfig(): TouchConfig {
     handleScale: 0.44,
     recenterOnTouch: true,
     activationZone: "leftHalf",
-    activationZoneStance: "roll",
     followDrag: true,
     followDragThreshold: 1.0,
     snapBackOnRelease: true,
-    centerDeadzone: 0.3,
+    centerDeadzone: 0.10,
     tapMaxMs: 220,
     holdMinMs: 220,
     enableDragCancel: false,
-    showCharacterRing: true,
+    showCharacterRing: false,
     rings: [
       {
-        id: "ring_roll_aim",
-        name: "Aim Direction (No Accel)",
+        id: "ring_move",
+        name: "Move / Steer",
         innerRadius: 0.0,
-        outerRadius: 0.3,
-        color: "#94a3b8",
-        icon: "🧭",
-        includeBeyondOuter: false,
-      },
-      {
-        id: "ring_roll_base",
-        name: "Base Acceleration",
-        innerRadius: 0.3,
         outerRadius: 1.0,
         color: "#38bdf8",
         icon: "🌀",
         includeBeyondOuter: true,
       },
-      {
-        id: "ring_roll_max",
-        name: "Max Acceleration Edge",
-        innerRadius: 1.0,
-        outerRadius: 1.0,
-        color: "#f59e0b",
-        icon: "⚡",
-        includeBeyondOuter: true,
-        edgeOnly: true,
-      },
     ],
   };
-  const brakeStick: TouchWidgetConfig = {
-    id: "brake_stick",
-    name: "Brake / Walk",
-    type: "joystick",
+  const brakeBtn: TouchWidgetConfig = {
+    id: "brake_btn",
+    name: "Brake",
+    type: "button",
     x: 0.26,
     y: 0.78,
-    scale: 0.165,
+    scale: 0.082,
     color: "#ef4444",
     icon: "🛑",
     visibilityCondition: "always",
-    appearance: "handleOnlyUntilActive",
-    handleScale: 0.44,
-    recenterOnTouch: true,
-    activationZone: "leftHalf",
-    activationZoneStance: "walk",
-    followDrag: true,
-    followDragThreshold: 1.0,
-    snapBackOnRelease: true,
-    centerDeadzone: 0.1,
     tapMaxMs: 220,
     holdMinMs: 220,
-    enableDragCancel: false,
-    rings: [
-      {
-        id: "ring_brake_walk",
-        name: "Walk Move",
-        innerRadius: 0.0,
-        outerRadius: 1.0,
-        color: "#38bdf8",
-        icon: "🚶",
-        includeBeyondOuter: true,
-      },
-    ],
+  };
+  const accelSwitch: TouchWidgetConfig = {
+    id: "accel_switch",
+    name: "Accel Throttle",
+    type: "switch",
+    x: 0.94,
+    y: 0.74,
+    scale: 0.068,
+    color: "#38bdf8",
+    icon: "🌀",
+    visibilityCondition: "always",
+    tapMaxMs: 220,
+    holdMinMs: 220,
+    switchAxis: "vertical",
+    switchTrackLength: 2.5,
+    switchAppearance: "full",
+    switchSlideMode: "directional",
+    switchNotches: 3,
+    switchNotchIcons: ["⏸", "🌀", "⚡"],
+    switchNotchColors: ["#94a3b8", "#38bdf8", "#f59e0b"],
   };
   if (moveIdx >= 0) {
-    widgets.splice(moveIdx, 1, rollStick, brakeStick);
+    widgets.splice(moveIdx, 1, moveStick, brakeBtn);
   } else {
-    widgets.unshift(rollStick, brakeStick);
+    widgets.unshift(moveStick, brakeBtn);
   }
+  widgets.push(accelSwitch);
 
   const baseBlocks: ControlBlock[] = (base.blocks || []).map((b) => {
     if (b.type === "walkSprint") {
       return {
         ...b,
         mode: "analogStick" as const,
-        touchMoveVectorCode: "Touch:brake_stick:ringVec:ring_brake_walk",
+        touchMoveVectorCode: "Touch:move_stick:ringVec:ring_move",
         sprint: {
           code: null,
           mode: "hold" as const,
@@ -863,16 +860,16 @@ export function createDefaultSpeedBallTouchConfig(): TouchConfig {
     mode: "stickDirectionDriveButton",
     touchMoveVectorCode: "Touch:move_stick:rawVector",
     forwardTrigger: {
-      code: "Touch:move_stick:ring:ring_roll_base",
+      code: "Touch:accel_switch:switchOn",
       requireCleanPress: false,
     },
     sprint: {
-      code: "Touch:move_stick:ring:ring_roll_max",
+      code: "Touch:accel_switch:notch:2",
       mode: "hold",
       requireCleanPress: false,
     },
     brake: {
-      code: "Touch:brake_stick:touch",
+      code: "Touch:brake_btn:press",
       requireCleanPress: false,
     },
     autoWalkOnFullBrakeStop: true,

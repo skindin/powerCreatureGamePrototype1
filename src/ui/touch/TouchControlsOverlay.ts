@@ -23,6 +23,7 @@ interface WidgetDomNodes {
   lockPieRing?: HTMLElement;
   lockBadge?: HTMLElement;
   detentNeg?: HTMLElement;
+  detentMid?: HTMLElement;
   detentPos?: HTMLElement;
   springTrack?: HTMLElement;
   springDetent?: HTMLElement;
@@ -485,8 +486,11 @@ export class TouchControlsOverlay {
         return d;
       };
       const detentNeg = mkDetent();
+      const detentMid = mkDetent();
+      detentMid.style.display = "none";
       const detentPos = mkDetent();
       track.appendChild(detentNeg);
+      track.appendChild(detentMid);
       track.appendChild(detentPos);
       this.overlayEl.appendChild(track);
 
@@ -514,6 +518,7 @@ export class TouchControlsOverlay {
 
       nodes.base = track;
       nodes.detentNeg = detentNeg;
+      nodes.detentMid = detentMid;
       nodes.detentPos = detentPos;
       nodes.handle = handle;
       nodes.handleIcon = handleIcon;
@@ -690,9 +695,12 @@ export class TouchControlsOverlay {
       }
       const color = widget.color || "#38bdf8";
       const icon =
-        widget.id === "brake_stick" && curStance === "walk"
+        (widget.id === "brake_stick" || (widget.id === "move_stick" && char?.rollMovementModule?.enabled)) &&
+        curStance === "walk"
           ? "🚶"
-          : getWidgetIcon(widget);
+          : widget.id === "move_stick" && char?.rollMovementModule?.enabled && curStance === "roll"
+            ? "🌀"
+            : getWidgetIcon(widget);
       const slotPos = stancePair
         ? (zoneStanceOk ? stancePair.leftSlot : stancePair.rightSlot)
         : { x: widget.x ?? 0.5, y: widget.y ?? 0.5 };
@@ -1171,8 +1179,90 @@ export class TouchControlsOverlay {
           }
         }
       } else if (kind === "switch") {
+        const notchCount = Math.max(2, Math.round(widget.switchNotches ?? 2));
         const diam = radiusPx * 2;
         const isHorizontal = widget.switchAxis === "horizontal";
+
+        if (notchCount >= 3) {
+          const trackMult = widget.switchTrackLength ?? 2.5;
+          const halfSpanPx = Math.max(38, radiusPx * Math.max(1.1, trackMult - 1.0) * 0.92);
+          const trackLenPx = diam + halfSpanPx * 2 + 10;
+          const curNotch = Math.max(0, Math.min(notchCount - 1, st?.switchNotch ?? 0));
+          const visNotch = isTouching && st ? st.switchVisualNotch : curNotch;
+          const frac = visNotch / (notchCount - 1);
+          const offsetPx = isHorizontal ? (2 * frac - 1) * halfSpanPx : (1 - 2 * frac) * halfSpanPx;
+          const offsetX = isHorizontal ? offsetPx : 0;
+          const offsetY = isHorizontal ? 0 : offsetPx;
+
+          const defaultColors = ["#94a3b8", "#38bdf8", "#f59e0b"];
+          const defaultIcons = ["⏸", "🌀", "⚡"];
+          const notchColor = widget.switchNotchColors?.[curNotch] || defaultColors[curNotch] || color;
+          const notchIcon = widget.switchNotchIcons?.[curNotch] || defaultIcons[curNotch] || icon;
+          const isActive = curNotch > 0;
+
+          // Hit target spans the full track so direct taps on any notch jump straight there
+          nodes.root.style.display = "block";
+          nodes.root.style.left = `${homePxX}px`;
+          nodes.root.style.top = `${homePxY}px`;
+          nodes.root.style.width = `${isHorizontal ? trackLenPx + 12 : Math.max(diam + 18, 56)}px`;
+          nodes.root.style.height = `${isHorizontal ? Math.max(diam + 18, 56) : trackLenPx + 12}px`;
+          nodes.root.style.borderRadius = "999px";
+          nodes.root.style.background = "transparent";
+
+          if (nodes.base) {
+            nodes.base.style.display = "block";
+            nodes.base.style.left = `${homePxX}px`;
+            nodes.base.style.top = `${homePxY}px`;
+            nodes.base.style.width = `${isHorizontal ? trackLenPx : diam + 10}px`;
+            nodes.base.style.height = `${isHorizontal ? diam + 10 : trackLenPx}px`;
+            nodes.base.style.borderColor = isActive ? notchColor : "rgba(255,255,255,0.34)";
+            nodes.base.style.boxShadow = isActive ? `0 0 10px ${notchColor}66` : "none";
+
+            const setDot = (dot: HTMLElement | undefined, notchIdx: number, leftVal: string, topVal: string) => {
+              if (!dot) return;
+              dot.style.display = "block";
+              dot.style.left = leftVal;
+              dot.style.top = topVal;
+              const dCol = widget.switchNotchColors?.[notchIdx] || defaultColors[notchIdx] || color;
+              const on = curNotch === notchIdx;
+              dot.style.borderColor = on ? "#ffffff" : `${dCol}99`;
+              dot.style.background = on ? dCol : "transparent";
+              dot.style.boxShadow = on ? `0 0 8px ${dCol}` : "none";
+            };
+            if (isHorizontal) {
+              setDot(nodes.detentNeg, 0, "14px", "50%");
+              setDot(nodes.detentMid, 1, "50%", "50%");
+              setDot(nodes.detentPos, notchCount - 1, "calc(100% - 14px)", "50%");
+            } else {
+              setDot(nodes.detentNeg, notchCount - 1, "50%", "14px");
+              setDot(nodes.detentMid, 1, "50%", "50%");
+              setDot(nodes.detentPos, 0, "50%", "calc(100% - 14px)");
+            }
+          }
+
+          if (nodes.handle) {
+            nodes.handle.style.display = "flex";
+            nodes.handle.style.left = `${homePxX}px`;
+            nodes.handle.style.top = `${homePxY}px`;
+            nodes.handle.style.width = `${diam}px`;
+            nodes.handle.style.height = `${diam}px`;
+            const scaleVal = isTouching ? 1.05 : isActive ? 0.96 : 1;
+            nodes.handle.style.transform = `translate(calc(-50% + ${offsetX.toFixed(1)}px), calc(-50% + ${offsetY.toFixed(1)}px)) scale(${scaleVal})`;
+            nodes.handle.style.border = `2px solid ${isTouching ? "#ffffff" : notchColor}`;
+            nodes.handle.style.background = isActive ? `${notchColor}88` : "rgba(15, 23, 42, 0.72)";
+            nodes.handle.style.boxShadow = isActive
+              ? `0 0 12px ${notchColor}99, inset 0 2px 6px rgba(0,0,0,0.45)`
+              : "0 4px 14px rgba(0,0,0,0.42)";
+            nodes.handle.style.opacity = isActive || isTouching ? "0.98" : "0.78";
+          }
+          if (nodes.handleIcon) {
+            nodes.handleIcon.textContent = notchIcon;
+            nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.44)}px`;
+          }
+          continue;
+        }
+
+        if (nodes.detentMid) nodes.detentMid.style.display = "none";
         const isDirectional = (widget.switchSlideMode || "directional") === "directional";
         const trackMult = widget.switchTrackLength ?? 2.2;
         const throwPx = isDirectional

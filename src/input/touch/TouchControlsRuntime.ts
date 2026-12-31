@@ -64,6 +64,8 @@ export interface LiveTouchWidgetState {
   switchDetentEngaged: boolean;
   switchDetentDir: number;
   switchVisualOffset: number;
+  switchNotch: number;
+  switchVisualNotch: number;
   // Lock button drag-to-lock state
   lockDragActive: boolean;
   lockDragTargetWidgetId: string | null;
@@ -242,6 +244,8 @@ export class TouchControlsRuntime {
         switchDetentEngaged: false,
         switchDetentDir: 0,
         switchVisualOffset: 0,
+        switchNotch: 0,
+        switchVisualNotch: 0,
         lockDragActive: false,
         lockDragTargetWidgetId: null,
         startPxX: 0,
@@ -665,6 +669,8 @@ export class TouchControlsRuntime {
       st.switchDetentEngaged = false;
       st.switchDetentDir = 0;
       st.switchVisualOffset = 0;
+      st.switchNotch = 0;
+      st.switchVisualNotch = 0;
       st.lockDragActive = false;
       st.lockDragTargetWidgetId = null;
       st.pendingDeltaPxX = 0;
@@ -801,11 +807,15 @@ export class TouchControlsRuntime {
     st.activeRingIds.clear();
     st.ringVectors.clear();
     if (kind === "switch") {
-      st.switchOnAtTouchStart = st.switchOn;
-      st.switchDragActive = false;
-      st.switchDetentEngaged = false;
-      st.switchDetentDir = 0;
-      st.switchVisualOffset = 0;
+      if ((widget.switchNotches ?? 2) >= 3) {
+        st.switchDragActive = true;
+      } else {
+        st.switchOnAtTouchStart = st.switchOn;
+        st.switchDragActive = false;
+        st.switchDetentEngaged = false;
+        st.switchDetentDir = 0;
+        st.switchVisualOffset = 0;
+      }
     }
 
     this.updateWidgetGeometry(widget, st, localX, localY, w, h, now);
@@ -877,7 +887,10 @@ export class TouchControlsRuntime {
           this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
         }
       } else if (kind === "switch") {
-        if (!st.switchDragActive && heldMs < tapMaxMs) {
+        if ((widget?.switchNotches ?? 2) >= 3) {
+          st.switchVisualNotch = st.switchNotch;
+          st.switchOn = st.switchNotch > 0;
+        } else if (!st.switchDragActive && heldMs < tapMaxMs) {
           this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
           if (st.switchOnAtTouchStart) {
             st.switchOn = false;
@@ -1518,8 +1531,42 @@ export class TouchControlsRuntime {
     }
 
     if (kind === "switch") {
-      const radiusPx = Math.max(22, (widget.scale ?? 0.085) * containerH);
+      const notchCount = Math.max(2, Math.round(widget.switchNotches ?? 2));
       const isHorizontal = widget.switchAxis === "horizontal";
+
+      if (notchCount >= 3) {
+        const radiusPx = Math.max(20, (widget.scale ?? 0.068) * containerH);
+        const trackMult = widget.switchTrackLength ?? 2.5;
+        const halfSpanPx = Math.max(38, radiusPx * Math.max(1.1, trackMult - 1.0) * 0.92);
+        const rawFrac = isHorizontal
+          ? (localX - (st.basePxX - halfSpanPx)) / (2 * halfSpanPx)
+          : (st.basePxY + halfSpanPx - localY) / (2 * halfSpanPx);
+        const t = Math.max(0, Math.min(notchCount - 1, rawFrac * (notchCount - 1)));
+        let nextNotch = Math.max(0, Math.min(notchCount - 1, st.switchNotch));
+        while (nextNotch < notchCount - 1 && t >= nextNotch + 0.52) nextNotch++;
+        while (nextNotch > 0 && t <= nextNotch - 0.52) nextNotch--;
+        if (nextNotch !== st.switchNotch) {
+          st.switchNotch = nextNotch;
+          st.switchOn = nextNotch > 0;
+          try {
+            if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+              navigator.vibrate(nextNotch > 0 ? 12 : 8);
+            }
+          } catch {}
+        } else {
+          st.switchOn = st.switchNotch > 0;
+        }
+        const delta = t - st.switchNotch;
+        const pull = Math.sign(delta) * Math.pow(Math.min(1, Math.abs(delta) / 0.52), 1.35) * 0.28;
+        st.switchVisualNotch = Math.max(0, Math.min(notchCount - 1, st.switchNotch + pull));
+        const visFrac = st.switchVisualNotch / (notchCount - 1);
+        const offsetPx = isHorizontal ? (2 * visFrac - 1) * halfSpanPx : (1 - 2 * visFrac) * halfSpanPx;
+        st.thumbPxX = isHorizontal ? st.basePxX + offsetPx : st.basePxX;
+        st.thumbPxY = isHorizontal ? st.basePxY : st.basePxY + offsetPx;
+        return;
+      }
+
+      const radiusPx = Math.max(22, (widget.scale ?? 0.085) * containerH);
       const slideMode = widget.switchSlideMode || "directional";
       const axisDelta = isHorizontal ? localX - st.startPxX : localY - st.startPxY;
       const dragStartPx = Math.max(10, radiusPx * 0.24);
@@ -1838,7 +1885,9 @@ export class TouchControlsRuntime {
       }
 
       const isVirtuallyActive =
-        st.touching || (kind === "joystick" && st.lockedActive) || (kind === "switch" && st.switchOn);
+        st.touching ||
+        (kind === "joystick" && st.lockedActive) ||
+        (kind === "switch" && (st.switchOn || st.switchNotch > 0 || (w.switchNotches ?? 2) >= 3));
       if (!isVirtuallyActive) continue;
 
       if (st.touching) {
@@ -1855,21 +1904,39 @@ export class TouchControlsRuntime {
           this.analogValues.set(`Touch:${w.id}:hold`, 1.0);
         }
       } else if (kind === "switch") {
-        if (st.touching) {
-          this.activeCodes.add(`Touch:${w.id}:touch`);
-          this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
-          if (st.isHold && !st.switchDragActive) {
-            this.activeCodes.add(`Touch:${w.id}:hold`);
-            this.analogValues.set(`Touch:${w.id}:hold`, 1.0);
+        const notchCount = Math.max(2, Math.round(w.switchNotches ?? 2));
+        if (notchCount >= 3) {
+          const curNotch = Math.max(0, Math.min(notchCount - 1, st.switchNotch));
+          if (st.touching) {
+            this.activeCodes.add(`Touch:${w.id}:touch`);
+            this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
           }
-        }
-        if (st.switchOn) {
-          this.activeCodes.add(`Touch:${w.id}:switchOn`);
-          this.analogValues.set(`Touch:${w.id}:switchOn`, 1.0);
-        }
-        if (st.switchOn || (st.touching && !st.switchDragActive)) {
-          this.activeCodes.add(`Touch:${w.id}:press`);
-          this.analogValues.set(`Touch:${w.id}:press`, 1.0);
+          this.activeCodes.add(`Touch:${w.id}:notch:${curNotch}`);
+          this.analogValues.set(`Touch:${w.id}:notch:${curNotch}`, 1.0);
+          if (curNotch > 0) {
+            const level = curNotch / (notchCount - 1);
+            this.activeCodes.add(`Touch:${w.id}:switchOn`);
+            this.analogValues.set(`Touch:${w.id}:switchOn`, level);
+            this.activeCodes.add(`Touch:${w.id}:press`);
+            this.analogValues.set(`Touch:${w.id}:press`, level);
+          }
+        } else {
+          if (st.touching) {
+            this.activeCodes.add(`Touch:${w.id}:touch`);
+            this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
+            if (st.isHold && !st.switchDragActive) {
+              this.activeCodes.add(`Touch:${w.id}:hold`);
+              this.analogValues.set(`Touch:${w.id}:hold`, 1.0);
+            }
+          }
+          if (st.switchOn) {
+            this.activeCodes.add(`Touch:${w.id}:switchOn`);
+            this.analogValues.set(`Touch:${w.id}:switchOn`, 1.0);
+          }
+          if (st.switchOn || (st.touching && !st.switchDragActive)) {
+            this.activeCodes.add(`Touch:${w.id}:press`);
+            this.analogValues.set(`Touch:${w.id}:press`, 1.0);
+          }
         }
       } else if (kind === "joystick") {
         // Re-check centerHold time threshold and centerHold position-lock pie progress even when finger stays stationary

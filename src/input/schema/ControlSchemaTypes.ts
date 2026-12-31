@@ -1284,6 +1284,9 @@ export interface TouchWidgetConfig {
   switchTrackLength?: number; // Multiplier of button diameter (default 2.2)
   switchAppearance?: "full" | "handleOnlyUntilDragged"; // Default "handleOnlyUntilDragged"
   switchSlideMode?: "eitherDirectionToggles" | "directional"; // Default "directional" (Up/Right = ON, Down/Left = OFF)
+  switchNotches?: number; // Number of latching detent positions (default 2 for On/Off; 3 for Bottom/Mid/Top throttle)
+  switchNotchIcons?: string[]; // Optional per-notch icon overrides (index 0 = bottom/left)
+  switchNotchColors?: string[]; // Optional per-notch color overrides (index 0 = bottom/left)
   // Button lock-toggle options
   lockTargetGroup?: string; // Button option: tapping toggles Position Lock for joysticks in this Lock Group (e.g. "aim")
   lockTargetWidgetId?: string; // Optional default joystick widget ID to lock when nothing in lockTargetGroup is currently touched or locked
