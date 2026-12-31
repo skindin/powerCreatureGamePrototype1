@@ -1,6 +1,6 @@
 {
-  "version": 337,
-  "lastSaved": "2026-12-31T09:04:58.916Z",
+  "version": 338,
+  "lastSaved": "2026-12-31T09:08:09.230Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -995,7 +995,7 @@
     "masterVolume": 0.75,
     "masterMuted": false,
     "playlistLoop": true,
-    "shuffle": true,
+    "shuffle": false,
     "autoPlay": true,
     "tracks": [
       {
