@@ -13,7 +13,11 @@ import { OnlineRoomClient } from "./network/OnlineRoomClient.js";
 import { OnlineSessionManager, type OnlineSessionDOMElements } from "./network/OnlineSessionManager.js";
 import { OnlineHudController } from "./network/OnlineHudController.js";
 import type { LeaderboardEntry } from "./network/RelayClient.js";
-import { OnlineUsernamePrompt } from "./ui/OnlineUsernamePrompt.js";
+import {
+  OnlineUsernamePrompt,
+  getSavedPlayerHandle,
+  savePlayerHandle,
+} from "./ui/OnlineUsernamePrompt.js";
 import { DeployNotifier } from "./ui/DeployNotifier.js";
 import { PwaInstallPrompt } from "./ui/PwaInstallPrompt.js";
 import { OfflineModeController } from "./ui/OfflineModeController.js";
@@ -1418,6 +1422,10 @@ async function bootstrap(): Promise<void> {
             : targetGamepadIndex !== null
               ? `Controller #${targetGamepadIndex + 1}`
               : undefined;
+          const existingCustom =
+            p.character?.hasCustomName && !isReservedOrArchetypeName(p.name, prefabManager)
+              ? p.name.trim()
+              : null;
           return {
             key: `rename:${p.id}`,
             localPlayerId: p.id,
@@ -1425,7 +1433,7 @@ async function bootstrap(): Promise<void> {
             onlineConnectionOrder,
             assignedColor,
             deviceLabel,
-            defaultUsername: p.name || `Player ${localJoinOrder}`,
+            defaultUsername: existingCustom || getSavedPlayerHandle(localJoinOrder) || `Player ${localJoinOrder}`,
             targetGamepadIndex,
             title: "Edit Username",
             onSubmit: (rawName, isCustom) => {
@@ -1441,7 +1449,16 @@ async function bootstrap(): Promise<void> {
     const localJoinOrder = primary ? gameLoop.playerManager.getOrAssignLocalJoinOrder(primary.id) : 1;
     const onlineConnectionOrder = primary?.playerNumber ?? onlineClient.playerNumber ?? 1;
     const assignedColor = primary?.color ?? onlineClient.assignedColor;
-    const currentHandle = primary?.name || onlineClient.playerName || `Player ${localJoinOrder}`;
+    const existingCustom =
+      primary?.character?.hasCustomName && !isReservedOrArchetypeName(primary.name, prefabManager)
+        ? primary.name.trim()
+        : null;
+    const currentHandle =
+      existingCustom ||
+      getSavedPlayerHandle(localJoinOrder) ||
+      primary?.name ||
+      onlineClient.playerName ||
+      `Player ${localJoinOrder}`;
 
     onlineUsernamePrompt.enqueue({
       key: "rename:primary",
@@ -1459,10 +1476,7 @@ async function bootstrap(): Promise<void> {
         }
         const resolved = resolvePlayerDisplayName(rawName, onlineConnectionOrder, prefabManager);
         onlineClient.renamePlayer(resolved, primary?.id ?? "keyboard");
-        try {
-          if (isCustom) localStorage.setItem("pcg_player_handle", resolved);
-          else localStorage.removeItem("pcg_player_handle");
-        } catch { }
+        savePlayerHandle(localJoinOrder, resolved, isCustom);
         if (primary) {
           gameLoop.playerManager.renamePlayer(primary.id, resolved);
           primary.name = resolved;
