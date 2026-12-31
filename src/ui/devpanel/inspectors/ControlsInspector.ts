@@ -1970,6 +1970,7 @@ export class ControlsInspector {
       slotName === "forwardTrigger" ||
       slotName === "sprint" ||
       slotName === "brake" ||
+      slotName === "additionalBrake" ||
       slotName === "aimTrigger" ||
       slotName === "activationTrigger" ||
       slotName === "consume" ||
@@ -2751,6 +2752,9 @@ export class ControlsInspector {
               </div>
               <div>
                 ${this.renderInputSlot(b.id, "brake", b.brake, "🛑 Active Brake (Hold to Stop)")}
+                <div style="margin-top: 6px;">
+                  ${this.renderInputSlot(b.id, "additionalBrake", b.additionalBrake, "🛑 Secondary Brake (Optional)")}
+                </div>
                 <div style="font-size: 0.60rem; color: #64748b; margin-top: 4px; line-height: 1.3;">
                   Applies strong braking deceleration. While released, the ball rolls freely with natural roll resistance.
                 </div>

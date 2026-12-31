@@ -491,6 +491,9 @@ export function buildDynamicControlLegend(
           pushItem(b, "doubleTapSprint", ["2× Move"], "Fast Roll");
         }
         pushSlot(b, "brake", b.brake, "Brake");
+        if (b.additionalBrake?.code) {
+          pushSlot(b, "additionalBrake", b.additionalBrake, "Brake (Alt)");
+        }
         break;
       }
 

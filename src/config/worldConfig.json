@@ -3634,7 +3634,8 @@
             "switchAxis": "vertical",
             "switchTrackLength": 2.2,
             "switchAppearance": "handleOnlyUntilDragged",
-            "switchSlideMode": "directional"
+            "switchSlideMode": "directional",
+            "switchSnapInPlace": true
           },
           {
             "id": "sprint_btn",
@@ -7766,7 +7767,8 @@
                 "switchAxis": "vertical",
                 "switchTrackLength": 2.2,
                 "switchAppearance": "handleOnlyUntilDragged",
-                "switchSlideMode": "directional"
+                "switchSlideMode": "directional",
+                "switchSnapInPlace": true
               },
               {
                 "id": "sprint_btn",
@@ -10953,7 +10955,8 @@
               "switchAxis": "vertical",
               "switchTrackLength": 2.2,
               "switchAppearance": "handleOnlyUntilDragged",
-              "switchSlideMode": "directional"
+              "switchSlideMode": "directional",
+              "switchSnapInPlace": true
             },
             {
               "id": "sprint_btn",
@@ -19133,7 +19136,8 @@
                 "switchAxis": "vertical",
                 "switchTrackLength": 2.2,
                 "switchAppearance": "handleOnlyUntilDragged",
-                "switchSlideMode": "directional"
+                "switchSlideMode": "directional",
+                "switchSnapInPlace": true
               },
               {
                 "id": "melee_btn",
@@ -19188,7 +19192,13 @@
                   "#94a3b8",
                   "#38bdf8",
                   "#f59e0b"
-                ]
+                ],
+                "switchSnapInPlace": true,
+                "switchNegativeNotch": true,
+                "switchNegativeNotchSpringBack": true,
+                "switchNegativeNotchLabel": "Brake",
+                "switchNegativeNotchIcon": "🛑",
+                "switchNegativeNotchColor": "#ef4444"
               }
             ],
             "rules": [],
@@ -19220,7 +19230,11 @@
                 "reenterRollOnDoubleTapDirection": false,
                 "faceRollDirection": true,
                 "showRollTrajectory": true,
-                "showTriggerMeter": false
+                "showTriggerMeter": false,
+                "additionalBrake": {
+                  "code": "Touch:accel_switch:notch:-1",
+                  "requireCleanPress": false
+                }
               },
               {
                 "type": "stanceAbilityGate",
@@ -22160,7 +22174,8 @@
               "switchAxis": "vertical",
               "switchTrackLength": 2.2,
               "switchAppearance": "handleOnlyUntilDragged",
-              "switchSlideMode": "directional"
+              "switchSlideMode": "directional",
+              "switchSnapInPlace": true
             },
             {
               "id": "melee_btn",
@@ -22215,7 +22230,13 @@
                 "#94a3b8",
                 "#38bdf8",
                 "#f59e0b"
-              ]
+              ],
+              "switchSnapInPlace": true,
+              "switchNegativeNotch": true,
+              "switchNegativeNotchSpringBack": true,
+              "switchNegativeNotchLabel": "Brake",
+              "switchNegativeNotchIcon": "🛑",
+              "switchNegativeNotchColor": "#ef4444"
             }
           ],
           "rules": [],
@@ -22247,7 +22268,11 @@
               "reenterRollOnDoubleTapDirection": false,
               "faceRollDirection": true,
               "showRollTrajectory": true,
-              "showTriggerMeter": false
+              "showTriggerMeter": false,
+              "additionalBrake": {
+                "code": "Touch:accel_switch:notch:-1",
+                "requireCleanPress": false
+              }
             },
             {
               "type": "stanceAbilityGate",
@@ -28709,7 +28734,8 @@
                 "tapTogglesPositionLock": false,
                 "positionLockGroup": "aim",
                 "tapTogglesAltMode": true,
-                "buttonModeSpringSwitch": "down"
+                "buttonModeSpringSwitch": "down",
+                "switchSnapInPlace": true
               },
               {
                 "id": "gun_stick",
@@ -28867,7 +28893,8 @@
                 "switchAxis": "vertical",
                 "switchTrackLength": 2.2,
                 "switchAppearance": "handleOnlyUntilDragged",
-                "switchSlideMode": "directional"
+                "switchSlideMode": "directional",
+                "switchSnapInPlace": true
               },
               {
                 "id": "sprint_btn",
@@ -32011,7 +32038,8 @@
               "tapTogglesPositionLock": false,
               "positionLockGroup": "aim",
               "tapTogglesAltMode": true,
-              "buttonModeSpringSwitch": "down"
+              "buttonModeSpringSwitch": "down",
+              "switchSnapInPlace": true
             },
             {
               "id": "gun_stick",
@@ -32169,7 +32197,8 @@
               "switchAxis": "vertical",
               "switchTrackLength": 2.2,
               "switchAppearance": "handleOnlyUntilDragged",
-              "switchSlideMode": "directional"
+              "switchSlideMode": "directional",
+              "switchSnapInPlace": true
             },
             {
               "id": "sprint_btn",

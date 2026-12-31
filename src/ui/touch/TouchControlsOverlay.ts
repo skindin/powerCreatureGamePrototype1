@@ -26,6 +26,7 @@ interface WidgetDomNodes {
   detentNeg?: HTMLElement;
   detentMid?: HTMLElement;
   detentPos?: HTMLElement;
+  detentSub?: HTMLElement;
   springTrack?: HTMLElement;
   springDetent?: HTMLElement;
   dragPuck?: HTMLElement;
@@ -564,9 +565,12 @@ export class TouchControlsOverlay {
       const detentMid = mkDetent();
       detentMid.style.display = "none";
       const detentPos = mkDetent();
+      const detentSub = mkDetent();
+      detentSub.style.display = "none";
       track.appendChild(detentNeg);
       track.appendChild(detentMid);
       track.appendChild(detentPos);
+      track.appendChild(detentSub);
       this.overlayEl.appendChild(track);
 
       // Circular knob (looks just like a circular button when idle/tapping/holding)
@@ -594,6 +598,7 @@ export class TouchControlsOverlay {
       nodes.detentNeg = detentNeg;
       nodes.detentMid = detentMid;
       nodes.detentPos = detentPos;
+      nodes.detentSub = detentSub;
       nodes.handle = handle;
       nodes.handleIcon = handleIcon;
     } else if (kind === "trackpad") {
@@ -1471,13 +1476,19 @@ export class TouchControlsOverlay {
           const trackMult = widget.switchTrackLength ?? 2.5;
           const halfSpanPx = Math.max(38, radiusPx * Math.max(1.1, trackMult - 1.0) * 0.92);
           const totalSpanPx = halfSpanPx * 2;
-          const trackLenPx = diam + totalSpanPx + 10;
-          const trackCx = homePxX + (isHorizontal ? halfSpanPx : 0);
-          const trackCy = homePxY - (isHorizontal ? 0 : halfSpanPx);
-          const curNotch = Math.max(0, Math.min(notchCount - 1, st?.switchNotch ?? 0));
+          const hasNeg = Boolean(widget.switchNegativeNotch);
+          const minNotch = hasNeg ? -1 : 0;
+          const maxNotch = notchCount - 1;
+          const stepPx = totalSpanPx / (notchCount - 1);
+          const trackSpanPx = (maxNotch - minNotch) * stepPx;
+          const trackLenPx = diam + trackSpanPx + 10;
+          const midOffsetPx = ((minNotch + maxNotch) / 2) * stepPx;
+          const trackCx = homePxX + (isHorizontal ? midOffsetPx : 0);
+          const trackCy = homePxY - (isHorizontal ? 0 : midOffsetPx);
+          const curNotch = Math.max(minNotch, Math.min(maxNotch, st?.switchNotch ?? 0));
           const showTrack =
             widget.switchAppearance === "full" ||
-            curNotch > 0 ||
+            curNotch !== 0 ||
             Boolean(isTouching && st?.switchDragActive);
           const defaultColors = ["#94a3b8", "#38bdf8", "#f59e0b"];
           const defaultIcons = ["⏸", "🌀", "⚡"];
@@ -1525,19 +1536,23 @@ export class TouchControlsOverlay {
           }
 
           const visNotch = isTouching && st ? st.switchVisualNotch : curNotch;
-          const frac = visNotch / (notchCount - 1);
-          const offsetPx = isHorizontal ? frac * totalSpanPx : -frac * totalSpanPx;
+          const offsetPx = isHorizontal ? visNotch * stepPx : -visNotch * stepPx;
           const offsetX = isHorizontal ? offsetPx : 0;
           const offsetY = isHorizontal ? 0 : offsetPx;
 
-          const notchColor = widget.switchNotchColors?.[curNotch] || defaultColors[curNotch] || color;
+          const notchColor =
+            curNotch < 0
+              ? (widget.switchNegativeNotchColor || "#ef4444")
+              : (widget.switchNotchColors?.[curNotch] || defaultColors[curNotch] || color);
           const notchIcon =
-            curNotch === 1
-              ? ((widget.icon && widget.icon.trim()) || widget.switchNotchIcons?.[1] || defaultIcons[1] || icon)
-              : (widget.switchNotchIcons?.[curNotch] || defaultIcons[curNotch] || icon);
-          const isActive = curNotch > 0;
+            curNotch < 0
+              ? (widget.switchNegativeNotchIcon || "🛑")
+              : curNotch === 1
+                ? ((widget.icon && widget.icon.trim()) || widget.switchNotchIcons?.[1] || defaultIcons[1] || icon)
+                : (widget.switchNotchIcons?.[curNotch] || defaultIcons[curNotch] || icon);
+          const isActive = curNotch !== 0;
 
-          // Hit target spans the full track anchored upward/rightward from home bottom/left
+          // Hit target spans the full track anchored from minNotch to maxNotch around home
           setStyle(nodes.root, "display", "block");
           setStyle(nodes.root, "left", `${trackCx.toFixed(1)}px`);
           setStyle(nodes.root, "top", `${trackCy.toFixed(1)}px`);
@@ -1555,25 +1570,32 @@ export class TouchControlsOverlay {
             setStyle(nodes.base, "borderColor", isActive ? notchColor : "rgba(255,255,255,0.34)");
             setStyle(nodes.base, "boxShadow", isActive ? `0 0 10px ${notchColor}66` : "none");
 
-            const setDot = (dot: HTMLElement | undefined, notchIdx: number, leftVal: string, topVal: string) => {
+            const setDotAtNotch = (dot: HTMLElement | undefined, notchIdx: number) => {
               if (!dot) return;
               setStyle(dot, "display", "block");
-              setStyle(dot, "left", leftVal);
-              setStyle(dot, "top", topVal);
-              const dCol = widget.switchNotchColors?.[notchIdx] || defaultColors[notchIdx] || color;
+              if (isHorizontal) {
+                setStyle(dot, "left", `${((notchIdx - minNotch) * stepPx + diam * 0.5 + 5).toFixed(1)}px`);
+                setStyle(dot, "top", "50%");
+              } else {
+                setStyle(dot, "left", "50%");
+                setStyle(dot, "top", `${((maxNotch - notchIdx) * stepPx + diam * 0.5 + 5).toFixed(1)}px`);
+              }
+              const dCol =
+                notchIdx < 0
+                  ? (widget.switchNegativeNotchColor || "#ef4444")
+                  : (widget.switchNotchColors?.[notchIdx] || defaultColors[notchIdx] || color);
               const on = curNotch === notchIdx;
               setStyle(dot, "borderColor", on ? "#ffffff" : `${dCol}99`);
               setStyle(dot, "background", on ? dCol : "transparent");
               setStyle(dot, "boxShadow", on ? `0 0 8px ${dCol}` : "none");
             };
-            if (isHorizontal) {
-              setDot(nodes.detentNeg, 0, "14px", "50%");
-              setDot(nodes.detentMid, 1, "50%", "50%");
-              setDot(nodes.detentPos, notchCount - 1, "calc(100% - 14px)", "50%");
-            } else {
-              setDot(nodes.detentNeg, notchCount - 1, "50%", "14px");
-              setDot(nodes.detentMid, 1, "50%", "50%");
-              setDot(nodes.detentPos, 0, "50%", "calc(100% - 14px)");
+            setDotAtNotch(nodes.detentNeg, maxNotch);
+            setDotAtNotch(nodes.detentMid, 1);
+            setDotAtNotch(nodes.detentPos, 0);
+            if (hasNeg) {
+              setDotAtNotch(nodes.detentSub, -1);
+            } else if (nodes.detentSub) {
+              setStyle(nodes.detentSub, "display", "none");
             }
           }
 
@@ -1608,6 +1630,7 @@ export class TouchControlsOverlay {
         }
 
         if (nodes.detentMid) setStyle(nodes.detentMid, "display", "none");
+        if (nodes.detentSub) setStyle(nodes.detentSub, "display", "none");
         const isDirectional = (widget.switchSlideMode || "directional") === "directional";
         const trackMult = widget.switchTrackLength ?? 2.2;
         const throwPx = isDirectional
