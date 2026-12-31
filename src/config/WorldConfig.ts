@@ -516,8 +516,8 @@ export interface SerializedMusicTrackConfig {
   fileName: string;
   url: string;
   volume: number;
-  muted: boolean;
-  solo: boolean;
+  muted?: boolean;
+  solo?: boolean;
   loop: boolean;
   autoPlay?: boolean;
 }
@@ -525,6 +525,9 @@ export interface SerializedMusicTrackConfig {
 export interface SerializedMusicMixerConfig {
   masterVolume: number;
   masterMuted: boolean;
+  playlistLoop?: boolean;
+  shuffle?: boolean;
+  autoPlay?: boolean;
   tracks: SerializedMusicTrackConfig[];
 }
 

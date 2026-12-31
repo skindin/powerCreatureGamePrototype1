@@ -1,7 +1,8 @@
 /**
- * MusicMixer: Browser-safe Web Audio API multi-track mixer with gapless looping,
- * per-track volume/mute/solo/seek, master volume/mute, localStorage master persistence,
- * and IndexedDB track persistence.
+ * MusicMixer: Browser-safe Web Audio API sequential playlist player with shuffle-on-load,
+ * playlist looping, optional single-track gapless looping, auto-play on load (gesture-unlocked),
+ * per-track volume/seek/reorder, master volume/mute, localStorage master persistence,
+ * IndexedDB track fallback, and WorldConfig persistence.
  */
 
 import type { SerializedMusicMixerConfig, SerializedMusicTrackConfig } from "../config/WorldConfig.js";
@@ -20,6 +21,8 @@ export interface MixerTrackSnapshot {
   loop: boolean;
   autoPlay: boolean;
   isPlaying: boolean;
+  isCurrent: boolean;
+  queuePosition: number;
   status: "loading" | "ready" | "error";
   errorMessage?: string;
   persistedUrl?: string;
@@ -38,7 +41,6 @@ interface InternalTrack {
   solo: boolean;
   loop: boolean;
   autoPlay: boolean;
-  pendingAutoPlay: boolean;
   isPlaying: boolean;
   status: "loading" | "ready" | "error";
   errorMessage?: string;
@@ -100,6 +102,17 @@ function isSupportedAudioFile(file: File): boolean {
   return AUDIO_EXT_REGEX.test(file.name);
 }
 
+function fisherYatesShuffle(arr: string[]): string[] {
+  const out = [...arr];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = out[i];
+    out[i] = out[j];
+    out[j] = tmp;
+  }
+  return out;
+}
+
 export class MusicMixer {
   private static instance: MusicMixer | null = null;
 
@@ -108,6 +121,15 @@ export class MusicMixer {
   private unlockBound: boolean = false;
   private masterVolume: number = 0.75;
   private masterMuted: boolean = false;
+
+  // Sequential playlist state
+  private playlistLoop: boolean = true;
+  private shuffle: boolean = false;
+  private playlistAutoPlay: boolean = true;
+  private playOrder: string[] = [];
+  private currentTrackId: string | null = null;
+  private pendingPlaylistAutoStart: boolean = false;
+
   private tracks: InternalTrack[] = [];
   private listeners: Set<(reason: MixerChangeReason) => void> = new Set();
   private idbPromise: Promise<IDBDatabase | null> | null = null;
@@ -188,13 +210,12 @@ export class MusicMixer {
       const ctx = this.ensureAudioContext();
       if (ctx && ctx.state === "suspended") {
         void ctx.resume().then(() => {
-          this.startPendingAutoPlayTracks();
+          this.tryStartPendingPlaylistAutoStart();
         }).catch(() => {});
       } else if (ctx && ctx.state === "running") {
-        this.startPendingAutoPlayTracks();
+        this.tryStartPendingPlaylistAutoStart();
       }
-      const stillPending = this.tracks.some((t) => t.pendingAutoPlay && t.status !== "error");
-      if (ctx && ctx.state === "running" && !stillPending) {
+      if (ctx && ctx.state === "running" && !this.pendingPlaylistAutoStart) {
         for (const ev of events) {
           window.removeEventListener(ev, unlock, true);
         }
@@ -225,23 +246,13 @@ export class MusicMixer {
     }
   }
 
-  private applyAllTrackGains(): void {
-    if (!this.ctx) return;
-    const anySolo = this.tracks.some((t) => t.solo);
-    for (const track of this.tracks) {
-      if (!track.gainNode) continue;
-      const effective = anySolo
-        ? track.solo && !track.muted
-          ? track.volume
-          : 0
-        : track.muted
-          ? 0
-          : track.volume;
-      try {
-        track.gainNode.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.015);
-      } catch {
-        track.gainNode.gain.value = effective;
-      }
+  private applyTrackGain(track: InternalTrack): void {
+    if (!this.ctx || !track.gainNode) return;
+    const effective = track.muted ? 0 : track.volume;
+    try {
+      track.gainNode.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.015);
+    } catch {
+      track.gainNode.gain.value = effective;
     }
   }
 
@@ -260,6 +271,145 @@ export class MusicMixer {
     return () => {
       this.listeners.delete(fn);
     };
+  }
+
+  // --- Queue / Shuffle / Loop Helpers ---
+
+  private getReadyTrackIds(): string[] {
+    const readySet = new Set<string>();
+    for (const t of this.tracks) {
+      if (t.status === "ready") readySet.add(t.id);
+    }
+    return this.playOrder.filter((id) => readySet.has(id));
+  }
+
+  private shouldSourceLoop(track: InternalTrack): boolean {
+    if (track.loop) return true;
+    if (!this.playlistLoop) return false;
+    return this.getReadyTrackIds().length === 1;
+  }
+
+  private syncActiveSourceLoopFlag(): void {
+    for (const t of this.tracks) {
+      if (t.sourceNode) {
+        t.sourceNode.loop = this.shouldSourceLoop(t);
+      }
+    }
+  }
+
+  private rebuildPlayOrder(forceReshuffle: boolean = false, avoidFirstId?: string | null): void {
+    const allIds = this.tracks.map((t) => t.id);
+    if (allIds.length === 0) {
+      this.playOrder = [];
+      this.currentTrackId = null;
+      return;
+    }
+
+    if (!this.shuffle) {
+      this.playOrder = allIds;
+    } else if (forceReshuffle) {
+      const playingTrack = this.tracks.find((t) => t.isPlaying);
+      if (playingTrack && !avoidFirstId) {
+        const rest = fisherYatesShuffle(allIds.filter((id) => id !== playingTrack.id));
+        this.playOrder = [playingTrack.id, ...rest];
+      } else {
+        let shuffled = fisherYatesShuffle(allIds);
+        if (avoidFirstId && shuffled.length > 1 && shuffled[0] === avoidFirstId) {
+          const swapIdx = 1 + Math.floor(Math.random() * (shuffled.length - 1));
+          const tmp = shuffled[0];
+          shuffled[0] = shuffled[swapIdx];
+          shuffled[swapIdx] = tmp;
+        }
+        this.playOrder = shuffled;
+      }
+    } else {
+      // Preserve existing shuffled order; prune removed IDs and append newly added ones
+      const validSet = new Set(allIds);
+      const kept = this.playOrder.filter((id) => validSet.has(id));
+      const keptSet = new Set(kept);
+      const added = allIds.filter((id) => !keptSet.has(id));
+      this.playOrder = [...kept, ...added];
+    }
+
+    if (this.currentTrackId && !allIds.includes(this.currentTrackId)) {
+      this.currentTrackId = this.playOrder[0] ?? null;
+    }
+  }
+
+  private stopOtherTracks(exceptId: string | null): void {
+    for (const track of this.tracks) {
+      if (track.id === exceptId) continue;
+      if (track.sourceNode) {
+        this.detachSourceNode(track);
+      }
+      track.isPlaying = false;
+      track.pauseOffsetSec = 0;
+    }
+  }
+
+  private advanceAfterTrackEnded(endedTrackId: string): void {
+    const readyOrder = this.getReadyTrackIds();
+    if (readyOrder.length === 0) {
+      this.notify("tracks");
+      return;
+    }
+
+    const idx = readyOrder.indexOf(endedTrackId);
+    if (idx !== -1 && idx + 1 < readyOrder.length) {
+      const nextId = readyOrder[idx + 1];
+      this.playTrack(nextId);
+      return;
+    }
+
+    if (this.playlistLoop) {
+      if (this.shuffle && readyOrder.length > 1) {
+        this.rebuildPlayOrder(true, endedTrackId);
+      }
+      const nextReadyOrder = this.getReadyTrackIds();
+      if (nextReadyOrder.length > 0) {
+        this.playTrack(nextReadyOrder[0]);
+        return;
+      }
+    }
+
+    // Reached end of playlist with playlistLoop OFF
+    this.notify("tracks");
+  }
+
+  private tryStartPendingPlaylistAutoStart(): void {
+    if (!this.pendingPlaylistAutoStart) return;
+    if (this.playOrder.length === 0) {
+      this.pendingPlaylistAutoStart = false;
+      return;
+    }
+
+    // Ensure currentTrackId points to a non-errored track in playOrder
+    let target = this.currentTrackId ? this.findTrack(this.currentTrackId) : undefined;
+    if (!target || target.status === "error") {
+      const nextId = this.playOrder.find((id) => {
+        const t = this.findTrack(id);
+        return Boolean(t && t.status !== "error");
+      });
+      if (!nextId) {
+        this.pendingPlaylistAutoStart = false;
+        return;
+      }
+      this.currentTrackId = nextId;
+      target = this.findTrack(nextId);
+    }
+
+    if (!target || target.status !== "ready") {
+      // Wait until the chosen first track finishes decoding (preserves shuffle-on-load order)
+      return;
+    }
+
+    if (!this.ctx || this.ctx.state !== "running") {
+      this.bindGestureUnlock();
+      return;
+    }
+
+    this.pendingPlaylistAutoStart = false;
+    this.playTrack(target.id);
   }
 
   // --- Master Audio Controls ---
@@ -337,10 +487,58 @@ export class MusicMixer {
     this.setMasterVolume(0, false);
   }
 
+  // --- Playlist Options ---
+
+  public getPlaylistLoop(): boolean {
+    return this.playlistLoop;
+  }
+
+  public setPlaylistLoop(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (next === this.playlistLoop) return;
+    this.playlistLoop = next;
+    this.syncActiveSourceLoopFlag();
+    this.hasUnsavedChanges = true;
+    this.notify("tracks");
+  }
+
+  public isShuffleEnabled(): boolean {
+    return this.shuffle;
+  }
+
+  public setShuffleEnabled(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (next === this.shuffle) return;
+    this.shuffle = next;
+    this.rebuildPlayOrder(next);
+    this.hasUnsavedChanges = true;
+    this.notify("tracks");
+  }
+
+  public isPlaylistAutoPlay(): boolean {
+    return this.playlistAutoPlay;
+  }
+
+  public setPlaylistAutoPlay(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (next === this.playlistAutoPlay) return;
+    this.playlistAutoPlay = next;
+    if (!next) this.pendingPlaylistAutoStart = false;
+    this.hasUnsavedChanges = true;
+    this.notify("tracks");
+  }
+
+  public getPlayOrder(): string[] {
+    return [...this.playOrder];
+  }
+
   // --- Track Queries ---
 
   public getTracks(): MixerTrackSnapshot[] {
-    return this.tracks.map((t) => ({
+    const queueIndexMap = new Map<string, number>();
+    this.playOrder.forEach((id, i) => queueIndexMap.set(id, i + 1));
+
+    return this.tracks.map((t, idx) => ({
       id: t.id,
       name: t.name,
       fileName: t.fileName,
@@ -352,11 +550,19 @@ export class MusicMixer {
       loop: t.loop,
       autoPlay: t.autoPlay,
       isPlaying: t.isPlaying,
+      isCurrent: t.id === this.currentTrackId,
+      queuePosition: queueIndexMap.get(t.id) ?? idx + 1,
       status: t.status,
       errorMessage: t.errorMessage,
       persistedUrl: t.persistedUrl,
       isSavedToProject: Boolean(t.persistedUrl),
     }));
+  }
+
+  public getCurrentTrack(): MixerTrackSnapshot | null {
+    const active = this.tracks.find((t) => t.isPlaying) ?? (this.currentTrackId ? this.findTrack(this.currentTrackId) : undefined);
+    if (!active) return null;
+    return this.getTracks().find((t) => t.id === active.id) ?? null;
   }
 
   public hasUnsavedProjectChanges(): boolean {
@@ -402,6 +608,9 @@ export class MusicMixer {
     return {
       masterVolume: Number(this.masterVolume.toFixed(4)),
       masterMuted: this.masterMuted,
+      playlistLoop: this.playlistLoop,
+      shuffle: this.shuffle,
+      autoPlay: this.playlistAutoPlay,
       tracks,
     };
   }
@@ -436,7 +645,7 @@ export class MusicMixer {
     }
     const elapsed = Math.max(0, this.ctx.currentTime - track.startedAtCtxTime);
     const total = track.pauseOffsetSec + elapsed;
-    if (track.loop) {
+    if (this.shouldSourceLoop(track)) {
       return total % track.duration;
     }
     return Math.min(track.duration, total);
@@ -470,9 +679,8 @@ export class MusicMixer {
         volume: 0.8,
         muted: false,
         solo: false,
-        loop: true,
+        loop: false,
         autoPlay: false,
-        pendingAutoPlay: false,
         isPlaying: false,
         status: "loading",
         rawBlob: file,
@@ -484,6 +692,7 @@ export class MusicMixer {
       };
       this.tracks.push(track);
       this.hasUnsavedChanges = true;
+      this.rebuildPlayOrder(false);
       this.notify("tracks");
       void this.decodeAndPersistNewTrack(track, file);
     }
@@ -522,7 +731,6 @@ export class MusicMixer {
     try {
       const arrayBuf = await blob.arrayBuffer();
       const buffer = await ctx.decodeAudioData(arrayBuf.slice(0));
-      // Guard if track was removed while decoding
       if (!this.tracks.includes(track)) return;
       track.audioBuffer = buffer;
       track.duration = buffer.duration;
@@ -531,18 +739,21 @@ export class MusicMixer {
       if (!track.gainNode && this.masterGain) {
         track.gainNode = ctx.createGain();
         track.gainNode.connect(this.masterGain);
-        this.applyAllTrackGains();
+        this.applyTrackGain(track);
       }
+      this.syncActiveSourceLoopFlag();
       this.notify("tracks");
+      this.tryStartPendingPlaylistAutoStart();
     } catch (err) {
       if (!this.tracks.includes(track)) return;
       track.status = "error";
       track.errorMessage = err instanceof Error ? err.message : "Could not decode audio file";
       this.notify("tracks");
+      this.tryStartPendingPlaylistAutoStart();
     }
   }
 
-  // --- Playback & Per-Track Controls ---
+  // --- Playback & Per-Track Controls (Sequential — one track at a time) ---
 
   private detachSourceNode(track: InternalTrack): void {
     const node = track.sourceNode;
@@ -570,17 +781,18 @@ export class MusicMixer {
       track.gainNode = ctx.createGain();
       track.gainNode.connect(this.masterGain);
     }
-    this.applyAllTrackGains();
+    this.applyTrackGain(track);
     this.detachSourceNode(track);
 
     const safeDuration = Math.max(0.01, track.duration);
-    const clampedOffset = track.loop
+    const loopSource = this.shouldSourceLoop(track);
+    const clampedOffset = loopSource
       ? ((offsetSec % safeDuration) + safeDuration) % safeDuration
       : Math.max(0, Math.min(safeDuration, offsetSec));
 
     const source = ctx.createBufferSource();
     source.buffer = track.audioBuffer;
-    source.loop = track.loop;
+    source.loop = loopSource;
     source.loopStart = 0;
     source.loopEnd = track.audioBuffer.duration;
     source.connect(track.gainNode);
@@ -590,7 +802,7 @@ export class MusicMixer {
       track.sourceNode = null;
       track.isPlaying = false;
       track.pauseOffsetSec = 0;
-      this.notify("tracks");
+      this.advanceAfterTrackEnded(track.id);
     };
 
     track.sourceNode = source;
@@ -602,32 +814,23 @@ export class MusicMixer {
 
   public playTrack(id: string): void {
     const track = this.findTrack(id);
-    if (!track || track.status !== "ready" || track.isPlaying) return;
+    if (!track || track.status !== "ready") return;
+    this.pendingPlaylistAutoStart = false;
+    this.stopOtherTracks(id);
+    this.currentTrackId = id;
+
     let startOffset = track.pauseOffsetSec;
-    if (!track.loop && startOffset >= track.duration - 0.05) {
+    if (!this.shouldSourceLoop(track) && startOffset >= track.duration - 0.05) {
       startOffset = 0;
     }
     this.startSourceAt(track, startOffset);
     this.notify("tracks");
   }
 
-  private startPendingAutoPlayTracks(): void {
-    if (!this.ctx || this.ctx.state !== "running") return;
-    let changed = false;
-    for (const track of this.tracks) {
-      if (track.pendingAutoPlay && track.status === "ready" && !track.isPlaying) {
-        track.pendingAutoPlay = false;
-        this.startSourceAt(track, track.pauseOffsetSec);
-        changed = true;
-      }
-    }
-    if (changed) this.notify("tracks");
-  }
-
   public pauseTrack(id: string): void {
     const track = this.findTrack(id);
     if (!track) return;
-    track.pendingAutoPlay = false;
+    this.pendingPlaylistAutoStart = false;
     if (!track.isPlaying) return;
     const current = this.getTrackCurrentTime(id);
     this.detachSourceNode(track);
@@ -642,7 +845,6 @@ export class MusicMixer {
     if (track.isPlaying) {
       this.pauseTrack(id);
     } else {
-      track.pendingAutoPlay = false;
       this.playTrack(id);
     }
   }
@@ -650,7 +852,7 @@ export class MusicMixer {
   public stopTrack(id: string): void {
     const track = this.findTrack(id);
     if (!track) return;
-    track.pendingAutoPlay = false;
+    this.pendingPlaylistAutoStart = false;
     this.detachSourceNode(track);
     track.isPlaying = false;
     track.pauseOffsetSec = 0;
@@ -660,6 +862,8 @@ export class MusicMixer {
   public restartTrack(id: string): void {
     const track = this.findTrack(id);
     if (!track || track.status !== "ready") return;
+    this.stopOtherTracks(id);
+    this.currentTrackId = id;
     if (track.isPlaying) {
       this.startSourceAt(track, 0);
     } else {
@@ -685,7 +889,7 @@ export class MusicMixer {
     if (!track || track.loop === loop) return;
     track.loop = loop;
     if (track.sourceNode) {
-      track.sourceNode.loop = loop;
+      track.sourceNode.loop = this.shouldSourceLoop(track);
     }
     this.hasUnsavedChanges = true;
     void this.updatePersistedTrackMeta(track);
@@ -696,7 +900,6 @@ export class MusicMixer {
     const track = this.findTrack(id);
     if (!track || track.autoPlay === autoPlay) return;
     track.autoPlay = autoPlay;
-    if (!autoPlay) track.pendingAutoPlay = false;
     this.hasUnsavedChanges = true;
     this.notify("tracks");
   }
@@ -705,7 +908,7 @@ export class MusicMixer {
     const track = this.findTrack(id);
     if (!track) return;
     track.volume = clamp01(vol);
-    this.applyAllTrackGains();
+    this.applyTrackGain(track);
     this.hasUnsavedChanges = true;
     void this.updatePersistedTrackMeta(track);
     this.notify("master");
@@ -715,7 +918,7 @@ export class MusicMixer {
     const track = this.findTrack(id);
     if (!track) return;
     track.muted = !track.muted;
-    this.applyAllTrackGains();
+    this.applyTrackGain(track);
     this.hasUnsavedChanges = true;
     void this.updatePersistedTrackMeta(track);
     this.notify("tracks");
@@ -725,9 +928,22 @@ export class MusicMixer {
     const track = this.findTrack(id);
     if (!track) return;
     track.solo = !track.solo;
-    this.applyAllTrackGains();
     this.hasUnsavedChanges = true;
     void this.updatePersistedTrackMeta(track);
+    this.notify("tracks");
+  }
+
+  public moveTrack(id: string, delta: -1 | 1): void {
+    const idx = this.tracks.findIndex((t) => t.id === id);
+    if (idx === -1) return;
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= this.tracks.length) return;
+    const [moved] = this.tracks.splice(idx, 1);
+    this.tracks.splice(targetIdx, 0, moved);
+    if (!this.shuffle) {
+      this.rebuildPlayOrder(false);
+    }
+    this.hasUnsavedChanges = true;
     this.notify("tracks");
   }
 
@@ -745,30 +961,68 @@ export class MusicMixer {
       track.gainNode = null;
     }
     track.audioBuffer = null;
-    this.applyAllTrackGains();
+    this.rebuildPlayOrder(false);
+    this.syncActiveSourceLoopFlag();
     this.hasUnsavedChanges = true;
     void this.deletePersistedTrack(id);
     this.notify("tracks");
   }
 
-  // --- Master Transport ---
+  // --- Playlist Transport ---
 
   public playAll(): void {
-    let changed = false;
-    for (const track of this.tracks) {
-      if (track.status === "ready" && !track.isPlaying) {
-        let startOffset = track.pauseOffsetSec;
-        if (!track.loop && startOffset >= track.duration - 0.05) {
-          startOffset = 0;
-        }
-        this.startSourceAt(track, startOffset);
-        changed = true;
+    if (this.hasAnyPlaying()) return;
+    if (this.playOrder.length !== this.tracks.length) {
+      this.rebuildPlayOrder(this.shuffle);
+    }
+    const readyOrder = this.getReadyTrackIds();
+    if (readyOrder.length === 0) return;
+
+    if (this.currentTrackId && readyOrder.includes(this.currentTrackId)) {
+      this.playTrack(this.currentTrackId);
+      return;
+    }
+    this.playTrack(readyOrder[0]);
+  }
+
+  public nextTrack(): void {
+    const readyOrder = this.getReadyTrackIds();
+    if (readyOrder.length === 0) return;
+    const anchor = this.currentTrackId && readyOrder.includes(this.currentTrackId)
+      ? this.currentTrackId
+      : readyOrder[0];
+    const idx = readyOrder.indexOf(anchor);
+    const nextIdx = (idx + 1) % readyOrder.length;
+    if (nextIdx === 0 && this.shuffle && readyOrder.length > 1) {
+      this.rebuildPlayOrder(true, anchor);
+      const reshuffledReady = this.getReadyTrackIds();
+      if (reshuffledReady.length > 0) {
+        this.playTrack(reshuffledReady[0]);
+        return;
       }
     }
-    if (changed) this.notify("tracks");
+    this.playTrack(readyOrder[nextIdx]);
+  }
+
+  public prevTrack(): void {
+    const readyOrder = this.getReadyTrackIds();
+    if (readyOrder.length === 0) return;
+    const anchor = this.currentTrackId && readyOrder.includes(this.currentTrackId)
+      ? this.currentTrackId
+      : readyOrder[0];
+    const active = this.findTrack(anchor);
+    // If more than 3 seconds into a song, restart the current track first
+    if (active && active.isPlaying && this.getTrackCurrentTime(anchor) > 3.0) {
+      this.restartTrack(anchor);
+      return;
+    }
+    const idx = readyOrder.indexOf(anchor);
+    const prevIdx = (idx - 1 + readyOrder.length) % readyOrder.length;
+    this.playTrack(readyOrder[prevIdx]);
   }
 
   public pauseAll(): void {
+    this.pendingPlaylistAutoStart = false;
     let changed = false;
     for (const track of this.tracks) {
       if (track.isPlaying) {
@@ -783,6 +1037,7 @@ export class MusicMixer {
   }
 
   public stopAll(): void {
+    this.pendingPlaylistAutoStart = false;
     let changed = false;
     for (const track of this.tracks) {
       if (track.isPlaying || track.pauseOffsetSec > 0) {
@@ -797,6 +1052,7 @@ export class MusicMixer {
 
   public clearTracks(): void {
     if (this.tracks.length === 0) return;
+    this.pendingPlaylistAutoStart = false;
     for (const track of this.tracks) {
       this.detachSourceNode(track);
       if (track.gainNode) {
@@ -810,10 +1066,14 @@ export class MusicMixer {
       track.audioBuffer = null;
     }
     this.tracks = [];
+    this.playOrder = [];
+    this.currentTrackId = null;
     this.hasUnsavedChanges = true;
     void this.clearPersistedTracks();
     this.notify("tracks");
   }
+
+  // --- Load from Saved WorldConfig (supports shuffle-on-load & playlist auto-play) ---
 
   public async loadFromWorldConfig(
     cfg?: SerializedMusicMixerConfig | null,
@@ -823,6 +1083,7 @@ export class MusicMixer {
     const replaceAll = Boolean(options?.replaceAll);
 
     if (replaceAll) {
+      this.pendingPlaylistAutoStart = false;
       for (const track of this.tracks) {
         this.detachSourceNode(track);
         if (track.gainNode) {
@@ -834,19 +1095,33 @@ export class MusicMixer {
         track.audioBuffer = null;
       }
       this.tracks = [];
+      this.playOrder = [];
+      this.currentTrackId = null;
       if (cfg) {
         this.masterVolume = clamp01(cfg.masterVolume);
         this.masterMuted = Boolean(cfg.masterMuted);
+        this.playlistLoop = cfg.playlistLoop !== false;
+        this.shuffle = Boolean(cfg.shuffle);
+        this.playlistAutoPlay = cfg.autoPlay !== undefined
+          ? Boolean(cfg.autoPlay)
+          : (cfg.tracks?.some((t) => Boolean(t.autoPlay)) ?? false);
         this.applyMasterGain();
         this.saveMasterState();
       }
       this.hasUnsavedChanges = false;
       this.notify("master");
       this.notify("tracks");
-    } else if (cfg && !this.hasStoredMasterState) {
-      this.masterVolume = clamp01(cfg.masterVolume);
-      this.masterMuted = Boolean(cfg.masterMuted);
-      this.applyMasterGain();
+    } else if (cfg) {
+      if (!this.hasStoredMasterState) {
+        this.masterVolume = clamp01(cfg.masterVolume);
+        this.masterMuted = Boolean(cfg.masterMuted);
+        this.applyMasterGain();
+      }
+      this.playlistLoop = cfg.playlistLoop !== false;
+      this.shuffle = Boolean(cfg.shuffle);
+      this.playlistAutoPlay = cfg.autoPlay !== undefined
+        ? Boolean(cfg.autoPlay)
+        : (cfg.tracks?.some((t) => Boolean(t.autoPlay)) ?? false);
       this.notify("master");
     }
 
@@ -860,7 +1135,6 @@ export class MusicMixer {
       if (!replaceAll && this.tracks.some((t) => t.id === saved.id || t.persistedUrl === saved.url)) {
         continue;
       }
-      const autoPlay = Boolean(saved.autoPlay);
       const track: InternalTrack = {
         id: saved.id,
         name: saved.name || saved.fileName || "Track",
@@ -871,9 +1145,8 @@ export class MusicMixer {
         volume: typeof saved.volume === "number" ? clamp01(saved.volume) : 0.8,
         muted: Boolean(saved.muted),
         solo: Boolean(saved.solo),
-        loop: saved.loop !== false,
-        autoPlay,
-        pendingAutoPlay: autoPlay,
+        loop: Boolean(saved.loop),
+        autoPlay: Boolean(saved.autoPlay),
         isPlaying: false,
         status: "loading",
         persistedUrl: saved.url,
@@ -888,11 +1161,15 @@ export class MusicMixer {
     }
 
     if (toFetch.length > 0) {
-      this.notify("tracks");
-      const anyAuto = toFetch.some((i) => i.track.pendingAutoPlay);
-      if (anyAuto) {
+      // Lock in shuffled/sequential order BEFORE async fetches finish so the right first track always starts first
+      this.rebuildPlayOrder(this.shuffle);
+      this.currentTrackId = this.playOrder[0] ?? null;
+      if (this.playlistAutoPlay && this.playOrder.length > 0) {
+        this.pendingPlaylistAutoStart = true;
         this.bindGestureUnlock();
       }
+      this.notify("tracks");
+
       await Promise.all(
         toFetch.map(async ({ track, url }) => {
           try {
@@ -904,26 +1181,19 @@ export class MusicMixer {
             track.sizeBytes = blob.size;
             track.rawBlob = blob;
             await this.decodeTrackBlob(track, blob);
-            if (track.status === "ready" && track.pendingAutoPlay) {
-              if (this.ctx && this.ctx.state === "running") {
-                this.startPendingAutoPlayTracks();
-              } else {
-                this.bindGestureUnlock();
-              }
-            }
           } catch (err) {
             if (!this.tracks.includes(track)) return;
             track.status = "error";
-            track.pendingAutoPlay = false;
             track.errorMessage = err instanceof Error ? err.message : "Failed to load saved audio";
             this.notify("tracks");
+            this.tryStartPendingPlaylistAutoStart();
           }
         })
       );
     }
   }
 
-  // --- IndexedDB Persistence (non-blocking, best effort) ---
+  // --- IndexedDB Persistence (non-blocking, best effort fallback) ---
 
   private openDb(): Promise<IDBDatabase | null> {
     if (!isBrowserEnv() || typeof window.indexedDB === "undefined") {
@@ -1049,9 +1319,8 @@ export class MusicMixer {
           volume: typeof rec.volume === "number" ? clamp01(rec.volume) : 0.8,
           muted: Boolean(rec.muted),
           solo: Boolean(rec.solo),
-          loop: rec.loop !== false,
+          loop: Boolean(rec.loop),
           autoPlay: false,
-          pendingAutoPlay: false,
           isPlaying: false,
           status: "loading",
           rawBlob: rec.blob,
@@ -1066,6 +1335,7 @@ export class MusicMixer {
       }
 
       if (toDecode.length > 0) {
+        this.rebuildPlayOrder(this.shuffle);
         this.notify("tracks");
         for (const item of toDecode) {
           void this.decodeTrackBlob(item.track, item.blob);

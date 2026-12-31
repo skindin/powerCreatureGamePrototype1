@@ -25,9 +25,10 @@ function stopKeyPropagation(el: Element): void {
 }
 
 /**
- * Isolated DevPanel section for the Web Audio API Music Mixer.
- * Supports file picker selection, drag-and-drop import, per-track gapless looping,
- * volume/mute/solo/seek controls, and master transport/volume strip.
+ * Isolated DevPanel section for the Web Audio API Sequential Music Playlist Player.
+ * Supports file picker selection, drag-and-drop import, sequential playback with
+ * auto-advance, shuffle-on-load, playlist looping, optional single-track loop,
+ * track reordering, seek/volume controls, and project persistence for exe Push Data.
  */
 export class MusicMixerPanelSection {
   private static boundPanels = new WeakSet<DevPanel>();
@@ -47,10 +48,15 @@ export class MusicMixerPanelSection {
 
     const btnMasterMute = container.querySelector("#btn-mixer-master-mute") as HTMLButtonElement | null;
     const masterVolSlider = container.querySelector("#slide-mixer-master-vol") as HTMLInputElement | null;
+    const btnPrev = container.querySelector("#btn-mixer-prev") as HTMLButtonElement | null;
     const btnPlayAll = container.querySelector("#btn-mixer-play-all") as HTMLButtonElement | null;
     const btnPauseAll = container.querySelector("#btn-mixer-pause-all") as HTMLButtonElement | null;
+    const btnNext = container.querySelector("#btn-mixer-next") as HTMLButtonElement | null;
     const btnStopAll = container.querySelector("#btn-mixer-stop-all") as HTMLButtonElement | null;
     const btnClearAll = container.querySelector("#btn-mixer-clear-all") as HTMLButtonElement | null;
+    const btnPlaylistLoop = container.querySelector("#btn-mixer-playlist-loop") as HTMLButtonElement | null;
+    const btnShuffle = container.querySelector("#btn-mixer-shuffle") as HTMLButtonElement | null;
+    const btnAutoPlay = container.querySelector("#btn-mixer-autoplay") as HTMLButtonElement | null;
     const btnSaveProject = container.querySelector("#btn-mixer-save-project") as HTMLButtonElement | null;
 
     btnSaveProject?.addEventListener("click", async () => {
@@ -62,8 +68,8 @@ export class MusicMixerPanelSection {
         MusicMixerPanelSection.showStatus(
           container,
           res.uploaded && res.uploaded > 0
-            ? `Saved ${res.uploaded} audio file${res.uploaded === 1 ? "" : "s"} & mixer config! Click Push Data in header.`
-            : "Saved mixer config to project! Click Push Data in header.",
+            ? `Saved ${res.uploaded} audio file${res.uploaded === 1 ? "" : "s"} & playlist config! Click Push Data in header.`
+            : "Saved playlist config to project! Click Push Data in header.",
           false
         );
       } else if (res.error) {
@@ -84,12 +90,20 @@ export class MusicMixerPanelSection {
       musicMixer.toggleMute();
     });
 
+    btnPrev?.addEventListener("click", () => {
+      musicMixer.prevTrack();
+    });
+
     btnPlayAll?.addEventListener("click", () => {
       musicMixer.playAll();
     });
 
     btnPauseAll?.addEventListener("click", () => {
       musicMixer.pauseAll();
+    });
+
+    btnNext?.addEventListener("click", () => {
+      musicMixer.nextTrack();
     });
 
     btnStopAll?.addEventListener("click", () => {
@@ -99,6 +113,18 @@ export class MusicMixerPanelSection {
     btnClearAll?.addEventListener("click", () => {
       musicMixer.clearTracks();
       MusicMixerPanelSection.showStatus(container, "Cleared all tracks", false);
+    });
+
+    btnPlaylistLoop?.addEventListener("click", () => {
+      musicMixer.setPlaylistLoop(!musicMixer.getPlaylistLoop());
+    });
+
+    btnShuffle?.addEventListener("click", () => {
+      musicMixer.setShuffleEnabled(!musicMixer.isShuffleEnabled());
+    });
+
+    btnAutoPlay?.addEventListener("click", () => {
+      musicMixer.setPlaylistAutoPlay(!musicMixer.isPlaylistAutoPlay());
     });
 
     const handleFiles = (files: FileList | File[] | null | undefined) => {
@@ -215,13 +241,10 @@ export class MusicMixerPanelSection {
         } else if (action === "loop") {
           const track = musicMixer.getTracks().find((t) => t.id === trackId);
           if (track) musicMixer.setTrackLoop(trackId, !track.loop);
-        } else if (action === "autoplay") {
-          const track = musicMixer.getTracks().find((t) => t.id === trackId);
-          if (track) musicMixer.setTrackAutoPlay(trackId, !track.autoPlay);
-        } else if (action === "mute") {
-          musicMixer.toggleTrackMute(trackId);
-        } else if (action === "solo") {
-          musicMixer.toggleTrackSolo(trackId);
+        } else if (action === "up") {
+          musicMixer.moveTrack(trackId, -1);
+        } else if (action === "down") {
+          musicMixer.moveTrack(trackId, 1);
         } else if (action === "remove") {
           musicMixer.removeTrack(trackId);
         }
@@ -310,9 +333,13 @@ export class MusicMixerPanelSection {
     const muted = musicMixer.isMuted();
     const volPct = Math.round(musicMixer.getMasterVolume() * 100);
     const total = musicMixer.getTrackCount();
-    const playing = musicMixer.getPlayingCount();
+    const current = musicMixer.getCurrentTrack();
+    const isPlaying = musicMixer.hasAnyPlaying();
     const hasUnsaved = musicMixer.hasUnsavedProjectChanges();
     const isOnlineLocked = Boolean(panel?.isOnlineLocked);
+    const playlistLoop = musicMixer.getPlaylistLoop();
+    const shuffle = musicMixer.isShuffleEnabled();
+    const autoPlay = musicMixer.isPlaylistAutoPlay();
 
     const saveBtn = container.querySelector("#btn-mixer-save-project") as HTMLButtonElement | null;
     if (saveBtn) {
@@ -325,8 +352,8 @@ export class MusicMixerPanelSection {
     if (badgeEl) {
       if (total === 0) {
         badgeEl.textContent = "0 tracks";
-      } else if (playing > 0) {
-        badgeEl.textContent = `▶ ${playing}/${total}`;
+      } else if (isPlaying && current) {
+        badgeEl.textContent = `▶ ${current.queuePosition}/${total}`;
       } else {
         badgeEl.textContent = `${total} track${total === 1 ? "" : "s"}`;
       }
@@ -348,14 +375,36 @@ export class MusicMixerPanelSection {
       volVal.textContent = muted ? `Muted (${volPct}%)` : `${volPct}%`;
     }
 
+    const btnPlaylistLoop = container.querySelector("#btn-mixer-playlist-loop") as HTMLButtonElement | null;
+    if (btnPlaylistLoop) {
+      btnPlaylistLoop.classList.toggle("is-active", playlistLoop);
+      btnPlaylistLoop.setAttribute("aria-pressed", String(playlistLoop));
+    }
+
+    const btnShuffle = container.querySelector("#btn-mixer-shuffle") as HTMLButtonElement | null;
+    if (btnShuffle) {
+      btnShuffle.classList.toggle("is-active", shuffle);
+      btnShuffle.setAttribute("aria-pressed", String(shuffle));
+    }
+
+    const btnAutoPlay = container.querySelector("#btn-mixer-autoplay") as HTMLButtonElement | null;
+    if (btnAutoPlay) {
+      btnAutoPlay.classList.toggle("is-active", autoPlay);
+      btnAutoPlay.setAttribute("aria-pressed", String(autoPlay));
+    }
+
     const hasTracks = total > 0;
+    const btnPrev = container.querySelector("#btn-mixer-prev") as HTMLButtonElement | null;
     const btnPlayAll = container.querySelector("#btn-mixer-play-all") as HTMLButtonElement | null;
     const btnPauseAll = container.querySelector("#btn-mixer-pause-all") as HTMLButtonElement | null;
+    const btnNext = container.querySelector("#btn-mixer-next") as HTMLButtonElement | null;
     const btnStopAll = container.querySelector("#btn-mixer-stop-all") as HTMLButtonElement | null;
     const btnClearAll = container.querySelector("#btn-mixer-clear-all") as HTMLButtonElement | null;
 
-    if (btnPlayAll) btnPlayAll.disabled = !hasTracks;
-    if (btnPauseAll) btnPauseAll.disabled = playing === 0;
+    if (btnPrev) btnPrev.disabled = !hasTracks;
+    if (btnPlayAll) btnPlayAll.disabled = !hasTracks || isPlaying;
+    if (btnPauseAll) btnPauseAll.disabled = !isPlaying;
+    if (btnNext) btnNext.disabled = !hasTracks;
     if (btnStopAll) btnStopAll.disabled = !hasTracks;
     if (btnClearAll) btnClearAll.disabled = !hasTracks;
   }
@@ -368,24 +417,34 @@ export class MusicMixerPanelSection {
     if (tracks.length === 0) {
       tracksEl.innerHTML = `
         <div class="music-mixer-empty">
-          No tracks loaded. Select audio files or drag &amp; drop them above to loop and mix.
+          No tracks in playlist. Select audio files or drag &amp; drop them above.
         </div>
       `;
       return;
     }
 
-    const anySolo = tracks.some((t) => t.solo);
-    tracksEl.innerHTML = tracks.map((t) => MusicMixerPanelSection.renderTrackCard(t, anySolo)).join("");
+    const shuffle = musicMixer.isShuffleEnabled();
+    tracksEl.innerHTML = tracks
+      .map((t, idx) => MusicMixerPanelSection.renderTrackCard(t, idx, tracks.length, shuffle))
+      .join("");
   }
 
-  private static renderTrackCard(track: MixerTrackSnapshot, anySolo: boolean): string {
+  private static renderTrackCard(
+    track: MixerTrackSnapshot,
+    idx: number,
+    totalCount: number,
+    shuffle: boolean
+  ): string {
     const safeId = escapeHtml(track.id);
     const safeName = escapeHtml(track.name);
     const safeFile = escapeHtml(track.fileName);
     const volPct = Math.round(track.volume * 100);
     const currentSec = musicMixer.getTrackCurrentTime(track.id);
-    const isSilencedBySolo = anySolo && !track.solo;
     const isReady = track.status === "ready";
+    const queueLabel = shuffle ? `Q${track.queuePosition}` : `#${idx + 1}`;
+    const queueTitle = shuffle
+      ? `Position ${track.queuePosition} in current shuffled queue`
+      : `Track #${idx + 1} in playlist`;
 
     const timeLabel =
       track.status === "loading"
@@ -400,10 +459,11 @@ export class MusicMixerPanelSection {
         : "";
 
     return `
-      <div class="music-mixer-track-card ${track.isPlaying ? "is-playing" : ""} ${isSilencedBySolo ? "is-solo-silenced" : ""}" data-track-id="${safeId}">
+      <div class="music-mixer-track-card ${track.isPlaying ? "is-playing" : ""} ${track.isCurrent && !track.isPlaying ? "is-current" : ""}" data-track-id="${safeId}">
         <div class="music-mixer-track-top">
           <div class="music-mixer-track-title" title="${safeFile}">
             <span class="music-mixer-track-dot"></span>
+            <span class="mixer-queue-idx" title="${queueTitle}">${queueLabel}</span>
             <span class="music-mixer-track-name">${safeName}</span>
             <span class="${track.isSavedToProject ? "mixer-saved-pill" : "mixer-unsaved-pill"}" title="${track.isSavedToProject ? "Saved to project (public/audio/mixer)" : "Local only — click Save Music Mixer to persist & push"}">${track.isSavedToProject ? "Saved" : "Local"}</span>
           </div>
@@ -411,23 +471,20 @@ export class MusicMixerPanelSection {
         </div>
 
         <div class="music-mixer-track-actions">
-          <button type="button" class="mixer-chip-btn mixer-play-btn ${track.isPlaying ? "is-active" : ""}" data-mixer-action="play" data-track-id="${safeId}" ${isReady ? "" : "disabled"} title="${track.isPlaying ? "Pause" : "Play"}">
+          <button type="button" class="mixer-chip-btn mixer-play-btn ${track.isPlaying ? "is-active" : ""}" data-mixer-action="play" data-track-id="${safeId}" ${isReady ? "" : "disabled"} title="${track.isPlaying ? "Pause" : "Play this track"}">
             ${track.isPlaying ? "⏸" : "▶"}
           </button>
           <button type="button" class="mixer-chip-btn" data-mixer-action="restart" data-track-id="${safeId}" ${isReady ? "" : "disabled"} title="Restart from beginning">
             ⏮
           </button>
-          <button type="button" class="mixer-chip-btn mixer-loop-btn ${track.loop ? "is-active" : ""}" data-mixer-action="loop" data-track-id="${safeId}" title="Toggle gapless loop">
-            🔁 Loop
+          <button type="button" class="mixer-chip-btn mixer-loop-btn ${track.loop ? "is-active" : ""}" data-mixer-action="loop" data-track-id="${safeId}" title="Repeat this single track continuously (OFF advances to next song)">
+            🔁 1
           </button>
-          <button type="button" class="mixer-chip-btn mixer-auto-btn ${track.autoPlay ? "is-active" : ""}" data-mixer-action="autoplay" data-track-id="${safeId}" title="Auto-play this track when the game loads">
-            Auto
+          <button type="button" class="mixer-chip-btn mixer-order-btn" data-mixer-action="up" data-track-id="${safeId}" ${idx === 0 ? "disabled" : ""} title="Move track up">
+            ▲
           </button>
-          <button type="button" class="mixer-chip-btn mixer-mute-btn ${track.muted ? "is-muted" : ""}" data-mixer-action="mute" data-track-id="${safeId}" title="Mute track">
-            M
-          </button>
-          <button type="button" class="mixer-chip-btn mixer-solo-btn ${track.solo ? "is-solo" : ""}" data-mixer-action="solo" data-track-id="${safeId}" title="Solo track">
-            S
+          <button type="button" class="mixer-chip-btn mixer-order-btn" data-mixer-action="down" data-track-id="${safeId}" ${idx >= totalCount - 1 ? "disabled" : ""} title="Move track down">
+            ▼
           </button>
           <button type="button" class="mixer-chip-btn mixer-remove-btn" data-mixer-action="remove" data-track-id="${safeId}" title="Remove track">
             ✕

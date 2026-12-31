@@ -7415,6 +7415,11 @@ body.fullscreen-active .offline-reconnect-toast {
 .header-vol-tracks-status {
   font-size: 0.69rem;
   color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
 }
 
 /* Strict PC-ratio-only visibility for header audio controls */
@@ -7532,7 +7537,45 @@ html.mobile-touch-active #header-volume-popover {
 
 .music-mixer-transport-row {
   display: flex;
+  gap: 3px;
+}
+
+.mixer-skip-btn {
+  flex: 0.65 !important;
+  padding: 4px 4px !important;
+}
+
+.music-mixer-playlist-toggles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
   gap: 4px;
+}
+
+.mixer-playlist-toggle-btn {
+  padding: 4px 5px !important;
+  font-size: 0.66rem !important;
+  justify-content: center;
+}
+
+.mixer-queue-idx {
+  font-family: monospace;
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: #67e8f9;
+  background: rgba(34, 211, 238, 0.14);
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  padding: 0 4px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.mixer-order-btn {
+  padding: 3px 5px !important;
+  font-size: 0.62rem !important;
+}
+
+.music-mixer-track-card.is-current {
+  border-color: rgba(56, 189, 248, 0.35);
 }
 
 .mixer-transport-btn {

@@ -101,10 +101,11 @@ export class HeaderAudioControls {
       }
 
       if (popStatus) {
+        const current = musicMixer.getCurrentTrack();
         if (total === 0) {
           popStatus.textContent = "No mixer tracks loaded";
-        } else if (playing > 0) {
-          popStatus.textContent = `Playing ${playing} of ${total} track${total === 1 ? "" : "s"}`;
+        } else if (playing > 0 && current) {
+          popStatus.textContent = `▶ ${current.name} (${current.queuePosition}/${total})`;
         } else {
           popStatus.textContent = `${total} track${total === 1 ? "" : "s"} ready`;
         }

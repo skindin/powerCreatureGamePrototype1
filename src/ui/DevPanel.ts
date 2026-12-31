@@ -1121,11 +1121,11 @@ export class DevPanel {
         <div id="music-mixer-section" class="dev-section" style="border: 1px solid rgba(34, 211, 238, 0.3); background: rgba(34, 211, 238, 0.04);">
           ${this.renderCollapsibleHeader("music-mixer", "🎵 Music Mixer", `<span id="badge-music-mixer-count" class="badge" style="background: rgba(34, 211, 238, 0.2); color: #67e8f9; border: 1px solid rgba(34, 211, 238, 0.4);">0 tracks</span>`)}
           <div id="collapse-body-music-mixer" style="display: ${this.isSectionCollapsed('music-mixer') ? 'none' : 'block'}; margin-top: 8px;">
-            <p class="section-desc">Import audio files (MP3, WAV, OGG, FLAC, M4A, AAC, WebM), layer multiple tracks, and toggle gapless looping.</p>
+            <p class="section-desc">Import audio files (MP3, WAV, OGG, FLAC, M4A, AAC, WebM) into a sequential playlist with shuffle on load, playlist looping, and optional single-track loop.</p>
 
             <!-- Save Music Mixer to Project (Included in Push Data) -->
             <div class="music-mixer-save-bar">
-              <button type="button" id="btn-mixer-save-project" class="btn-secondary-action mixer-save-btn" title="Save audio files, loop states & volumes to project so Push Data in the app header commits them">💾 Save Music Mixer</button>
+              <button type="button" id="btn-mixer-save-project" class="btn-secondary-action mixer-save-btn" title="Save audio files, playlist settings & track order so Push Data in the app header commits them">💾 Save Music Mixer</button>
               <span class="music-mixer-save-hint">Included in Push Data</span>
             </div>
 
@@ -1137,10 +1137,17 @@ export class DevPanel {
                 <span id="val-mixer-master-vol" class="music-mixer-master-val">75%</span>
               </div>
               <div class="music-mixer-transport-row">
-                <button type="button" id="btn-mixer-play-all" class="btn-secondary-action mixer-transport-btn" disabled title="Play all loaded tracks">▶ Play All</button>
-                <button type="button" id="btn-mixer-pause-all" class="btn-secondary-action mixer-transport-btn" disabled title="Pause all playing tracks">⏸ Pause</button>
-                <button type="button" id="btn-mixer-stop-all" class="btn-secondary-action mixer-transport-btn" disabled title="Stop and rewind all tracks">⏹ Stop</button>
+                <button type="button" id="btn-mixer-prev" class="btn-secondary-action mixer-transport-btn mixer-skip-btn" disabled title="Previous track (or restart if > 3s in)">⏮</button>
+                <button type="button" id="btn-mixer-play-all" class="btn-secondary-action mixer-transport-btn" disabled title="Play playlist sequentially">▶ Play</button>
+                <button type="button" id="btn-mixer-pause-all" class="btn-secondary-action mixer-transport-btn" disabled title="Pause current track">⏸ Pause</button>
+                <button type="button" id="btn-mixer-next" class="btn-secondary-action mixer-transport-btn mixer-skip-btn" disabled title="Next track">⏭</button>
+                <button type="button" id="btn-mixer-stop-all" class="btn-secondary-action mixer-transport-btn mixer-skip-btn" disabled title="Stop and rewind">⏹</button>
                 <button type="button" id="btn-mixer-clear-all" class="btn-secondary-action mixer-transport-btn mixer-clear-btn" disabled title="Remove all tracks">Clear</button>
+              </div>
+              <div class="music-mixer-playlist-toggles">
+                <button type="button" id="btn-mixer-playlist-loop" class="mixer-chip-btn mixer-playlist-toggle-btn is-active" title="Loop the entire playlist when the last track finishes">🔁 Loop List</button>
+                <button type="button" id="btn-mixer-shuffle" class="mixer-chip-btn mixer-playlist-toggle-btn" title="Shuffle playlist order on load and when enabled">🔀 Shuffle</button>
+                <button type="button" id="btn-mixer-autoplay" class="mixer-chip-btn mixer-playlist-toggle-btn is-active" title="Automatically start playing the playlist on game load">⚡ Auto-Play</button>
               </div>
             </div>
 
