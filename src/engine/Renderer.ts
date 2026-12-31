@@ -3348,22 +3348,31 @@ export class Renderer {
         ctx.stroke();
       }
 
+      const mainLineWidth = isOuterOverlap
+        ? (highlightOuter ? 3.5 : 2.6)
+        : (highlightOuter ? (activeEdgeRing ? 3.5 : 3) : 2);
+      const mainAlpha = isOuterOverlap
+        ? (highlightOuter ? 0.78 : 0.58)
+        : (highlightOuter ? 0.65 : 0.38);
+      if (highlightOuter) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, startAng, endAng);
+        if (isOuterOverlap) {
+          ctx.setLineDash([8, 8]);
+        }
+        ctx.strokeStyle = edgeAccent;
+        ctx.lineWidth = mainLineWidth + 5;
+        ctx.globalAlpha = mainAlpha * 0.28;
+        ctx.stroke();
+      }
       ctx.beginPath();
       ctx.arc(cx, cy, R, startAng, endAng);
       if (isOuterOverlap) {
         ctx.setLineDash([8, 8]);
       }
       ctx.strokeStyle = highlightOuter ? edgeAccent : baseAccent;
-      ctx.lineWidth = isOuterOverlap
-        ? (highlightOuter ? 3.5 : 2.6)
-        : (highlightOuter ? (activeEdgeRing ? 3.5 : 3) : 2);
-      ctx.globalAlpha = isOuterOverlap
-        ? (highlightOuter ? 0.78 : 0.58)
-        : (highlightOuter ? 0.65 : 0.38);
-      if (highlightOuter) {
-        ctx.shadowBlur = 6;
-        ctx.shadowColor = edgeAccent;
-      }
+      ctx.lineWidth = mainLineWidth;
+      ctx.globalAlpha = mainAlpha;
       ctx.stroke();
       ctx.restore();
 
@@ -3396,20 +3405,23 @@ export class Renderer {
         ? "#ef4444"
         : (ind.isEdgeActive ? edgeAccent : (ind.cursorColor || baseAccent));
       // Action emoji cursor badge
+      if (ind.isEdgeActive) {
+        ctx.beginPath();
+        ctx.arc(dotX, dotY, 13.5, 0, Math.PI * 2);
+        ctx.strokeStyle = edgeAccent;
+        ctx.lineWidth = 5;
+        ctx.globalAlpha = 0.28;
+        ctx.stroke();
+      }
       ctx.beginPath();
       ctx.arc(dotX, dotY, 12.5, 0, Math.PI * 2);
       ctx.fillStyle = ind.inCancelZone ? "rgba(127, 29, 29, 0.85)" : "rgba(15, 23, 42, 0.78)";
       ctx.strokeStyle = badgeColor;
       ctx.lineWidth = 2;
       ctx.globalAlpha = ind.isEdgeActive || ind.inCancelZone ? 0.88 : 0.78;
-      if (ind.isEdgeActive) {
-        ctx.shadowBlur = 6;
-        ctx.shadowColor = edgeAccent;
-      }
       ctx.fill();
       ctx.stroke();
 
-      ctx.shadowBlur = 0;
       ctx.font = "13px 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
