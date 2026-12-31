@@ -7334,8 +7334,8 @@ export class ModularBlockEvaluator {
             execCtx.consumeTargetInReach !== undefined
               ? execCtx.consumeTargetInReach
               : (execCtx.targetInReach && ConsumeModule.needsConsumable(char, execCtx.targetInReach)
-                  ? execCtx.targetInReach
-                  : null);
+                ? execCtx.targetInReach
+                : null);
           const isTargetEdibleForCharPre = Boolean(
             targetInReachPre &&
             char.consumeModule &&
@@ -9383,6 +9383,12 @@ export class ModularBlockEvaluator {
         const maxHorizHold = Math.max(0.5, tkReach * 0.92);
         finalAimPos.x = char.position.x + tkVec.x * maxHorizHold;
         finalAimPos.y = char.position.y + tkVec.y * maxHorizHold;
+        const tkWid = getTouchWidgetId(tkControlBlock.touchAimVectorCode);
+        (char as any)._touchTkCursorPos = {
+          x: finalAimPos.x,
+          y: finalAimPos.y,
+          active: Boolean(tkWid && execCtx.touchStates.isWidgetTouching(tkWid)),
+        };
         if (
           tkControlBlock.faceHeldObject !== false &&
           !isAimingTrajectory &&
@@ -9393,6 +9399,8 @@ export class ModularBlockEvaluator {
         ) {
           char.facingAngle = Math.atan2(tkVec.y, tkVec.x);
         }
+      } else {
+        (char as any)._touchTkCursorPos = null;
       }
       const touchTelepunchBlk = blocks.find((blk) => blk && blk.enabled && blk.type === "telepunch") as TelepunchControlBlock | undefined;
       if (touchTelepunchBlk?.touchAimVectorCode) {

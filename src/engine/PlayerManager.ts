@@ -1921,10 +1921,12 @@ export class PlayerManager {
       } else {
         (tChar as any)._touchCharacterRings = null;
         (tChar as any)._touchSuppressGrabHighlight = false;
+        (tChar as any)._touchTkCursorPos = null;
       }
     } else if (tEntry) {
       (tEntry.character as any)._touchCharacterRings = null;
       (tEntry.character as any)._touchSuppressGrabHighlight = false;
+      (tEntry.character as any)._touchTkCursorPos = null;
     }
 
     // 2. Gamepads (Fully Schema-Driven via gpSchema)
@@ -3764,7 +3766,21 @@ export class PlayerManager {
       const tChar = touchEntry.character;
       const grabCursor = (tChar as any)._touchGrabCursorPos as { x: number; y: number; active: boolean } | undefined;
       const consumeCursor = (tChar as any)._touchConsumeCursorPos as { x: number; y: number; active: boolean } | undefined;
+      const tkCursor = (tChar as any)._touchTkCursorPos as { x: number; y: number; active: boolean } | undefined;
       const gunAimPos = (tChar as any)._touchGunAimPos as { x: number; y: number; active: boolean } | undefined;
+
+      if (tkCursor?.active && tChar.telekineticTarget) {
+        activeAimCursors.push({
+          x: tkCursor.x,
+          y: tkCursor.y,
+          color: tChar.playerColor,
+          playerNumber: tChar.playerNumber,
+          character: tChar,
+          isGamepad: true,
+          aimMode: "cursor",
+          boostVisual: null,
+        });
+      }
 
       if (gunAimPos?.active && tChar.heldObject?.gunModule?.enabled) {
         activeAimCursors.push({
@@ -3820,8 +3836,8 @@ export class PlayerManager {
         const candidateEntities =
           consumeCursor?.active && !grabCursor?.active && tChar.consumeModule?.enabled
             ? rawCandidateEntities.filter(
-                (o) => tChar.consumeModule!.canConsume(o) && ConsumeModule.needsConsumable(tChar, o)
-              )
+              (o) => tChar.consumeModule!.canConsume(o) && ConsumeModule.needsConsumable(tChar, o)
+            )
             : rawCandidateEntities;
         const queryPos = grabCursor?.active
           ? { x: grabCursor.x, y: grabCursor.y }
