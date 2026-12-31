@@ -2289,7 +2289,48 @@ export class TouchControlsRuntime {
           const cz = Math.max(0, Math.min(0.92, w.centerDeadzone ?? 0.28));
           const rPx = Math.max(24, (w.scale ?? 0.14) * Math.max(1, st.lastContainerH));
           const holdStillPx = Math.max(10, rPx * 0.14);
-          if (!st.holdBeforeDragActive && st.maxPointerTravelPx <= holdStillPx && heldMs >= holdMinMs) {
+          const lockTrigger = this.getPositionLockTrigger(w);
+          const isInActiveAltOrStdMode =
+            !(w.tapTogglesAltMode || w.doubleTapTogglesAltMode) || st.altModeActive;
+          if (
+            lockTrigger === "external" &&
+            st.positionLockEnabled &&
+            st.lockedActive &&
+            st.hasDraggedOut &&
+            isInActiveAltOrStdMode &&
+            st.maxPointerTravelPx <= holdStillPx &&
+            heldMs >= Math.max(holdMinMs, w.tapMaxMs ?? 220)
+          ) {
+            // Holding a locked external-lock stick still recenters it to middle (facing direction) without unlocking
+            st.basePxX = st.thumbPxX;
+            st.basePxY = st.thumbPxY;
+            st.hasDraggedOut = false;
+            st.isDragging = false;
+            st.isCenterHold = true;
+            st.inCancelZone = false;
+            st.rawMag = 0;
+            st.rawVector = { x: 0, y: 0 };
+            st.vector = { x: 0, y: 0 };
+            st.lastPreFollowMag = 0;
+            st.activeRingIds.clear();
+            st.ringVectors.clear();
+            st.lockedOffsetNormX = 0;
+            st.lockedOffsetNormY = 0;
+            st.lockedHasDraggedOut = false;
+            st.lockedIsCenterHold = true;
+            st.lockedPreFollowMag = 0;
+            try {
+              if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+                navigator.vibrate(14);
+              }
+            } catch {}
+          }
+          if (
+            !w.tapTogglesHoldBeforeDrag &&
+            !st.holdBeforeDragActive &&
+            st.maxPointerTravelPx <= holdStillPx &&
+            heldMs >= holdMinMs
+          ) {
             st.holdBeforeDragActive = true;
             try {
               if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
@@ -2309,7 +2350,6 @@ export class TouchControlsRuntime {
           ) {
             this.tryTransferArmedGroupLock(w, st);
           }
-          const lockTrigger = this.getPositionLockTrigger(w);
           if (lockTrigger === "centerHold") {
             const radiusPx = Math.max(24, (w.scale ?? 0.14) * Math.max(1, st.lastContainerH));
             const holdStillPx = Math.max(12, radiusPx * 0.16);

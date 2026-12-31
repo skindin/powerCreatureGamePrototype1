@@ -955,10 +955,16 @@ export class TouchControlsOverlay {
           const isSelfLockedFloat = Boolean(
             widget.tapTogglesHoldBeforeDrag && st?.lockedHoldBeforeDrag
           );
+          const isFloatToggledVisual = Boolean(
+            isSelfLockedFloat && !isTkManuallyDisabled && !isTkLowEnergyPaused
+          );
           const isHoldLiftOn = Boolean(
             (isTouching && st?.holdBeforeDragActive && widget.positionLockTrigger === "always") ||
               (!isTouching && st?.lockedHoldBeforeDrag && (st?.positionLockEnabled || widget.tapTogglesHoldBeforeDrag))
           );
+          const isAlwaysLockWidget = widget.positionLockTrigger === "always";
+          const isGroupedAlwaysLock = isAlwaysLockWidget && Boolean((widget.positionLockGroup || "").trim());
+          const showLockActiveGlow = isLockActive && (!isAlwaysLockWidget || isGroupedAlwaysLock);
           const idleAccentColor = isTkManuallyDisabled
             ? "#ef4444"
             : isTkLowEnergyPaused
@@ -982,7 +988,9 @@ export class TouchControlsOverlay {
           nodes.handle.style.height = `${handleDiameter}px`;
           nodes.handle.style.transform = isHoveredByLockDrag
             ? "translate(-50%, -50%) scale(1.12)"
-            : "translate(-50%, -50%)";
+            : isFloatToggledVisual
+              ? "translate(-50%, -50%) scale(0.93)"
+              : "translate(-50%, -50%)";
           nodes.handle.style.border = `2px solid ${
             isHoveredByLockDrag
               ? "#ffffff"
@@ -994,7 +1002,7 @@ export class TouchControlsOverlay {
                     ? "#22d3ee"
                     : isAltJoystickMode
                       ? "#bef264"
-                      : isTouching
+                      : isTouching || isFloatToggledVisual
                         ? "#ffffff"
                         : idleAccentColor
           }`;
@@ -1002,7 +1010,7 @@ export class TouchControlsOverlay {
             ? "rgba(239, 68, 68, 0.55)"
             : isHoveredByLockDrag
               ? `${idleAccentColor}cc`
-              : isTouching
+              : isTouching || isFloatToggledVisual
                 ? `${idleAccentColor}99`
                 : isTouchSprintOn
                   ? "rgba(245, 158, 11, 0.28)"
@@ -1019,26 +1027,26 @@ export class TouchControlsOverlay {
                   ? "0 0 12px #22d3ee, 0 4px 14px rgba(0,0,0,0.45)"
                   : isAltJoystickMode
                     ? "0 0 10px #bef264, 0 4px 14px rgba(0,0,0,0.45)"
-                    : isTouching
-                      ? "0 4px 14px rgba(0,0,0,0.45)"
-                      : isLockActive
-                        ? `0 0 12px ${idleAccentColor}, 0 4px 14px rgba(0,0,0,0.45)`
-                        : isLockEnabled || isTouchSprintOn
-                          ? `0 0 7px ${idleAccentColor}88, 0 4px 14px rgba(0,0,0,0.45)`
-                          : "0 4px 14px rgba(0,0,0,0.45)";
+                    : isFloatToggledVisual
+                      ? `inset 0 2px 6px rgba(0,0,0,0.45), 0 0 14px ${idleAccentColor}`
+                      : isTouching
+                        ? "0 4px 14px rgba(0,0,0,0.45)"
+                        : showLockActiveGlow
+                          ? `0 0 12px ${idleAccentColor}, 0 4px 14px rgba(0,0,0,0.45)`
+                          : isLockEnabled || isTouchSprintOn
+                            ? `0 0 7px ${idleAccentColor}88, 0 4px 14px rgba(0,0,0,0.45)`
+                            : "0 4px 14px rgba(0,0,0,0.45)";
           nodes.handle.style.opacity = isTkManuallyDisabled
             ? "0.48"
             : isTkLowEnergyPaused
               ? "0.72"
-              : isTouching
+              : isTouching || isFloatToggledVisual
                 ? "0.95"
-                : isLockActive
+                : showLockActiveGlow
                   ? "0.92"
                   : isLockEnabled || isTouchSprintOn
                     ? "0.84"
                     : "0.72";
-          const isAlwaysLockWidget = widget.positionLockTrigger === "always";
-          const isGroupedAlwaysLock = isAlwaysLockWidget && Boolean((widget.positionLockGroup || "").trim());
           if (nodes.lockPieRing) {
             const clampedProgress = Math.max(0, Math.min(1, lockProgress));
             const effectiveProgress = isTouching ? clampedProgress : (isLockEnabled ? 1 : clampedProgress);
@@ -1059,8 +1067,15 @@ export class TouchControlsOverlay {
             const showTkPauseBadge = !showDropBadge && !showHoverLockBadge && (isTkManuallyDisabled || isTkLowEnergyPaused);
             const showManualLock =
               !showTkPauseBadge &&
-              (((!isAlwaysLockWidget || isGroupedAlwaysLock) && isLockEnabled) || isSelfLockedFloat);
-            const showLiftBadge = !showDropBadge && !showHoverLockBadge && !showTkPauseBadge && !showManualLock && isHoldLiftOn;
+              (!isAlwaysLockWidget || isGroupedAlwaysLock) &&
+              isLockEnabled;
+            const showLiftBadge =
+              !showDropBadge &&
+              !showHoverLockBadge &&
+              !showTkPauseBadge &&
+              !showManualLock &&
+              !widget.tapTogglesHoldBeforeDrag &&
+              isHoldLiftOn;
             const showAltBadge = !showDropBadge && !showHoverLockBadge && !showTkPauseBadge && !showLiftBadge && isAltJoystickMode && !showManualLock;
             nodes.lockBadge.style.display = (showTkPauseBadge || showManualLock || showAltBadge || showDropBadge || showHoverLockBadge || showLiftBadge) ? "flex" : "none";
             if (showTkPauseBadge || showManualLock || showAltBadge || showDropBadge || showHoverLockBadge || showLiftBadge) {
@@ -1076,7 +1091,7 @@ export class TouchControlsOverlay {
                     ? "#ef4444"
                     : isTkLowEnergyPaused
                       ? "#f59e0b"
-                      : isSelfLockedFloat || showLiftBadge
+                      : showLiftBadge
                         ? "#38bdf8"
                         : showAltBadge
                           ? "#bef264"
