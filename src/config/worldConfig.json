@@ -1,6 +1,6 @@
 {
-  "version": 330,
-  "lastSaved": "2026-12-30T09:08:25.748Z",
+  "version": 331,
+  "lastSaved": "2026-12-31T02:32:20.902Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2683,7 +2683,7 @@
               "stageLabel": "Punch"
             },
             "punchInMovementDirection": false,
-            "holdToRepeat": false
+            "holdToRepeat": true
           },
           {
             "type": "laser",
@@ -3256,7 +3256,7 @@
               "requireCleanPress": true
             },
             "punchInMovementDirection": true,
-            "holdToRepeat": false
+            "holdToRepeat": true
           },
           {
             "type": "laser",
@@ -6815,7 +6815,7 @@
                   "stageLabel": "Punch"
                 },
                 "punchInMovementDirection": false,
-                "holdToRepeat": false
+                "holdToRepeat": true
               },
               {
                 "type": "laser",
@@ -7388,7 +7388,7 @@
                   "requireCleanPress": true
                 },
                 "punchInMovementDirection": true,
-                "holdToRepeat": false
+                "holdToRepeat": true
               },
               {
                 "type": "laser",
@@ -10002,7 +10002,7 @@
                 "stageLabel": "Punch"
               },
               "punchInMovementDirection": false,
-              "holdToRepeat": false
+              "holdToRepeat": true
             },
             {
               "type": "laser",
@@ -10575,7 +10575,7 @@
                 "requireCleanPress": true
               },
               "punchInMovementDirection": true,
-              "holdToRepeat": false
+              "holdToRepeat": true
             },
             {
               "type": "laser",
@@ -18297,11 +18297,7 @@
                 "id": "block-melee",
                 "name": "Melee Combat",
                 "enabled": true,
-                "inheritFromPrefabId": "prefab_player",
-                "holdToRepeat": true,
-                "overriddenFields": [
-                  "holdToRepeat"
-                ]
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "facing",
@@ -18690,11 +18686,7 @@
                 "id": "block-melee-gp",
                 "name": "Melee Combat",
                 "enabled": true,
-                "inheritFromPrefabId": "prefab_player",
-                "holdToRepeat": true,
-                "overriddenFields": [
-                  "holdToRepeat"
-                ]
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "facing",
@@ -18820,8 +18812,8 @@
                 "id": "brake_btn",
                 "name": "Brake",
                 "type": "button",
-                "x": 0.26,
-                "y": 0.78,
+                "x": 0.16892857142857143,
+                "y": 0.42347826086956525,
                 "scale": 0.082,
                 "color": "#ef4444",
                 "icon": "🛑",
@@ -19081,8 +19073,8 @@
                 "id": "melee_btn",
                 "name": "Melee",
                 "type": "button",
-                "x": 0.8821428571428572,
-                "y": 0.5852173913043478,
+                "x": 0.8714285714285716,
+                "y": 0.5547826086956521,
                 "scale": 0.08,
                 "color": "#a855f7",
                 "icon": "🥊",
@@ -21330,11 +21322,7 @@
               "id": "block-melee",
               "name": "Melee Combat",
               "enabled": true,
-              "inheritFromPrefabId": "prefab_player",
-              "holdToRepeat": true,
-              "overriddenFields": [
-                "holdToRepeat"
-              ]
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "facing",
@@ -21723,11 +21711,7 @@
               "id": "block-melee-gp",
               "name": "Melee Combat",
               "enabled": true,
-              "inheritFromPrefabId": "prefab_player",
-              "holdToRepeat": true,
-              "overriddenFields": [
-                "holdToRepeat"
-              ]
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "facing",
@@ -21853,8 +21837,8 @@
               "id": "brake_btn",
               "name": "Brake",
               "type": "button",
-              "x": 0.26,
-              "y": 0.78,
+              "x": 0.16892857142857143,
+              "y": 0.42347826086956525,
               "scale": 0.082,
               "color": "#ef4444",
               "icon": "🛑",
@@ -22114,8 +22098,8 @@
               "id": "melee_btn",
               "name": "Melee",
               "type": "button",
-              "x": 0.8821428571428572,
-              "y": 0.5852173913043478,
+              "x": 0.8714285714285716,
+              "y": 0.5547826086956521,
               "scale": 0.08,
               "color": "#a855f7",
               "icon": "🥊",
