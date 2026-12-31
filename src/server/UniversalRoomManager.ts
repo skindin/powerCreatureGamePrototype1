@@ -23,6 +23,7 @@ import type { CharacterPresenceEvent, DeathRespawnEvent } from "../network/Relay
 import initialWorldConfig from "../config/worldConfig.json";
 import { DEFAULT_MAP_ID, getMapDefinition, isValidMapId } from "../engine/maps/MapRegistry.js";
 import { ServerWorldInitializer } from "./sync/ServerWorldInitializer.js";
+import { SnapshotDeltaEncoder, WS_PER_MESSAGE_DEFLATE_OPTIONS } from "../network/SnapshotDeltaCodec.js";
 
 export type ConnectionQuality = "good" | "poor" | "critical";
 
@@ -71,6 +72,7 @@ export interface ConnectedRoomClient {
   lastLeaderboardSentTick?: number;
   pendingServerPings?: Map<number, number>;
   lastProtocolPingSentAt?: number | null;
+  deltaEncoder?: SnapshotDeltaEncoder;
 }
 
 /**
@@ -92,10 +94,10 @@ export class UniversalRoomManager {
     kickPingMs: 1500,
     warnSilenceMs: 3500,
     kickSilenceMs: 12000,
-    warnBackpressureBytes: 256 * 1024,
+    warnBackpressureBytes: 128 * 1024,
     kickBackpressureBytes: 1024 * 1024,
     kickGraceMs: 12000,
-    snapshotBackpressureLimitBytes: 512 * 1024,
+    snapshotBackpressureLimitBytes: 64 * 1024,
     mobileSnapshotBackpressureLimitBytes: 32 * 1024,
   };
   private needsMapReload: boolean = false;
@@ -207,6 +209,9 @@ export class UniversalRoomManager {
       p1?.cleanupBeforeRemoval();
       this.simulation.characters.delete("player-1");
     }
+    for (const c of this.clients.values()) {
+      c.deltaEncoder?.reset();
+    }
     this.sweepOrphanedCharacters();
   }
 
@@ -265,13 +270,17 @@ export class UniversalRoomManager {
    */
   public static attach(httpServer: Server): UniversalRoomManager {
     const manager = UniversalRoomManager.getInstance();
-    const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+    const wss = new WebSocketServer({ noServer: true, perMessageDeflate: WS_PER_MESSAGE_DEFLATE_OPTIONS });
 
     httpServer.on("upgrade", (req: IncomingMessage, socket, head) => {
       try {
         const rawUrl = (req.url || "/").split("?")[0].replace(/\/+$/, "");
         const isWsPath = rawUrl === "/ws" || rawUrl.endsWith("/ws");
         if (isWsPath) {
+          try {
+            (socket as any)?.setNoDelay?.(true);
+            (socket as any)?.setKeepAlive?.(true, 15000);
+          } catch { }
           wss.handleUpgrade(req, socket, head, (ws) => {
             wss.emit("connection", ws, req);
           });
@@ -595,6 +604,9 @@ export class UniversalRoomManager {
               }
             }
           } else {
+            if (!hasPriorityEvents && bufferedBytes > cfg.snapshotBackpressureLimitBytes * 2) {
+              continue;
+            }
             if (bufferedBytes > cfg.snapshotBackpressureLimitBytes) {
               client.snapshotSkipCount += 1;
               if (client.snapshotSkipCount % 2 !== 0) {
@@ -603,7 +615,7 @@ export class UniversalRoomManager {
             } else {
               client.snapshotSkipCount = 0;
             }
-            if (!hasPriorityEvents && (client.smoothedPingMs || 0) >= 260) {
+            if (!hasPriorityEvents && (bufferedBytes > 32 * 1024 || (client.smoothedPingMs || 0) >= 140)) {
               client.snapshotTickCounter = (client.snapshotTickCounter ?? 0) + 1;
               if (client.snapshotTickCounter % 2 !== 0) {
                 continue;
@@ -628,9 +640,14 @@ export class UniversalRoomManager {
             delete snapshot.leaderboard;
           }
 
+          if (!client.deltaEncoder) {
+            client.deltaEncoder = new SnapshotDeltaEncoder();
+          }
+          const wireSnapshot = client.deltaEncoder.encode(snapshot as any);
+
           const payload = JSON.stringify({
             type: "pc_server_snapshot",
-            snapshot,
+            snapshot: wireSnapshot,
             playerCount: this.simulation.characters.size,
           });
           client.ws.send(payload);
@@ -1069,6 +1086,10 @@ export class UniversalRoomManager {
     this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
     console.log(`🗺️ [UniversalRoom] Loaded map "${mapDef.id}" (${mapDef.width}×${mapDef.height})`);
 
+    for (const c of this.clients.values()) {
+      c.deltaEncoder?.reset();
+    }
+
     if (broadcast) {
       const hostInfo = this.getRoomHostInfo();
       const payload = JSON.stringify({
@@ -1320,6 +1341,7 @@ export class UniversalRoomManager {
       lastLeaderboardSentTick: undefined,
       pendingServerPings: new Map(),
       lastProtocolPingSentAt: null,
+      deltaEncoder: new SnapshotDeltaEncoder(),
     };
     this.clients.set(clientId, client);
 
@@ -1438,6 +1460,7 @@ export class UniversalRoomManager {
             },
             worldSnapshot: this.simulation.getAuthoritativeWorldSnapshot(),
           }));
+          client.deltaEncoder?.reset();
           this.simulation.emitActiveGrapplesForClient(clientId);
           for (const charId of newlySpawnedCharIds) {
             this.broadcastCharacterPresence(charId, "spawned");
