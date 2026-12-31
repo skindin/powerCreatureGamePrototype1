@@ -9282,10 +9282,13 @@ export class ModularBlockEvaluator {
         const tkReachForTouch = char.telekinesisModule?.enabled
           ? char.telekinesisModule.getTelekinesisReach(char.properties)
           : 0;
+        const grappleReachForTouch = char.grappleModule?.enabled
+          ? char.grappleModule.grappleReachProp.get(char.properties)
+          : 0;
         const pickupReachForTouch = char.pickupModule?.getPickupReach
           ? char.pickupModule.getPickupReach(char.properties)
           : 0;
-        const reach = Math.max(tkReachForTouch, pickupReachForTouch) || 3.2;
+        const reach = Math.max(tkReachForTouch, grappleReachForTouch, pickupReachForTouch) || 3.2;
         let isInTouchDropRing = false;
         const dropCode = touchItemBlk.drop?.code;
         if (dropCode && dropCode.startsWith("Touch:")) {

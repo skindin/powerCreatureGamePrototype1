@@ -1847,6 +1847,11 @@ export class PlayerManager {
           const grabReleased = Boolean(grabWid && touchStates.isDown(`Touch:${grabWid}:dragRelease`));
           const consumeReleased = Boolean(consumeWid && touchStates.isDown(`Touch:${consumeWid}:dragRelease`));
 
+          const hoverScale = this.arena.visualAltitudeScale ?? 0.5;
+          const charVisualPos = {
+            x: tChar.position.x,
+            y: tChar.position.y - (tChar.position.z ?? 0) * hoverScale,
+          };
           const queryPos = grabCursor?.active
             ? { x: grabCursor.x, y: grabCursor.y }
             : consumeCursor?.active
@@ -1855,16 +1860,15 @@ export class PlayerManager {
                 ? lastGrabCursor
                 : (lastConsumeCursor && consumeReleased)
                   ? lastConsumeCursor
-                  : { x: tChar.position.x, y: tChar.position.y };
-          const reach = tChar.pickupModule?.getPickupReach ? tChar.pickupModule.getPickupReach(tChar.properties) : 3.2;
+                  : charVisualPos;
           grabTargetObject = GrabIntentArbiter.findTarget(
             tChar,
             queryPos.x,
             queryPos.y,
             candidateEntities,
             this.arena.wallHeight,
-            reach + 0.5,
-            this.arena.visualAltitudeScale ?? 0.5
+            Infinity,
+            hoverScale
           );
           if (tChar.consumeModule?.enabled) {
             const neededConsumables = candidateEntities.filter(
@@ -1875,15 +1879,15 @@ export class PlayerManager {
                 ? { x: consumeCursor.x, y: consumeCursor.y }
                 : (lastConsumeCursor && consumeReleased)
                   ? lastConsumeCursor
-                  : { x: tChar.position.x, y: tChar.position.y };
+                  : charVisualPos;
               consumeTargetObject = GrabIntentArbiter.findTarget(
                 tChar,
                 consumeQueryPos.x,
                 consumeQueryPos.y,
                 neededConsumables,
                 this.arena.wallHeight,
-                reach + 0.5,
-                this.arena.visualAltitudeScale ?? 0.5
+                Infinity,
+                hoverScale
               );
             }
           }
@@ -3839,20 +3843,24 @@ export class PlayerManager {
               (o) => tChar.consumeModule!.canConsume(o) && ConsumeModule.needsConsumable(tChar, o)
             )
             : rawCandidateEntities;
+        const hoverScale = this.arena.visualAltitudeScale ?? 0.5;
+        const charVisualPos = {
+          x: tChar.position.x,
+          y: tChar.position.y - (tChar.position.z ?? 0) * hoverScale,
+        };
         const queryPos = grabCursor?.active
           ? { x: grabCursor.x, y: grabCursor.y }
           : consumeCursor?.active
             ? { x: consumeCursor.x, y: consumeCursor.y }
-            : { x: tChar.position.x, y: tChar.position.y };
-        const reach = tChar.pickupModule?.getPickupReach ? tChar.pickupModule.getPickupReach(tChar.properties) : 3.2;
+            : charVisualPos;
         const target = GrabIntentArbiter.findTarget(
           tChar,
           queryPos.x,
           queryPos.y,
           candidateEntities,
           this.arena.wallHeight,
-          reach + 0.5,
-          this.arena.visualAltitudeScale ?? 0.5
+          Infinity,
+          hoverScale
         );
         if (target) {
           targetGrabEntities.set(tChar, target);
