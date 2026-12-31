@@ -3277,9 +3277,10 @@ export class ModularBlockEvaluator {
 
       if (execCtx.touchStates && blk.touchMoveVectorCode) {
         const tv = getTouchVector(blk.touchMoveVectorCode);
-        if (Math.hypot(tv.x, tv.y) > 0.04) {
-          vx = tv.x;
-          vy = tv.y;
+        const tMag = Math.hypot(tv.x, tv.y);
+        if (tMag > 0.04) {
+          vx = intentPrefix === "flight" ? tv.x / tMag : tv.x;
+          vy = intentPrefix === "flight" ? tv.y / tMag : tv.y;
           if (shouldFaceDirection) {
             char.facingAngle = Math.atan2(vy, vx);
             char.lastMovementInputAngle = char.facingAngle;
@@ -3289,11 +3290,14 @@ export class ModularBlockEvaluator {
       }
 
       if (effectiveMode === "analogStick") {
-        if (gpLeftStick && Math.hypot(gpLeftStick.x, gpLeftStick.y) > 0.08) {
-          vx = gpLeftStick.x;
-          vy = gpLeftStick.y;
-          if (shouldFaceDirection) {
-            char.facingAngle = Math.atan2(gpLeftStick.y, gpLeftStick.x);
+        if (gpLeftStick) {
+          const lsMag = Math.hypot(gpLeftStick.x, gpLeftStick.y);
+          if (lsMag > 0.08) {
+            vx = intentPrefix === "flight" ? gpLeftStick.x / lsMag : gpLeftStick.x;
+            vy = intentPrefix === "flight" ? gpLeftStick.y / lsMag : gpLeftStick.y;
+            if (shouldFaceDirection) {
+              char.facingAngle = Math.atan2(vy, vx);
+            }
           }
         }
       } else if (effectiveMode === "stickDirectionDriveButton") {
@@ -3319,14 +3323,8 @@ export class ModularBlockEvaluator {
             char.facingAngle = stickAngle;
           }
           if (fwdActive) {
-            if (intentPrefix === "roll") {
-              vx = Math.cos(stickAngle);
-              vy = Math.sin(stickAngle);
-            } else {
-              const driveSpeed = Math.min(1.0, stickMag);
-              vx = Math.cos(stickAngle) * driveSpeed;
-              vy = Math.sin(stickAngle) * driveSpeed;
-            }
+            vx = Math.cos(stickAngle);
+            vy = Math.sin(stickAngle);
             claimSlot(blk.forwardTrigger, blk.id, `${intentPrefix}.forwardDrive`, false);
           }
         } else if (fwdActive && intentPrefix === "roll" && blk.accelerateInCurrentDirectionWhenStickIdle !== false) {
@@ -4658,7 +4656,16 @@ export class ModularBlockEvaluator {
               ? b.dashCancelTrigger
               : { code: isGpDevice ? "GamepadLS" : "KeyX", requireCleanPress: true };
 
-          const rawStickMag = Math.min(1.0, Math.hypot(dashMoveX, dashMoveY));
+          const dashGpLeftStick = isGpDevice
+            ? ((execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(0, "LeftStick"))
+            : null;
+          const rawStickMag = isGpDevice && dashGpLeftStick
+            ? Math.min(1.0, Math.hypot(dashGpLeftStick.x, dashGpLeftStick.y))
+            : Math.min(1.0, Math.hypot(dashMoveX, dashMoveY));
+          if (isGpDevice && dashGpLeftStick && rawStickMag > 0.08) {
+            dashMoveX = dashGpLeftStick.x;
+            dashMoveY = dashGpLeftStick.y;
+          }
           const DASH_CANCEL_MAG_THRESHOLD = 0.22;
           let dashDirX = Math.cos(char.facingAngle || 0);
           let dashDirY = Math.sin(char.facingAngle || 0);
