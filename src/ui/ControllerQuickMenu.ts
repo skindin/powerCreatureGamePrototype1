@@ -778,10 +778,15 @@ export class ControllerQuickMenu {
               </div>`
             : "";
 
+        const isVolumeRow = item.id === "adjust_volume";
+        const itemTag = isVolumeRow ? "div" : "button";
+        const itemAttrs = isVolumeRow ? 'role="button" tabindex="0"' : 'type="button"';
+        const contentTag = isVolumeRow ? "div" : "span";
+
         return `
-          <button
-            type="button"
-            class="cqm-item${item.id === "adjust_volume" ? " cqm-item-volume" : ""}"
+          <${itemTag}
+            ${itemAttrs}
+            class="cqm-item${isVolumeRow ? " cqm-item-volume" : ""}"
             data-index="${idx}"
             data-action="${item.id}"
             ${item.disabled ? 'data-disabled="true"' : ""}
@@ -804,16 +809,16 @@ export class ControllerQuickMenu {
             "
           >
             ${leadingHtml}
-            <span style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
+            <${contentTag} style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
               <span style="display: flex; align-items: center; min-width: 0;">
                 <span class="cqm-item-title" style="font-size: ${itemTitleSize}; font-weight: 700; letter-spacing: 0.2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(item.title)}</span>
                 ${sizePillHtml}
               </span>
               <span class="cqm-item-subtitle" style="font-size: ${itemSubSize}; color: #94a3b8; line-height: 1.22; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(item.subtitle)}</span>
               ${volumeControlsHtml}
-            </span>
+            </${contentTag}>
             ${trailingHtml}
-          </button>
+          </${itemTag}>
         `;
       })
       .join("");
