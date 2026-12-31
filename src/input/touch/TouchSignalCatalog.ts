@@ -123,6 +123,10 @@ export function getCompatibleTriggerOptions(widgets: TouchWidgetConfig[]): Touch
       const notchCount = Math.max(2, Math.round(w.switchNotches ?? 2));
       if (notchCount >= 3) {
         opts.push({ code: `Touch:${w.id}:switchOn`, label: `${name} — Any Active Notch (> 0)` });
+        if (w.switchNegativeNotch) {
+          const negLabel = (w.switchNegativeNotchLabel || "Brake / Below Default").trim();
+          opts.push({ code: `Touch:${w.id}:notch:-1`, label: `${name} — ${negLabel} (Below Default)` });
+        }
         for (let i = 0; i < notchCount; i++) {
           const posLabel = i === 0 ? " (Bottom)" : i === notchCount - 1 ? " (Top)" : " (Middle)";
           opts.push({ code: `Touch:${w.id}:notch:${i}`, label: `${name} — Notch ${i + 1}${posLabel}` });
@@ -259,6 +263,9 @@ export function formatTouchSignalLabel(
 
   if (parsed.kind === "notch") {
     const idx = Number(parsed.ringId ?? 0);
+    if (Number.isFinite(idx) && idx < 0) {
+      return `${wName} · ${(widget?.switchNegativeNotchLabel || "Below Default").trim()}`;
+    }
     return `${wName} · Notch ${Number.isFinite(idx) ? idx + 1 : parsed.ringId}`;
   }
 
@@ -579,6 +586,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         switchTrackLength: 2.2,
         switchAppearance: "handleOnlyUntilDragged",
         switchSlideMode: "directional",
+        switchSnapInPlace: true,
       },
       {
         id: "sprint_btn",
@@ -822,6 +830,12 @@ export function createDefaultSpeedBallTouchConfig(): TouchConfig {
     switchNotches: 3,
     switchNotchIcons: ["⏸", "🌀", "⚡"],
     switchNotchColors: ["#94a3b8", "#38bdf8", "#f59e0b"],
+    switchSnapInPlace: true,
+    switchNegativeNotch: true,
+    switchNegativeNotchSpringBack: true,
+    switchNegativeNotchLabel: "Brake",
+    switchNegativeNotchIcon: "🛑",
+    switchNegativeNotchColor: "#ef4444",
   };
   if (moveIdx >= 0) {
     widgets.splice(moveIdx, 1, moveStick, brakeBtn);
@@ -875,6 +889,10 @@ export function createDefaultSpeedBallTouchConfig(): TouchConfig {
     },
     brake: {
       code: "Touch:brake_btn:press",
+      requireCleanPress: false,
+    },
+    additionalBrake: {
+      code: "Touch:accel_switch:notch:-1",
       requireCleanPress: false,
     },
     autoWalkOnFullBrakeStop: true,
@@ -940,6 +958,7 @@ export function createDefaultBulkerTouchConfig(): TouchConfig {
     positionLockGroup: "aim",
     tapTogglesAltMode: true,
     buttonModeSpringSwitch: "down",
+    switchSnapInPlace: true,
     showCharacterRing: true,
     rings: [
       {

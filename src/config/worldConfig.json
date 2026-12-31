@@ -1,6 +1,6 @@
 {
-  "version": 336,
-  "lastSaved": "2026-12-31T02:50:08.071Z",
+  "version": 339,
+  "lastSaved": "2026-12-31T09:52:36.635Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -990,6 +990,70 @@
       "enabled": true,
       "speed": 22
     }
+  },
+  "musicMixer": {
+    "masterVolume": 0.75,
+    "masterMuted": false,
+    "playlistLoop": true,
+    "shuffle": true,
+    "autoPlay": true,
+    "tracks": [
+      {
+        "id": "trk_mybc06bs_esbesj",
+        "name": "brutaldesign-a-chiptune-tale-584383",
+        "fileName": "brutaldesign-a-chiptune-tale-584383.mp3",
+        "url": "/audio/mixer/trk_mybc06bs_esbesj_brutaldesign-a-chiptune-tale-584383.mp3",
+        "volume": 0.8,
+        "muted": false,
+        "solo": false,
+        "loop": false,
+        "autoPlay": false
+      },
+      {
+        "id": "trk_mybc06br_sad241",
+        "name": "echoes_of_lumen-pixel-art-game-soundtrack-chiptune-588667",
+        "fileName": "echoes_of_lumen-pixel-art-game-soundtrack-chiptune-588667.mp3",
+        "url": "/audio/mixer/trk_mybc06br_sad241_echoes_of_lumen-pixel-art-game-soundtrack-chiptune-588667.mp3",
+        "volume": 0.8,
+        "muted": false,
+        "solo": false,
+        "loop": false,
+        "autoPlay": false
+      },
+      {
+        "id": "trk_mybc06bo_u8haom",
+        "name": "tatamusic-chiptune-video-game-games-music-552833",
+        "fileName": "tatamusic-chiptune-video-game-games-music-552833.mp3",
+        "url": "/audio/mixer/trk_mybc06bo_u8haom_tatamusic-chiptune-video-game-games-music-552833.mp3",
+        "volume": 0.8,
+        "muted": false,
+        "solo": false,
+        "loop": false,
+        "autoPlay": false
+      },
+      {
+        "id": "trk_mybc06bt_h57tnn",
+        "name": "hitslab-chiptune-video-game-games-music-457939",
+        "fileName": "hitslab-chiptune-video-game-games-music-457939.mp3",
+        "url": "/audio/mixer/trk_mybc06bt_h57tnn_hitslab-chiptune-video-game-games-music-457939.mp3",
+        "volume": 0.8,
+        "muted": false,
+        "solo": false,
+        "loop": false,
+        "autoPlay": false
+      },
+      {
+        "id": "trk_mybc06bu_jv2m9x",
+        "name": "brutaldesign-i-love-chiptune-punk-506083",
+        "fileName": "brutaldesign-i-love-chiptune-punk-506083.mp3",
+        "url": "/audio/mixer/trk_mybc06bu_jv2m9x_brutaldesign-i-love-chiptune-punk-506083.mp3",
+        "volume": 0.8,
+        "muted": false,
+        "solo": false,
+        "loop": false,
+        "autoPlay": false
+      }
+    ]
   },
   "player": {
     "id": "obj-a0git3s",
@@ -3570,7 +3634,8 @@
             "switchAxis": "vertical",
             "switchTrackLength": 2.2,
             "switchAppearance": "handleOnlyUntilDragged",
-            "switchSlideMode": "directional"
+            "switchSlideMode": "directional",
+            "switchSnapInPlace": true
           },
           {
             "id": "sprint_btn",
@@ -7702,7 +7767,8 @@
                 "switchAxis": "vertical",
                 "switchTrackLength": 2.2,
                 "switchAppearance": "handleOnlyUntilDragged",
-                "switchSlideMode": "directional"
+                "switchSlideMode": "directional",
+                "switchSnapInPlace": true
               },
               {
                 "id": "sprint_btn",
@@ -10889,7 +10955,8 @@
               "switchAxis": "vertical",
               "switchTrackLength": 2.2,
               "switchAppearance": "handleOnlyUntilDragged",
-              "switchSlideMode": "directional"
+              "switchSlideMode": "directional",
+              "switchSnapInPlace": true
             },
             {
               "id": "sprint_btn",
@@ -19069,7 +19136,8 @@
                 "switchAxis": "vertical",
                 "switchTrackLength": 2.2,
                 "switchAppearance": "handleOnlyUntilDragged",
-                "switchSlideMode": "directional"
+                "switchSlideMode": "directional",
+                "switchSnapInPlace": true
               },
               {
                 "id": "melee_btn",
@@ -19124,7 +19192,13 @@
                   "#94a3b8",
                   "#38bdf8",
                   "#f59e0b"
-                ]
+                ],
+                "switchSnapInPlace": true,
+                "switchNegativeNotch": true,
+                "switchNegativeNotchSpringBack": true,
+                "switchNegativeNotchLabel": "Brake",
+                "switchNegativeNotchIcon": "🛑",
+                "switchNegativeNotchColor": "#ef4444"
               }
             ],
             "rules": [],
@@ -19156,7 +19230,11 @@
                 "reenterRollOnDoubleTapDirection": false,
                 "faceRollDirection": true,
                 "showRollTrajectory": true,
-                "showTriggerMeter": false
+                "showTriggerMeter": false,
+                "additionalBrake": {
+                  "code": "Touch:accel_switch:notch:-1",
+                  "requireCleanPress": false
+                }
               },
               {
                 "type": "stanceAbilityGate",
@@ -22096,7 +22174,8 @@
               "switchAxis": "vertical",
               "switchTrackLength": 2.2,
               "switchAppearance": "handleOnlyUntilDragged",
-              "switchSlideMode": "directional"
+              "switchSlideMode": "directional",
+              "switchSnapInPlace": true
             },
             {
               "id": "melee_btn",
@@ -22151,7 +22230,13 @@
                 "#94a3b8",
                 "#38bdf8",
                 "#f59e0b"
-              ]
+              ],
+              "switchSnapInPlace": true,
+              "switchNegativeNotch": true,
+              "switchNegativeNotchSpringBack": true,
+              "switchNegativeNotchLabel": "Brake",
+              "switchNegativeNotchIcon": "🛑",
+              "switchNegativeNotchColor": "#ef4444"
             }
           ],
           "rules": [],
@@ -22183,7 +22268,11 @@
               "reenterRollOnDoubleTapDirection": false,
               "faceRollDirection": true,
               "showRollTrajectory": true,
-              "showTriggerMeter": false
+              "showTriggerMeter": false,
+              "additionalBrake": {
+                "code": "Touch:accel_switch:notch:-1",
+                "requireCleanPress": false
+              }
             },
             {
               "type": "stanceAbilityGate",
@@ -28645,7 +28734,8 @@
                 "tapTogglesPositionLock": false,
                 "positionLockGroup": "aim",
                 "tapTogglesAltMode": true,
-                "buttonModeSpringSwitch": "down"
+                "buttonModeSpringSwitch": "down",
+                "switchSnapInPlace": true
               },
               {
                 "id": "gun_stick",
@@ -28803,7 +28893,8 @@
                 "switchAxis": "vertical",
                 "switchTrackLength": 2.2,
                 "switchAppearance": "handleOnlyUntilDragged",
-                "switchSlideMode": "directional"
+                "switchSlideMode": "directional",
+                "switchSnapInPlace": true
               },
               {
                 "id": "sprint_btn",
@@ -31947,7 +32038,8 @@
               "tapTogglesPositionLock": false,
               "positionLockGroup": "aim",
               "tapTogglesAltMode": true,
-              "buttonModeSpringSwitch": "down"
+              "buttonModeSpringSwitch": "down",
+              "switchSnapInPlace": true
             },
             {
               "id": "gun_stick",
@@ -32105,7 +32197,8 @@
               "switchAxis": "vertical",
               "switchTrackLength": 2.2,
               "switchAppearance": "handleOnlyUntilDragged",
-              "switchSlideMode": "directional"
+              "switchSlideMode": "directional",
+              "switchSnapInPlace": true
             },
             {
               "id": "sprint_btn",

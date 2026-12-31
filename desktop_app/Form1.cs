@@ -64,7 +64,7 @@ public partial class Form1 : Form
         PooledConnectionLifetime = TimeSpan.FromMinutes(15)
     })
     {
-        Timeout = TimeSpan.FromSeconds(35)
+        Timeout = TimeSpan.FromSeconds(120)
     };
 
     public Form1()
@@ -179,7 +179,7 @@ public partial class Form1 : Form
 
         btnPushData = CreateHeaderButton("💾 Push Data", async (s, e) => await HandlePushDataClickAsync());
         btnPushData.ForeColor = Color.FromArgb(148, 163, 184);
-        toolTip.SetToolTip(btnPushData, "Commit and push worldConfig.json data changes to GitHub");
+        toolTip.SetToolTip(btnPushData, "Commit and push worldConfig.json & music tracks to GitHub");
 
         btnDiscardData = CreateHeaderButton("🗑 Discard Data", async (s, e) => await HandleDiscardDataClickAsync());
         btnDiscardData.ForeColor = Color.FromArgb(100, 116, 139);
@@ -938,7 +938,7 @@ public partial class Form1 : Form
                         btnPushData.ForeColor = Color.FromArgb(253, 224, 71);
                         btnPushData.FlatAppearance.BorderColor = Color.FromArgb(234, 179, 8);
                         btnPushData.BackColor = Color.FromArgb(40, 35, 15);
-                        toolTip.SetToolTip(btnPushData, "You have unsaved changes in worldConfig.json. Click to commit & push to GitHub.");
+                        toolTip.SetToolTip(btnPushData, "You have unsaved changes in worldConfig.json or music tracks. Click to commit & push to GitHub.");
                     }
                     else if (unpushedCommitsCount > 0)
                     {
@@ -962,7 +962,7 @@ public partial class Form1 : Form
                         btnDiscardData.ForeColor = Color.FromArgb(248, 113, 113);
                         btnDiscardData.FlatAppearance.BorderColor = Color.FromArgb(239, 68, 68);
                         btnDiscardData.BackColor = Color.FromArgb(45, 20, 24);
-                        toolTip.SetToolTip(btnDiscardData, "Discard all saved, unpushed changes in worldConfig.json and revert to last pushed data.");
+                        toolTip.SetToolTip(btnDiscardData, "Discard all saved, unpushed changes in worldConfig.json & music tracks and revert to last pushed data.");
                     }
                     else
                     {
@@ -1058,7 +1058,7 @@ public partial class Form1 : Form
     private async Task HandleDiscardDataClickAsync()
     {
         var choice = MessageBox.Show(
-            "Discard all saved, unpushed changes in worldConfig.json and revert to the last pushed version?\n\nThis cannot be undone.",
+            "Discard all saved, unpushed changes in worldConfig.json and music mixer tracks, and revert to the last pushed version?\n\nThis cannot be undone.",
             "Confirm Discard Unpushed Data",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Warning

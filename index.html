@@ -83,6 +83,17 @@
         <span class="controller-status-badge hidden" id="controller-badge" title="Gamepad Connected">🎮 GAMEPAD</span>
         <button class="controller-status-badge" id="btn-quick-players" title="Arena Players & Controllers (P)"
           style="cursor: pointer; border: 1px solid var(--border-glass);">👥 0 PLAYERS</button>
+        <div id="header-audio-controls" class="header-audio-controls">
+          <button id="btn-header-mute" class="sidebar-toggle-btn header-audio-mute-btn" type="button"
+            title="Mute / Unmute Audio">
+            <span class="sidebar-btn-icon" id="header-mute-icon">🔊</span>
+          </button>
+          <button id="btn-header-volume" class="sidebar-toggle-btn header-audio-vol-btn" type="button"
+            aria-expanded="false" aria-controls="header-volume-popover" title="Master Audio Volume">
+            <span class="sidebar-btn-icon" id="header-vol-icon">🔊</span>
+            <span class="sidebar-btn-text" id="header-vol-text">75%</span>
+          </button>
+        </div>
         <button id="btn-controls-guide" class="sidebar-toggle-btn" title="Toggle Graphical Control Map (Tab / View)">
           <span class="sidebar-btn-icon">ℹ️</span>
           <span class="sidebar-btn-text">Guide</span>
@@ -124,6 +135,32 @@
         </button>
       </div>
     </header>
+
+    <!-- Floating Header Volume Popover (Outside .top-bar so overflow:hidden never clips it; PC ratios only) -->
+    <div id="header-volume-popover" class="header-volume-popover hidden" role="dialog" aria-label="Master Audio Volume">
+      <div class="header-vol-pop-header">
+        <span class="header-vol-pop-title">🎵 Master Audio</span>
+        <div class="header-vol-pop-right">
+          <button id="btn-header-pop-mute" class="mixer-chip-btn header-pop-mute-btn" type="button">🔊 Mute</button>
+          <span id="header-pop-vol-val" class="header-vol-pop-val">75%</span>
+        </div>
+      </div>
+      <div class="header-vol-pop-slider-row">
+        <input id="slide-header-volume" class="mixer-range" type="range" min="0" max="100" step="1" value="75"
+          aria-label="Master Volume Slider" />
+      </div>
+      <div class="header-vol-presets">
+        <button type="button" class="header-vol-preset-btn" data-vol-preset="0">0%</button>
+        <button type="button" class="header-vol-preset-btn" data-vol-preset="25">25%</button>
+        <button type="button" class="header-vol-preset-btn" data-vol-preset="50">50%</button>
+        <button type="button" class="header-vol-preset-btn" data-vol-preset="75">75%</button>
+        <button type="button" class="header-vol-preset-btn" data-vol-preset="100">100%</button>
+      </div>
+      <div class="header-vol-pop-footer">
+        <span id="header-pop-tracks-status" class="header-vol-tracks-status">No mixer tracks loaded</span>
+        <button id="btn-header-pop-playpause" class="mixer-chip-btn hidden" type="button">▶ Play</button>
+      </div>
+    </div>
 
     <!-- Floating Mobile Quick Reload Button (shown when update is live) -->
     <button id="mobile-reload-float-btn" class="mobile-reload-btn hidden" aria-label="Game Update Live - Tap to Reload"
@@ -993,11 +1030,35 @@
         </div>
 
         <main class="canvas-wrapper">
-          <!-- Persistent Top-Left Ping HUD (Always visible in multiplayer modes even when top bar/menus are hidden) -->
-          <div id="persistent-ping-hud" class="persistent-ping-hud hidden"
-            title="Multiplayer Ping (always visible in multiplayer)">
-            <span class="ping-signal-icon">📶</span>
-            <span id="persistent-ping-val">-- ms</span>
+          <!-- Unified Top-Left HUD Column (FPS, Ping, Offline/No Internet row stacked above Leaderboard so nothing overlaps) -->
+          <div id="canvas-top-left-hud" class="canvas-top-left-hud">
+            <div id="canvas-status-hud" class="canvas-status-hud" aria-label="Performance and Connection Status">
+              <div id="persistent-fps-hud" class="persistent-fps-hud" title="Live Render Frames Per Second">
+                <span class="fps-icon">⚡</span>
+                <span id="persistent-fps-val">-- FPS</span>
+              </div>
+              <div id="persistent-ping-hud" class="persistent-ping-hud hidden"
+                title="Multiplayer Ping (always visible in multiplayer)">
+                <span class="ping-signal-icon">📶</span>
+                <span id="persistent-ping-val">-- ms</span>
+              </div>
+            </div>
+            <!-- Online Leaderboard HUD (Top-Left, strictly visible in Online Mode, top 10 players) -->
+            <div id="online-leaderboard-hud" class="online-leaderboard-hud hidden" aria-label="Online Kills Leaderboard">
+              <div class="leaderboard-header">
+                <span class="leaderboard-title">🏆 Leaderboard</span>
+              </div>
+              <table class="leaderboard-table">
+                <thead>
+                  <tr>
+                    <th class="lb-col-rank">#</th>
+                    <th class="lb-col-name">Player</th>
+                    <th class="lb-col-kills">Kills</th>
+                  </tr>
+                </thead>
+                <tbody id="online-leaderboard-body"></tbody>
+              </table>
+            </div>
           </div>
           <!-- Connection Quality Warning / Kicked Banner -->
           <div id="online-connection-banner" class="online-connection-banner hidden" role="status" aria-live="polite">
@@ -1007,22 +1068,6 @@
               title="Reconnect now">🔄 Reconnect</button>
             <button id="online-connection-banner-dismiss" class="connection-banner-dismiss hidden" type="button"
               title="Dismiss">✕</button>
-          </div>
-          <!-- Online Leaderboard HUD (Top-Left, strictly visible in Online Mode, top 10 players) -->
-          <div id="online-leaderboard-hud" class="online-leaderboard-hud hidden" aria-label="Online Kills Leaderboard">
-            <div class="leaderboard-header">
-              <span class="leaderboard-title">🏆 Leaderboard</span>
-            </div>
-            <table class="leaderboard-table">
-              <thead>
-                <tr>
-                  <th class="lb-col-rank">#</th>
-                  <th class="lb-col-name">Player</th>
-                  <th class="lb-col-kills">Kills</th>
-                </tr>
-              </thead>
-              <tbody id="online-leaderboard-body"></tbody>
-            </table>
           </div>
           <div id="mouse-stick-hud" class="hidden"
             style="position: absolute; left: 12px; bottom: 12px; z-index: 25; max-width: 540px; padding: 8px 11px; border-radius: 9px; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(56, 189, 248, 0.45); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); backdrop-filter: blur(6px); color: #e2e8f0; font-size: 11px; line-height: 1.4; pointer-events: auto;">

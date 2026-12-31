@@ -26,6 +26,7 @@ interface WidgetDomNodes {
   detentNeg?: HTMLElement;
   detentMid?: HTMLElement;
   detentPos?: HTMLElement;
+  detentSub?: HTMLElement;
   springTrack?: HTMLElement;
   springDetent?: HTMLElement;
   dragPuck?: HTMLElement;
@@ -37,6 +38,26 @@ interface WidgetDomNodes {
  * NOTE: Intentionally NEVER renders widget `name` text (names are builder-only).
  */
 export class TouchControlsOverlay {
+  private static styleCache = new WeakMap<HTMLElement, Record<string, string>>();
+  private static textCache = new WeakMap<HTMLElement, string>();
+
+  private static setStyle(el: HTMLElement, prop: string, value: string): void {
+    let cache = TouchControlsOverlay.styleCache.get(el);
+    if (!cache) {
+      cache = Object.create(null) as Record<string, string>;
+      TouchControlsOverlay.styleCache.set(el, cache);
+    }
+    if (cache[prop] === value) return;
+    cache[prop] = value;
+    (el.style as any)[prop] = value;
+  }
+
+  private static setText(el: HTMLElement, value: string): void {
+    if (TouchControlsOverlay.textCache.get(el) === value) return;
+    TouchControlsOverlay.textCache.set(el, value);
+    el.textContent = value;
+  }
+
   private container: HTMLElement;
   private overlayEl: HTMLElement;
   private runtime: TouchControlsRuntime;
@@ -52,6 +73,11 @@ export class TouchControlsOverlay {
   private lastLocomotionMode: string | null = null;
   private lastSeededTkTargetId: string | null = null;
   private lastTkMovementSuppressed = false;
+  private cachedOverlayRect: DOMRect | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private readonly invalidateOverlayRect = () => {
+    this.cachedOverlayRect = null;
+  };
 
   constructor(container: HTMLElement, runtime: TouchControlsRuntime) {
     this.container = container;
@@ -68,11 +94,40 @@ export class TouchControlsOverlay {
       "-webkit-user-select: none",
       "touch-action: none",
       "overflow: hidden",
+      "contain: layout style",
       "display: none",
     ].join(";");
     this.container.appendChild(this.overlayEl);
 
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(this.invalidateOverlayRect);
+      this.resizeObserver.observe(this.overlayEl);
+    }
+    window.addEventListener("resize", this.invalidateOverlayRect);
+    window.addEventListener("orientationchange", this.invalidateOverlayRect);
+    window.addEventListener("scroll", this.invalidateOverlayRect, { passive: true });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", this.invalidateOverlayRect);
+      window.visualViewport.addEventListener("scroll", this.invalidateOverlayRect);
+    }
+
     this.bindTouchListeners();
+  }
+
+  private getOverlayRect(forceRefresh = false): DOMRect {
+    if (
+      !forceRefresh &&
+      this.cachedOverlayRect &&
+      this.cachedOverlayRect.width > 0 &&
+      this.cachedOverlayRect.height > 0
+    ) {
+      return this.cachedOverlayRect;
+    }
+    const rect = this.overlayEl.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      this.cachedOverlayRect = rect;
+    }
+    return rect;
   }
 
   public isVisible(): boolean {
@@ -92,7 +147,9 @@ export class TouchControlsOverlay {
     if (this.visible === visible) return;
     this.visible = visible;
     this.overlayEl.style.display = visible ? "block" : "none";
-    if (!visible) {
+    if (visible) {
+      this.invalidateOverlayRect();
+    } else {
       this.activeMousePointerId = null;
       this.lastStanceCharId = null;
       this.lastLocomotionMode = null;
@@ -101,6 +158,15 @@ export class TouchControlsOverlay {
   }
 
   public destroy(): void {
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    window.removeEventListener("resize", this.invalidateOverlayRect);
+    window.removeEventListener("orientationchange", this.invalidateOverlayRect);
+    window.removeEventListener("scroll", this.invalidateOverlayRect);
+    if (window.visualViewport) {
+      window.visualViewport.removeEventListener("resize", this.invalidateOverlayRect);
+      window.visualViewport.removeEventListener("scroll", this.invalidateOverlayRect);
+    }
     this.overlayEl.remove();
     this.nodes.clear();
     this.zoneEls.clear();
@@ -142,7 +208,7 @@ export class TouchControlsOverlay {
           const latestWidget = this.activeWidgetsById.get(widget.id);
           if (!latestWidget) return;
           if (e.cancelable) e.preventDefault();
-          const rect = this.overlayEl.getBoundingClientRect();
+          const rect = this.getOverlayRect(true);
           const now = performance.now();
           if (e.changedTouches.length > 0) {
             const t = e.changedTouches[0];
@@ -158,7 +224,7 @@ export class TouchControlsOverlay {
         e.preventDefault();
         e.stopPropagation();
         this.activeMousePointerId = this.MOUSE_TOUCH_POINTER_ID;
-        const rect = this.overlayEl.getBoundingClientRect();
+        const rect = this.getOverlayRect(true);
         this.runtime.handleWidgetTouchStart(
           latestWidget,
           this.MOUSE_TOUCH_POINTER_ID,
@@ -178,7 +244,7 @@ export class TouchControlsOverlay {
   private bindTouchListeners(): void {
     const onTouchMove = (e: TouchEvent) => {
       if (!this.visible) return;
-      const rect = this.overlayEl.getBoundingClientRect();
+      const rect = this.getOverlayRect(false);
       const now = performance.now();
       let handled = false;
       for (let i = 0; i < e.changedTouches.length; i++) {
@@ -204,7 +270,7 @@ export class TouchControlsOverlay {
 
     const onMouseMove = (e: MouseEvent) => {
       if (!this.visible || !this.mouseEmulationEnabled || this.activeMousePointerId === null) return;
-      const rect = this.overlayEl.getBoundingClientRect();
+      const rect = this.getOverlayRect(false);
       this.runtime.handleWidgetTouchMove(
         this.activeMousePointerId,
         e.clientX,
@@ -244,6 +310,28 @@ export class TouchControlsOverlay {
     return null;
   }
 
+  private createDragPuck(): HTMLDivElement {
+    const dragPuck = document.createElement("div");
+    dragPuck.style.cssText = [
+      "position: absolute",
+      "left: 0",
+      "top: 0",
+      "border-radius: 999px",
+      "pointer-events: none",
+      "transform: translate3d(0, 0, 0) translate(-50%, -50%)",
+      "will-change: transform",
+      "display: none",
+      "align-items: center",
+      "justify-content: center",
+      "box-sizing: border-box",
+      "z-index: 26",
+      "line-height: 1",
+      "user-select: none",
+    ].join(";");
+    dragPuck.textContent = "🔒";
+    return dragPuck;
+  }
+
   private createWidgetDom(widget: TouchWidgetConfig): WidgetDomNodes {
     const kind = normalizeTouchWidgetType(widget.type);
     const root = document.createElement("div");
@@ -267,7 +355,7 @@ export class TouchControlsOverlay {
         if (!latestWidget) return;
         e.stopPropagation();
         if (e.cancelable) e.preventDefault();
-        const rect = this.overlayEl.getBoundingClientRect();
+        const rect = this.getOverlayRect(true);
         const now = performance.now();
         if (e.changedTouches.length > 0) {
           const t = e.changedTouches[0];
@@ -283,7 +371,7 @@ export class TouchControlsOverlay {
       e.preventDefault();
       e.stopPropagation();
       this.activeMousePointerId = this.MOUSE_TOUCH_POINTER_ID;
-      const rect = this.overlayEl.getBoundingClientRect();
+      const rect = this.getOverlayRect(true);
       this.runtime.handleWidgetTouchStart(
         latestWidget,
         this.MOUSE_TOUCH_POINTER_ID,
@@ -299,11 +387,15 @@ export class TouchControlsOverlay {
     if (kind === "joystick") {
       const base = document.createElement("div");
       base.style.cssText = [
-        "position: fixed",
+        "position: absolute",
+        "left: 0",
+        "top: 0",
+        "z-index: 11",
         "border-radius: 999px",
         "pointer-events: none",
         "box-sizing: border-box",
-        "transform: translate(-50%, -50%)",
+        "transform: translate3d(0, 0, 0) translate(-50%, -50%)",
+        "will-change: transform",
         "border: 1.5px solid rgba(255,255,255,0.22)",
         "background: transparent",
       ].join(";");
@@ -340,10 +432,14 @@ export class TouchControlsOverlay {
 
       const handle = document.createElement("div");
       handle.style.cssText = [
-        "position: fixed",
+        "position: absolute",
+        "left: 0",
+        "top: 0",
+        "z-index: 12",
         "border-radius: 999px",
         "pointer-events: none",
-        "transform: translate(-50%, -50%)",
+        "transform: translate3d(0, 0, 0) translate(-50%, -50%)",
+        "will-change: transform",
         "display: flex",
         "align-items: center",
         "justify-content: center",
@@ -376,7 +472,6 @@ export class TouchControlsOverlay {
       ].join(";");
       handle.appendChild(lockBadge);
 
-      // Put base and handle inside overlay (absolute inside overlayEl rather than fixed)
       const springTrack = document.createElement("div");
       springTrack.style.cssText = [
         "position: absolute",
@@ -405,10 +500,6 @@ export class TouchControlsOverlay {
       ].join(";");
       springTrack.appendChild(springDetent);
 
-      base.style.position = "absolute";
-      base.style.zIndex = "11";
-      handle.style.position = "absolute";
-      handle.style.zIndex = "12";
       this.overlayEl.appendChild(base);
       this.overlayEl.appendChild(springTrack);
       this.overlayEl.appendChild(handle);
@@ -428,31 +519,13 @@ export class TouchControlsOverlay {
       root.style.display = "flex";
       root.style.alignItems = "center";
       root.style.justifyContent = "center";
-      root.style.backdropFilter = "blur(5px)";
-      (root.style as any).webkitBackdropFilter = "blur(5px)";
       root.style.boxShadow = "0 4px 14px rgba(0,0,0,0.42)";
       const iconEl = document.createElement("span");
       iconEl.style.cssText = "line-height:1;pointer-events:none;user-select:none;";
       root.appendChild(iconEl);
       nodes.handleIcon = iconEl;
       if (this.runtime.isLockButtonWidget(widget)) {
-        const dragPuck = document.createElement("div");
-        dragPuck.style.cssText = [
-          "position: absolute",
-          "border-radius: 999px",
-          "pointer-events: none",
-          "transform: translate(-50%, -50%)",
-          "display: none",
-          "align-items: center",
-          "justify-content: center",
-          "box-sizing: border-box",
-          "z-index: 26",
-          "backdrop-filter: blur(6px)",
-          "-webkit-backdrop-filter: blur(6px)",
-          "line-height: 1",
-          "user-select: none",
-        ].join(";");
-        dragPuck.textContent = "🔒";
+        const dragPuck = this.createDragPuck();
         this.overlayEl.appendChild(dragPuck);
         nodes.dragPuck = dragPuck;
       }
@@ -492,9 +565,12 @@ export class TouchControlsOverlay {
       const detentMid = mkDetent();
       detentMid.style.display = "none";
       const detentPos = mkDetent();
+      const detentSub = mkDetent();
+      detentSub.style.display = "none";
       track.appendChild(detentNeg);
       track.appendChild(detentMid);
       track.appendChild(detentPos);
+      track.appendChild(detentSub);
       this.overlayEl.appendChild(track);
 
       // Circular knob (looks just like a circular button when idle/tapping/holding)
@@ -503,13 +579,12 @@ export class TouchControlsOverlay {
         "position: absolute",
         "border-radius: 999px",
         "pointer-events: none",
-        "transform: translate(-50%, -50%)",
+        "transform: translate3d(-50%, -50%, 0)",
+        "will-change: transform",
         "display: flex",
         "align-items: center",
         "justify-content: center",
         "box-sizing: border-box",
-        "backdrop-filter: blur(5px)",
-        "-webkit-backdrop-filter: blur(5px)",
         "box-shadow: 0 4px 14px rgba(0,0,0,0.42)",
         "z-index: 12",
         "transition: transform 0.11s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.08s linear, background-color 0.08s linear, box-shadow 0.08s linear",
@@ -523,12 +598,11 @@ export class TouchControlsOverlay {
       nodes.detentNeg = detentNeg;
       nodes.detentMid = detentMid;
       nodes.detentPos = detentPos;
+      nodes.detentSub = detentSub;
       nodes.handle = handle;
       nodes.handleIcon = handleIcon;
     } else if (kind === "trackpad") {
       root.style.borderRadius = "14px";
-      root.style.backdropFilter = "blur(4px)";
-      (root.style as any).webkitBackdropFilter = "blur(4px)";
       root.style.backgroundImage =
         "radial-gradient(rgba(255,255,255,0.18) 1px, transparent 1px)";
       root.style.backgroundSize = "14px 14px";
@@ -556,7 +630,9 @@ export class TouchControlsOverlay {
     targetInReach: GameObject | null | undefined
   ): void {
     if (!this.visible) return;
-    const rect = this.overlayEl.getBoundingClientRect();
+    const setStyle = TouchControlsOverlay.setStyle;
+    const setText = TouchControlsOverlay.setText;
+    const rect = this.getOverlayRect(false);
     const wPx = Math.max(1, rect.width);
     const hPx = Math.max(1, rect.height);
 
@@ -661,6 +737,34 @@ export class TouchControlsOverlay {
       this.lastTkMovementSuppressed = false;
     }
 
+    // Hoist repeated schema block lookups outside the per-widget loop
+    const touchBlocks = char?.controlSchema?.touch?.blocks;
+    const touchWalkBlk = touchBlocks?.find(
+      (b) => b && b.enabled && (b.type === "walkSprint" || (b.type as string) === "locomotion")
+    ) as { touchMoveVectorCode?: string | null; doubleTapDirectionToSprint?: boolean; sprint?: { code?: string | null; mode?: string } } | undefined;
+    const touchThrowBlk = touchBlocks?.find((b) => b && b.enabled && b.type === "throw") as
+      | { throwStyleToggleTrigger?: { code?: string | null } }
+      | undefined;
+    const touchFlightBlk = touchBlocks?.find(
+      (b) => b && b.enabled && b.type === "flight"
+    ) as { flightToggleTrigger?: { code?: string | null } } | undefined;
+
+    const touchMoveCode = touchWalkBlk?.touchMoveVectorCode;
+    const touchMoveWid =
+      touchMoveCode && touchMoveCode.startsWith("Touch:") ? touchMoveCode.split(":")[1] : "move_stick";
+    const hasWalkSprintConfig = Boolean(touchWalkBlk?.sprint?.code || touchWalkBlk?.doubleTapDirectionToSprint);
+    const sprintBtnCode = touchWalkBlk?.sprint?.code;
+    const sprintBtnWid =
+      touchWalkBlk?.sprint?.mode === "toggle" && sprintBtnCode && sprintBtnCode.startsWith("Touch:")
+        ? sprintBtnCode.split(":")[1]
+        : null;
+    const throwStyleCode = touchThrowBlk?.throwStyleToggleTrigger?.code;
+    const throwStyleWid =
+      throwStyleCode && throwStyleCode.startsWith("Touch:") ? throwStyleCode.split(":")[1] : null;
+    const flightToggleCode = touchFlightBlk?.flightToggleTrigger?.code;
+    const flightToggleWid =
+      flightToggleCode && flightToggleCode.startsWith("Touch:") ? flightToggleCode.split(":")[1] : null;
+
     const seenIds = new Set<string>();
     const seenZoneIds = new Set<string>();
     for (const widget of this.lastWidgets) {
@@ -673,6 +777,8 @@ export class TouchControlsOverlay {
       if (nodes && nodes.kind !== kind) {
         nodes.root.remove();
         nodes.base?.remove();
+        nodes.springTrack?.remove();
+        nodes.dragPuck?.remove();
         nodes.handle?.remove();
         this.nodes.delete(widget.id);
         nodes = undefined;
@@ -690,11 +796,13 @@ export class TouchControlsOverlay {
         if (st?.lockedActive || st?.positionLockEnabled || (st?.lockHoldProgress ?? 0) > 0) {
           this.runtime.clearWidgetLock(widget.id, true);
         }
-        nodes.root.style.display = "none";
-        if (nodes.base) nodes.base.style.display = "none";
-        if (nodes.handle) nodes.handle.style.display = "none";
+        setStyle(nodes.root, "display", "none");
+        if (nodes.base) setStyle(nodes.base, "display", "none");
+        if (nodes.handle) setStyle(nodes.handle, "display", "none");
+        if (nodes.springTrack) setStyle(nodes.springTrack, "display", "none");
+        if (nodes.dragPuck) setStyle(nodes.dragPuck, "display", "none");
         const zEl = this.zoneEls.get(widget.id);
-        if (zEl) zEl.style.display = "none";
+        if (zEl) setStyle(zEl, "display", "none");
         continue;
       }
 
@@ -709,14 +817,14 @@ export class TouchControlsOverlay {
       if (zoneCss && zoneStanceOk) {
         seenZoneIds.add(widget.id);
         const zEl = this.ensureZoneEl(widget);
-        zEl.style.display = "block";
-        zEl.style.left = zoneCss.left;
-        zEl.style.top = zoneCss.top;
-        zEl.style.width = zoneCss.width;
-        zEl.style.height = zoneCss.height;
+        setStyle(zEl, "display", "block");
+        setStyle(zEl, "left", zoneCss.left);
+        setStyle(zEl, "top", zoneCss.top);
+        setStyle(zEl, "width", zoneCss.width);
+        setStyle(zEl, "height", zoneCss.height);
       } else {
         const zEl = this.zoneEls.get(widget.id);
-        if (zEl) zEl.style.display = "none";
+        if (zEl) setStyle(zEl, "display", "none");
       }
       const color = widget.color || "#38bdf8";
       const icon =
@@ -801,60 +909,68 @@ export class TouchControlsOverlay {
             const trackLenPx = handleDiameter + springThrowPx + 10;
             const trackCx = homePxX + (springHorizontal ? springDirSign * springThrowPx * 0.5 : 0);
             const trackCy = homePxY + (springHorizontal ? 0 : springDirSign * springThrowPx * 0.5);
-            nodes.springTrack.style.display = "block";
-            nodes.springTrack.style.left = `${trackCx}px`;
-            nodes.springTrack.style.top = `${trackCy}px`;
-            nodes.springTrack.style.width = `${springHorizontal ? trackLenPx : handleDiameter + 10}px`;
-            nodes.springTrack.style.height = `${springHorizontal ? handleDiameter + 10 : trackLenPx}px`;
-            nodes.springTrack.style.borderColor = isSpringSwitchOn ? "#22c55e" : `${color}99`;
-            nodes.springTrack.style.boxShadow = isSpringSwitchOn ? "0 0 10px rgba(34, 197, 94, 0.55)" : "none";
+            setStyle(nodes.springTrack, "display", "block");
+            setStyle(nodes.springTrack, "left", `${trackCx.toFixed(1)}px`);
+            setStyle(nodes.springTrack, "top", `${trackCy.toFixed(1)}px`);
+            setStyle(nodes.springTrack, "width", `${(springHorizontal ? trackLenPx : handleDiameter + 10).toFixed(1)}px`);
+            setStyle(nodes.springTrack, "height", `${(springHorizontal ? handleDiameter + 10 : trackLenPx).toFixed(1)}px`);
+            setStyle(nodes.springTrack, "borderColor", isSpringSwitchOn ? "#22c55e" : `${color}99`);
+            setStyle(nodes.springTrack, "boxShadow", isSpringSwitchOn ? "0 0 10px rgba(34, 197, 94, 0.55)" : "none");
             if (nodes.springDetent) {
               if (springDir === "down") {
-                nodes.springDetent.style.left = "50%";
-                nodes.springDetent.style.top = "calc(100% - 14px)";
+                setStyle(nodes.springDetent, "left", "50%");
+                setStyle(nodes.springDetent, "top", "calc(100% - 14px)");
               } else if (springDir === "up") {
-                nodes.springDetent.style.left = "50%";
-                nodes.springDetent.style.top = "14px";
+                setStyle(nodes.springDetent, "left", "50%");
+                setStyle(nodes.springDetent, "top", "14px");
               } else if (springDir === "right") {
-                nodes.springDetent.style.left = "calc(100% - 14px)";
-                nodes.springDetent.style.top = "50%";
+                setStyle(nodes.springDetent, "left", "calc(100% - 14px)");
+                setStyle(nodes.springDetent, "top", "50%");
               } else {
-                nodes.springDetent.style.left = "14px";
-                nodes.springDetent.style.top = "50%";
+                setStyle(nodes.springDetent, "left", "14px");
+                setStyle(nodes.springDetent, "top", "50%");
               }
-              nodes.springDetent.style.borderColor = isSpringSwitchOn ? "#ffffff" : "#22c55e99";
-              nodes.springDetent.style.background = isSpringSwitchOn ? "#22c55e" : "transparent";
-              nodes.springDetent.style.boxShadow = isSpringSwitchOn ? "0 0 8px #22c55e" : "none";
+              setStyle(nodes.springDetent, "borderColor", isSpringSwitchOn ? "#ffffff" : "#22c55e99");
+              setStyle(nodes.springDetent, "background", isSpringSwitchOn ? "#22c55e" : "transparent");
+              setStyle(nodes.springDetent, "boxShadow", isSpringSwitchOn ? "0 0 8px #22c55e" : "none");
             }
           } else {
-            nodes.springTrack.style.display = "none";
+            setStyle(nodes.springTrack, "display", "none");
           }
         }
 
         // Hit target stays at home center with generous touch area
         const hitDiameter = effectiveHandleOnly ? Math.max(handleDiameter + 18, 56) : radiusPx * 2;
-        nodes.root.style.display = "block";
-        nodes.root.style.left = `${homePxX}px`;
-        nodes.root.style.top = `${homePxY}px`;
-        nodes.root.style.width = `${hitDiameter}px`;
-        nodes.root.style.height = `${hitDiameter}px`;
-        nodes.root.style.borderRadius = "999px";
-        nodes.root.style.background = "transparent";
+        setStyle(nodes.root, "display", "block");
+        setStyle(nodes.root, "left", `${homePxX.toFixed(1)}px`);
+        setStyle(nodes.root, "top", `${homePxY.toFixed(1)}px`);
+        setStyle(nodes.root, "width", `${hitDiameter.toFixed(1)}px`);
+        setStyle(nodes.root, "height", `${hitDiameter.toFixed(1)}px`);
+        setStyle(nodes.root, "borderRadius", "999px");
+        setStyle(nodes.root, "background", "transparent");
 
         if (nodes.base) {
-          nodes.base.style.display = showBase ? "block" : "none";
-          nodes.base.style.left = `${basePxX}px`;
-          nodes.base.style.top = `${basePxY}px`;
-          nodes.base.style.width = `${radiusPx * 2}px`;
-          nodes.base.style.height = `${radiusPx * 2}px`;
-          nodes.base.style.borderColor = st?.inCancelZone
-            ? "rgba(239, 68, 68, 0.85)"
-            : isTouching
-              ? color
-              : !zoneStanceOk
-                ? `${color}38`
-                : `${color}66`;
-          nodes.base.style.background = "transparent";
+          setStyle(nodes.base, "display", showBase ? "block" : "none");
+          setStyle(
+            nodes.base,
+            "transform",
+            `translate3d(${basePxX.toFixed(1)}px, ${basePxY.toFixed(1)}px, 0) translate(-50%, -50%)`
+          );
+          const baseDiam = (radiusPx * 2).toFixed(1);
+          setStyle(nodes.base, "width", `${baseDiam}px`);
+          setStyle(nodes.base, "height", `${baseDiam}px`);
+          setStyle(
+            nodes.base,
+            "borderColor",
+            st?.inCancelZone
+              ? "rgba(239, 68, 68, 0.85)"
+              : isTouching
+                ? color
+                : !zoneStanceOk
+                  ? `${color}38`
+                  : `${color}66`
+          );
+          setStyle(nodes.base, "background", "transparent");
 
           // Sync concentric rings
           const rings = widget.rings || [];
@@ -892,13 +1008,13 @@ export class TouchControlsOverlay {
               const rColor = r.color || color;
               const isActive = Boolean(st?.activeRingIds.has(r.id));
               if (r.edgeOnly) {
-                rEl.style.border = `${isActive ? 3 : 1.5}px solid ${isActive ? rColor : `${rColor}55`}`;
-                rEl.style.boxShadow = isActive ? `0 0 10px ${rColor}` : "none";
-                rEl.style.background = "transparent";
+                setStyle(rEl, "border", `${isActive ? 3 : 1.5}px solid ${isActive ? rColor : `${rColor}55`}`);
+                setStyle(rEl, "boxShadow", isActive ? `0 0 10px ${rColor}` : "none");
+                setStyle(rEl, "background", "transparent");
               } else {
-                rEl.style.border = `${isActive ? 2 : 1}px solid ${isActive ? rColor : `${rColor}55`}`;
-                rEl.style.boxShadow = "none";
-                rEl.style.background = "transparent";
+                setStyle(rEl, "border", `${isActive ? 2 : 1}px solid ${isActive ? rColor : `${rColor}55`}`);
+                setStyle(rEl, "boxShadow", "none");
+                setStyle(rEl, "background", "transparent");
               }
             }
           }
@@ -906,12 +1022,15 @@ export class TouchControlsOverlay {
             const cz = Math.max(0, Math.min(0.9, widget.centerDeadzone ?? 0.28));
             const pct = Math.max(0, cz * 100);
             const showDeadzone = pct > 8 || (widget.enableDragCancel !== false && pct > 2);
-            nodes.deadzoneEl.style.display = showDeadzone ? "block" : "none";
-            nodes.deadzoneEl.style.width = `${pct}%`;
-            nodes.deadzoneEl.style.height = `${pct}%`;
-            nodes.deadzoneEl.style.borderColor = st?.inCancelZone
-              ? "rgba(239, 68, 68, 0.9)"
-              : "rgba(255, 255, 255, 0.3)";
+            setStyle(nodes.deadzoneEl, "display", showDeadzone ? "block" : "none");
+            const pctStr = `${pct.toFixed(1)}%`;
+            setStyle(nodes.deadzoneEl, "width", pctStr);
+            setStyle(nodes.deadzoneEl, "height", pctStr);
+            setStyle(
+              nodes.deadzoneEl,
+              "borderColor",
+              st?.inCancelZone ? "rgba(239, 68, 68, 0.9)" : "rgba(255, 255, 255, 0.3)"
+            );
           }
         }
 
@@ -920,13 +1039,6 @@ export class TouchControlsOverlay {
           lockDragInfo && !isHoveredByLockDrag && this.runtime.isWidgetLockableByActiveDrag(widget)
         );
         if (nodes.handle) {
-          const touchWalkBlk = char?.controlSchema?.touch?.blocks?.find(
-            (b) => b && b.enabled && (b.type === "walkSprint" || (b.type as string) === "locomotion")
-          ) as { touchMoveVectorCode?: string | null; doubleTapDirectionToSprint?: boolean; sprint?: { code?: string | null; mode?: string } } | undefined;
-          const touchMoveCode = touchWalkBlk?.touchMoveVectorCode;
-          const touchMoveWid =
-            touchMoveCode && touchMoveCode.startsWith("Touch:") ? touchMoveCode.split(":")[1] : "move_stick";
-          const hasWalkSprintConfig = Boolean(touchWalkBlk?.sprint?.code || touchWalkBlk?.doubleTapDirectionToSprint);
           const isTouchMoveStick = widget.id === touchMoveWid || widget.id === "move_stick";
           const isTouchSprintToggleWidget = Boolean(
             touchWalkBlk?.sprint?.mode === "toggle" &&
@@ -981,84 +1093,108 @@ export class TouchControlsOverlay {
                         ? "#bef264"
                         : color;
 
-          nodes.handle.style.display = "flex";
-          nodes.handle.style.left = `${thumbPxX}px`;
-          nodes.handle.style.top = `${thumbPxY}px`;
-          nodes.handle.style.width = `${handleDiameter}px`;
-          nodes.handle.style.height = `${handleDiameter}px`;
-          nodes.handle.style.transform = isHoveredByLockDrag
-            ? "translate(-50%, -50%) scale(1.12)"
+          const scaleSuffix = isHoveredByLockDrag
+            ? " scale(1.12)"
             : isFloatToggledVisual
-              ? "translate(-50%, -50%) scale(0.93)"
-              : "translate(-50%, -50%)";
-          nodes.handle.style.border = `2px solid ${
-            isHoveredByLockDrag
-              ? "#ffffff"
-              : st?.inCancelZone
-                ? "#ef4444"
-                : isSpringSwitchOn
-                  ? "#22c55e"
-                  : isRollForwardMode
-                    ? "#22d3ee"
+              ? " scale(0.93)"
+              : "";
+          const handleDiamStr = `${handleDiameter.toFixed(1)}px`;
+          setStyle(nodes.handle, "display", "flex");
+          setStyle(
+            nodes.handle,
+            "transform",
+            `translate3d(${thumbPxX.toFixed(1)}px, ${thumbPxY.toFixed(1)}px, 0) translate(-50%, -50%)${scaleSuffix}`
+          );
+          setStyle(nodes.handle, "width", handleDiamStr);
+          setStyle(nodes.handle, "height", handleDiamStr);
+          setStyle(
+            nodes.handle,
+            "border",
+            `2px solid ${
+              isHoveredByLockDrag
+                ? "#ffffff"
+                : st?.inCancelZone
+                  ? "#ef4444"
+                  : isSpringSwitchOn
+                    ? "#22c55e"
+                    : isRollForwardMode
+                      ? "#22d3ee"
+                      : isAltJoystickMode
+                        ? "#bef264"
+                        : isTouching || isFloatToggledVisual
+                          ? "#ffffff"
+                          : idleAccentColor
+            }`
+          );
+          setStyle(
+            nodes.handle,
+            "background",
+            st?.inCancelZone
+              ? "rgba(239, 68, 68, 0.55)"
+              : isHoveredByLockDrag
+                ? `${idleAccentColor}cc`
+                : isTouching || isFloatToggledVisual
+                  ? `${idleAccentColor}99`
+                  : isTouchSprintOn
+                    ? "rgba(245, 158, 11, 0.28)"
                     : isAltJoystickMode
-                      ? "#bef264"
-                      : isTouching || isFloatToggledVisual
-                        ? "#ffffff"
-                        : idleAccentColor
-          }`;
-          nodes.handle.style.background = st?.inCancelZone
-            ? "rgba(239, 68, 68, 0.55)"
-            : isHoveredByLockDrag
-              ? `${idleAccentColor}cc`
-              : isTouching || isFloatToggledVisual
-                ? `${idleAccentColor}99`
-                : isTouchSprintOn
-                  ? "rgba(245, 158, 11, 0.28)"
-                  : isAltJoystickMode
-                    ? "rgba(132, 204, 22, 0.28)"
-                    : "rgba(15, 23, 42, 0.62)";
-          nodes.handle.style.boxShadow = isHoveredByLockDrag
-            ? `0 0 18px ${idleAccentColor}, 0 0 8px #ffffff, 0 4px 14px rgba(0,0,0,0.45)`
-            : isEligibleForLockDrag
-              ? `0 0 10px ${idleAccentColor}99, 0 4px 14px rgba(0,0,0,0.45)`
-              : isSpringSwitchOn
-                ? "0 0 12px #22c55e, 0 4px 14px rgba(0,0,0,0.45)"
-                : isRollForwardMode
-                  ? "0 0 12px #22d3ee, 0 4px 14px rgba(0,0,0,0.45)"
-                  : isAltJoystickMode
-                    ? "0 0 10px #bef264, 0 4px 14px rgba(0,0,0,0.45)"
-                    : isFloatToggledVisual
-                      ? `inset 0 2px 6px rgba(0,0,0,0.45), 0 0 14px ${idleAccentColor}`
-                      : isTouching
-                        ? "0 4px 14px rgba(0,0,0,0.45)"
-                        : showLockActiveGlow
-                          ? `0 0 12px ${idleAccentColor}, 0 4px 14px rgba(0,0,0,0.45)`
-                          : isLockEnabled || isTouchSprintOn
-                            ? `0 0 7px ${idleAccentColor}88, 0 4px 14px rgba(0,0,0,0.45)`
-                            : "0 4px 14px rgba(0,0,0,0.45)";
-          nodes.handle.style.opacity = isTkManuallyDisabled
-            ? "0.48"
-            : isTkLowEnergyPaused
-              ? "0.72"
-              : isTouching || isFloatToggledVisual
-                ? "0.95"
-                : showLockActiveGlow
-                  ? "0.92"
-                  : isLockEnabled || isTouchSprintOn
-                    ? "0.84"
-                    : "0.72";
+                      ? "rgba(132, 204, 22, 0.28)"
+                      : "rgba(15, 23, 42, 0.68)"
+          );
+          setStyle(
+            nodes.handle,
+            "boxShadow",
+            isHoveredByLockDrag
+              ? `0 0 18px ${idleAccentColor}, 0 0 8px #ffffff, 0 4px 14px rgba(0,0,0,0.45)`
+              : isEligibleForLockDrag
+                ? `0 0 10px ${idleAccentColor}99, 0 4px 14px rgba(0,0,0,0.45)`
+                : isSpringSwitchOn
+                  ? "0 0 12px #22c55e, 0 4px 14px rgba(0,0,0,0.45)"
+                  : isRollForwardMode
+                    ? "0 0 12px #22d3ee, 0 4px 14px rgba(0,0,0,0.45)"
+                    : isAltJoystickMode
+                      ? "0 0 10px #bef264, 0 4px 14px rgba(0,0,0,0.45)"
+                      : isFloatToggledVisual
+                        ? `inset 0 2px 6px rgba(0,0,0,0.45), 0 0 14px ${idleAccentColor}`
+                        : isTouching
+                          ? "0 4px 14px rgba(0,0,0,0.45)"
+                          : showLockActiveGlow
+                            ? `0 0 12px ${idleAccentColor}, 0 4px 14px rgba(0,0,0,0.45)`
+                            : isLockEnabled || isTouchSprintOn
+                              ? `0 0 7px ${idleAccentColor}88, 0 4px 14px rgba(0,0,0,0.45)`
+                              : "0 4px 14px rgba(0,0,0,0.45)"
+          );
+          setStyle(
+            nodes.handle,
+            "opacity",
+            isTkManuallyDisabled
+              ? "0.48"
+              : isTkLowEnergyPaused
+                ? "0.72"
+                : isTouching || isFloatToggledVisual
+                  ? "0.95"
+                  : showLockActiveGlow
+                    ? "0.92"
+                    : isLockEnabled || isTouchSprintOn
+                      ? "0.84"
+                      : "0.72"
+          );
           if (nodes.lockPieRing) {
             const clampedProgress = Math.max(0, Math.min(1, lockProgress));
             const effectiveProgress = isTouching ? clampedProgress : (isLockEnabled ? 1 : clampedProgress);
             const showPie = (!isAlwaysLockWidget || (isGroupedAlwaysLock && isLockEnabled)) && effectiveProgress > 0.01 && !st?.inCancelZone;
-            nodes.lockPieRing.style.display = showPie ? "block" : "none";
+            setStyle(nodes.lockPieRing, "display", showPie ? "block" : "none");
             if (showPie) {
               const deg = Math.round(effectiveProgress * 360);
               const isFull = deg >= 359;
-              nodes.lockPieRing.style.background = isFull
-                ? `conic-gradient(from -90deg, ${idleAccentColor} 0deg 360deg)`
-                : `conic-gradient(from -90deg, ${idleAccentColor} ${deg}deg, rgba(255,255,255,0.16) ${deg}deg 360deg)`;
-              nodes.lockPieRing.style.filter = isFull ? `drop-shadow(0 0 4px ${idleAccentColor})` : "none";
+              setStyle(
+                nodes.lockPieRing,
+                "background",
+                isFull
+                  ? `conic-gradient(from -90deg, ${idleAccentColor} 0deg 360deg)`
+                  : `conic-gradient(from -90deg, ${idleAccentColor} ${deg}deg, rgba(255,255,255,0.16) ${deg}deg 360deg)`
+              );
+              setStyle(nodes.lockPieRing, "filter", isFull ? `drop-shadow(0 0 4px ${idleAccentColor})` : "none");
             }
           }
           if (nodes.lockBadge) {
@@ -1077,42 +1213,51 @@ export class TouchControlsOverlay {
               !widget.tapTogglesHoldBeforeDrag &&
               isHoldLiftOn;
             const showAltBadge = !showDropBadge && !showHoverLockBadge && !showTkPauseBadge && !showLiftBadge && isAltJoystickMode && !showManualLock;
-            nodes.lockBadge.style.display = (showTkPauseBadge || showManualLock || showAltBadge || showDropBadge || showHoverLockBadge || showLiftBadge) ? "flex" : "none";
-            if (showTkPauseBadge || showManualLock || showAltBadge || showDropBadge || showHoverLockBadge || showLiftBadge) {
+            const showAnyBadge = showTkPauseBadge || showManualLock || showAltBadge || showDropBadge || showHoverLockBadge || showLiftBadge;
+            setStyle(nodes.lockBadge, "display", showAnyBadge ? "flex" : "none");
+            if (showAnyBadge) {
               const badgeSize = Math.max(16, Math.round(handleDiameter * 0.34));
-              nodes.lockBadge.style.width = `${badgeSize}px`;
-              nodes.lockBadge.style.height = `${badgeSize}px`;
-              nodes.lockBadge.style.fontSize = `${Math.max(9, Math.round(badgeSize * 0.58))}px`;
-              nodes.lockBadge.style.borderColor = showHoverLockBadge
-                ? "#ffffff"
-                : showDropBadge
-                  ? "#22c55e"
-                  : isTkManuallyDisabled
-                    ? "#ef4444"
-                    : isTkLowEnergyPaused
-                      ? "#f59e0b"
-                      : showLiftBadge
-                        ? "#38bdf8"
-                        : showAltBadge
-                          ? "#bef264"
-                          : isLockActive
-                            ? idleAccentColor
-                            : "rgba(255, 255, 255, 0.7)";
+              const badgeSizeStr = `${badgeSize}px`;
+              setStyle(nodes.lockBadge, "width", badgeSizeStr);
+              setStyle(nodes.lockBadge, "height", badgeSizeStr);
+              setStyle(nodes.lockBadge, "fontSize", `${Math.max(9, Math.round(badgeSize * 0.58))}px`);
+              setStyle(
+                nodes.lockBadge,
+                "borderColor",
+                showHoverLockBadge
+                  ? "#ffffff"
+                  : showDropBadge
+                    ? "#22c55e"
+                    : isTkManuallyDisabled
+                      ? "#ef4444"
+                      : isTkLowEnergyPaused
+                        ? "#f59e0b"
+                        : showLiftBadge
+                          ? "#38bdf8"
+                          : showAltBadge
+                            ? "#bef264"
+                            : isLockActive
+                              ? idleAccentColor
+                              : "rgba(255, 255, 255, 0.7)"
+              );
               const springArrow =
                 springDir === "up" ? "⬆️" : springDir === "left" ? "⬅️" : springDir === "right" ? "➡️" : "⬇️";
-              nodes.lockBadge.textContent = showHoverLockBadge
-                ? "🔒"
-                : showDropBadge
-                  ? springArrow
-                  : isTkManuallyDisabled
-                    ? "⏸"
-                    : isTkLowEnergyPaused
-                      ? "⚡"
-                      : showLiftBadge
-                        ? "⬆️"
-                        : showAltBadge
-                          ? "🎯"
-                          : "🔒";
+              setText(
+                nodes.lockBadge,
+                showHoverLockBadge
+                  ? "🔒"
+                  : showDropBadge
+                    ? springArrow
+                    : isTkManuallyDisabled
+                      ? "⏸"
+                      : isTkLowEnergyPaused
+                        ? "⚡"
+                        : showLiftBadge
+                          ? "⬆️"
+                          : showAltBadge
+                            ? "🎯"
+                            : "🔒"
+              );
             }
           }
         }
@@ -1122,48 +1267,30 @@ export class TouchControlsOverlay {
             isTouching &&
             (char as any)?._touchRollForwardModeActive
           );
-          nodes.handleIcon.textContent = st?.inCancelZone ? "✕" : isRollForwardIcon ? "⏩" : icon;
-          nodes.handleIcon.style.fontSize = `${Math.round(handleDiameter * 0.44)}px`;
-          nodes.handleIcon.style.color = st?.inCancelZone ? "#ffffff" : "#f8fafc";
+          setText(nodes.handleIcon, st?.inCancelZone ? "✕" : isRollForwardIcon ? "⏩" : icon);
+          setStyle(nodes.handleIcon, "fontSize", `${Math.round(handleDiameter * 0.44)}px`);
+          setStyle(nodes.handleIcon, "color", st?.inCancelZone ? "#ffffff" : "#f8fafc");
         }
       } else if (kind === "button") {
         const diam = radiusPx * 2;
-        const touchThrowBlk = char?.controlSchema?.touch?.blocks?.find((b) => b && b.enabled && b.type === "throw") as
-          | { throwStyleToggleTrigger?: { code?: string | null } }
-          | undefined;
-        const throwStyleCode = touchThrowBlk?.throwStyleToggleTrigger?.code;
-        const throwStyleWid =
-          throwStyleCode && throwStyleCode.startsWith("Touch:") ? throwStyleCode.split(":")[1] : null;
+        const diamStr = `${diam.toFixed(1)}px`;
         const isThrowStyleBtn = widget.id === "throw_style_btn" || (throwStyleWid !== null && widget.id === throwStyleWid);
-
-        const touchWalkBlkBtn = char?.controlSchema?.touch?.blocks?.find(
-          (b) => b && b.enabled && (b.type === "walkSprint" || (b.type as string) === "locomotion")
-        ) as { sprint?: { code?: string | null; mode?: string } } | undefined;
-        const sprintBtnCode = touchWalkBlkBtn?.sprint?.code;
-        const sprintBtnWid =
-          touchWalkBlkBtn?.sprint?.mode === "toggle" && sprintBtnCode && sprintBtnCode.startsWith("Touch:")
-            ? sprintBtnCode.split(":")[1]
-            : null;
         const isSprintToggleBtn = widget.id === "sprint_btn" || (sprintBtnWid !== null && widget.id === sprintBtnWid);
-        const touchFlightBlk = char?.controlSchema?.touch?.blocks?.find(
-          (b) => b && b.enabled && b.type === "flight"
-        ) as { flightToggleTrigger?: { code?: string | null } } | undefined;
-        const flightToggleCode = touchFlightBlk?.flightToggleTrigger?.code;
-        const flightToggleWid =
-          flightToggleCode && flightToggleCode.startsWith("Touch:") ? flightToggleCode.split(":")[1] : null;
         const isFlightToggleBtn = widget.id === "flight_btn" || (flightToggleWid !== null && widget.id === flightToggleWid);
         const isLockToggleBtn = Boolean(
           widget.lockTargetGroup || widget.lockTargetWidgetId || widget.id === "lock_toggle_btn"
         );
 
-        nodes.root.style.display = "flex";
-        nodes.root.style.left = `${homePxX}px`;
-        nodes.root.style.top = `${homePxY}px`;
-        nodes.root.style.width = `${diam}px`;
-        nodes.root.style.height = `${diam}px`;
-        nodes.root.style.transform = isTouching
-          ? "translate(-50%, -50%) scale(0.92)"
-          : "translate(-50%, -50%) scale(1)";
+        setStyle(nodes.root, "display", "flex");
+        setStyle(nodes.root, "left", `${homePxX.toFixed(1)}px`);
+        setStyle(nodes.root, "top", `${homePxY.toFixed(1)}px`);
+        setStyle(nodes.root, "width", diamStr);
+        setStyle(nodes.root, "height", diamStr);
+        setStyle(
+          nodes.root,
+          "transform",
+          isTouching ? "translate(-50%, -50%) scale(0.92)" : "translate(-50%, -50%) scale(1)"
+        );
 
         if (isLockToggleBtn) {
           const targetGroup = (widget.lockTargetGroup || (widget.lockTargetWidgetId ? "" : "aim")).trim();
@@ -1174,149 +1301,194 @@ export class TouchControlsOverlay {
           const isGroupArmed = targetGroup ? this.runtime.isLockGroupArmed(targetGroup) : false;
           const isLocked = Boolean(lockedEntry) || isGroupArmed;
           const activeColor = lockedEntry?.widget.color || color;
-          nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : (isLocked ? activeColor : color)}`;
-          nodes.root.style.background = isLocked
-            ? (isTouching ? `${activeColor}99` : `${activeColor}44`)
-            : (isTouching ? `${color}99` : "rgba(15, 23, 42, 0.55)");
+          setStyle(nodes.root, "border", `2px solid ${isTouching ? "#ffffff" : (isLocked ? activeColor : color)}`);
+          setStyle(
+            nodes.root,
+            "background",
+            isLocked
+              ? (isTouching ? `${activeColor}99` : `${activeColor}44`)
+              : (isTouching ? `${color}99` : "rgba(15, 23, 42, 0.68)")
+          );
           const isLockDragging = Boolean(isTouching && st?.lockDragActive);
           if (isLockDragging && st) {
             const targetWidget = st.lockDragTargetWidgetId
               ? this.activeWidgetsById.get(st.lockDragTargetWidgetId)
               : undefined;
             const puckAccent = targetWidget?.color || color;
-            nodes.root.style.border = `2px dashed ${color}88`;
-            nodes.root.style.background = "rgba(15, 23, 42, 0.25)";
-            nodes.root.style.boxShadow = "none";
-            nodes.root.style.opacity = "0.32";
+            setStyle(nodes.root, "border", `2px dashed ${color}88`);
+            setStyle(nodes.root, "background", "rgba(15, 23, 42, 0.25)");
+            setStyle(nodes.root, "boxShadow", "none");
+            setStyle(nodes.root, "opacity", "0.32");
             if (!nodes.dragPuck) {
-              const dragPuck = document.createElement("div");
-              dragPuck.style.cssText = [
-                "position: absolute",
-                "border-radius: 999px",
-                "pointer-events: none",
-                "transform: translate(-50%, -50%)",
-                "display: none",
-                "align-items: center",
-                "justify-content: center",
-                "box-sizing: border-box",
-                "z-index: 26",
-                "backdrop-filter: blur(6px)",
-                "-webkit-backdrop-filter: blur(6px)",
-                "line-height: 1",
-                "user-select: none",
-              ].join(";");
-              dragPuck.textContent = "🔒";
+              const dragPuck = this.createDragPuck();
               this.overlayEl.appendChild(dragPuck);
               nodes.dragPuck = dragPuck;
             }
             const puckDiam = diam * 1.1;
-            nodes.dragPuck.style.display = "flex";
-            nodes.dragPuck.style.left = `${st.thumbPxX}px`;
-            nodes.dragPuck.style.top = `${st.thumbPxY}px`;
-            nodes.dragPuck.style.width = `${puckDiam}px`;
-            nodes.dragPuck.style.height = `${puckDiam}px`;
-            nodes.dragPuck.style.fontSize = `${Math.round(puckDiam * 0.44)}px`;
-            nodes.dragPuck.style.border = `2px solid ${targetWidget ? "#ffffff" : puckAccent}`;
-            nodes.dragPuck.style.background = targetWidget ? `${puckAccent}cc` : `${puckAccent}88`;
-            nodes.dragPuck.style.boxShadow = targetWidget
-              ? `0 0 18px ${puckAccent}, 0 0 6px #ffffff`
-              : `0 0 12px ${puckAccent}99, 0 4px 14px rgba(0,0,0,0.45)`;
+            const puckDiamStr = `${puckDiam.toFixed(1)}px`;
+            setStyle(nodes.dragPuck, "display", "flex");
+            setStyle(
+              nodes.dragPuck,
+              "transform",
+              `translate3d(${st.thumbPxX.toFixed(1)}px, ${st.thumbPxY.toFixed(1)}px, 0) translate(-50%, -50%)`
+            );
+            setStyle(nodes.dragPuck, "width", puckDiamStr);
+            setStyle(nodes.dragPuck, "height", puckDiamStr);
+            setStyle(nodes.dragPuck, "fontSize", `${Math.round(puckDiam * 0.44)}px`);
+            setStyle(nodes.dragPuck, "border", `2px solid ${targetWidget ? "#ffffff" : puckAccent}`);
+            setStyle(nodes.dragPuck, "background", targetWidget ? `${puckAccent}cc` : `${puckAccent}88`);
+            setStyle(
+              nodes.dragPuck,
+              "boxShadow",
+              targetWidget
+                ? `0 0 18px ${puckAccent}, 0 0 6px #ffffff`
+                : `0 0 12px ${puckAccent}99, 0 4px 14px rgba(0,0,0,0.45)`
+            );
           } else {
-            if (nodes.dragPuck) nodes.dragPuck.style.display = "none";
-            nodes.root.style.boxShadow = isLocked
-              ? `0 0 12px ${activeColor}99, 0 4px 14px rgba(0,0,0,0.42)`
-              : "0 4px 14px rgba(0,0,0,0.42)";
-            nodes.root.style.opacity = isLocked
-              ? (isTouching ? "0.98" : "0.92")
-              : (isTouching ? "0.96" : "0.72");
+            if (nodes.dragPuck) setStyle(nodes.dragPuck, "display", "none");
+            setStyle(
+              nodes.root,
+              "boxShadow",
+              isLocked
+                ? `0 0 12px ${activeColor}99, 0 4px 14px rgba(0,0,0,0.42)`
+                : "0 4px 14px rgba(0,0,0,0.42)"
+            );
+            setStyle(
+              nodes.root,
+              "opacity",
+              isLocked ? (isTouching ? "0.98" : "0.92") : (isTouching ? "0.96" : "0.72")
+            );
           }
           if (nodes.handleIcon) {
-            nodes.handleIcon.textContent = isLocked ? "🔒" : "🔓";
-            nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
+            setText(nodes.handleIcon, isLocked ? "🔒" : "🔓");
+            setStyle(nodes.handleIcon, "fontSize", `${Math.round(diam * 0.42)}px`);
           }
         } else if (isThrowStyleBtn) {
           const isPower = (char?.throwStyleMode ?? "power") === "power";
           const activeColor = isPower ? "#f59e0b" : "#38bdf8";
-          nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : activeColor}`;
-          nodes.root.style.background = isPower
-            ? (isTouching ? "#f59e0b99" : "rgba(245, 158, 11, 0.30)")
-            : (isTouching ? "#38bdf899" : "rgba(15, 23, 42, 0.55)");
-          nodes.root.style.boxShadow = isPower
-            ? "0 0 12px rgba(245, 158, 11, 0.55), 0 4px 14px rgba(0,0,0,0.42)"
-            : "0 4px 14px rgba(0,0,0,0.42)";
-          nodes.root.style.opacity = isPower
-            ? (isTouching ? "0.98" : "0.88")
-            : (isTouching ? "0.96" : "0.68");
+          setStyle(nodes.root, "border", `2px solid ${isTouching ? "#ffffff" : activeColor}`);
+          setStyle(
+            nodes.root,
+            "background",
+            isPower
+              ? (isTouching ? "#f59e0b99" : "rgba(245, 158, 11, 0.30)")
+              : (isTouching ? "#38bdf899" : "rgba(15, 23, 42, 0.68)")
+          );
+          setStyle(
+            nodes.root,
+            "boxShadow",
+            isPower
+              ? "0 0 12px rgba(245, 158, 11, 0.55), 0 4px 14px rgba(0,0,0,0.42)"
+              : "0 4px 14px rgba(0,0,0,0.42)"
+          );
+          setStyle(
+            nodes.root,
+            "opacity",
+            isPower ? (isTouching ? "0.98" : "0.88") : (isTouching ? "0.96" : "0.68")
+          );
           if (nodes.handleIcon) {
-            nodes.handleIcon.textContent = isPower ? "💥" : "🎯";
-            nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
+            setText(nodes.handleIcon, isPower ? "💥" : "🎯");
+            setStyle(nodes.handleIcon, "fontSize", `${Math.round(diam * 0.42)}px`);
           }
         } else if (isFlightToggleBtn) {
           const isFlightOn = Boolean(char?.flightModule?.enabled);
-          nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : (isFlightOn ? "#38bdf8" : color)}`;
-          nodes.root.style.background = isFlightOn
-            ? (isTouching ? "#38bdf899" : "rgba(56, 189, 248, 0.32)")
-            : (isTouching ? `${color}99` : "rgba(15, 23, 42, 0.55)");
-          nodes.root.style.boxShadow = isFlightOn
-            ? "0 0 12px rgba(56, 189, 248, 0.6), 0 4px 14px rgba(0,0,0,0.42)"
-            : "0 4px 14px rgba(0,0,0,0.42)";
-          nodes.root.style.opacity = isFlightOn
-            ? (isTouching ? "0.98" : "0.92")
-            : (isTouching ? "0.96" : "0.72");
+          setStyle(nodes.root, "border", `2px solid ${isTouching ? "#ffffff" : (isFlightOn ? "#38bdf8" : color)}`);
+          setStyle(
+            nodes.root,
+            "background",
+            isFlightOn
+              ? (isTouching ? "#38bdf899" : "rgba(56, 189, 248, 0.32)")
+              : (isTouching ? `${color}99` : "rgba(15, 23, 42, 0.68)")
+          );
+          setStyle(
+            nodes.root,
+            "boxShadow",
+            isFlightOn
+              ? "0 0 12px rgba(56, 189, 248, 0.6), 0 4px 14px rgba(0,0,0,0.42)"
+              : "0 4px 14px rgba(0,0,0,0.42)"
+          );
+          setStyle(
+            nodes.root,
+            "opacity",
+            isFlightOn ? (isTouching ? "0.98" : "0.92") : (isTouching ? "0.96" : "0.72")
+          );
           if (nodes.handleIcon) {
-            nodes.handleIcon.textContent = icon;
-            nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
+            setText(nodes.handleIcon, icon);
+            setStyle(nodes.handleIcon, "fontSize", `${Math.round(diam * 0.42)}px`);
           }
         } else if (isSprintToggleBtn) {
           const isSprintOn = Boolean(char?.isSprinting || (char as any)?._touchSprintToggledOn);
-          nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : (isSprintOn ? "#f59e0b" : color)}`;
-          nodes.root.style.background = isSprintOn
-            ? (isTouching ? "#f59e0b99" : "rgba(245, 158, 11, 0.30)")
-            : (isTouching ? `${color}99` : "rgba(15, 23, 42, 0.55)");
-          nodes.root.style.boxShadow = isSprintOn
-            ? "0 0 12px rgba(245, 158, 11, 0.55), 0 4px 14px rgba(0,0,0,0.42)"
-            : "0 4px 14px rgba(0,0,0,0.42)";
-          nodes.root.style.opacity = isSprintOn
-            ? (isTouching ? "0.98" : "0.92")
-            : (isTouching ? "0.96" : "0.72");
+          setStyle(nodes.root, "border", `2px solid ${isTouching ? "#ffffff" : (isSprintOn ? "#f59e0b" : color)}`);
+          setStyle(
+            nodes.root,
+            "background",
+            isSprintOn
+              ? (isTouching ? "#f59e0b99" : "rgba(245, 158, 11, 0.30)")
+              : (isTouching ? `${color}99` : "rgba(15, 23, 42, 0.68)")
+          );
+          setStyle(
+            nodes.root,
+            "boxShadow",
+            isSprintOn
+              ? "0 0 12px rgba(245, 158, 11, 0.55), 0 4px 14px rgba(0,0,0,0.42)"
+              : "0 4px 14px rgba(0,0,0,0.42)"
+          );
+          setStyle(
+            nodes.root,
+            "opacity",
+            isSprintOn ? (isTouching ? "0.98" : "0.92") : (isTouching ? "0.96" : "0.72")
+          );
           if (nodes.handleIcon) {
-            nodes.handleIcon.textContent = icon;
-            nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
+            setText(nodes.handleIcon, icon);
+            setStyle(nodes.handleIcon, "fontSize", `${Math.round(diam * 0.42)}px`);
           }
         } else {
           const isJumpLockedBtn =
             widget.id === "jump_btn" && Boolean((char as any)?._touchDoubleTapJumpActive);
           const isPressed = isTouching || isJumpLockedBtn;
-          nodes.root.style.transform = isPressed
-            ? "translate(-50%, -50%) scale(0.92)"
-            : "translate(-50%, -50%) scale(1)";
-          nodes.root.style.border = `2px solid ${isPressed ? "#ffffff" : color}`;
-          nodes.root.style.background = isPressed ? `${color}99` : "rgba(15, 23, 42, 0.55)";
-          nodes.root.style.boxShadow = isPressed
-            ? `0 0 12px ${color}88, inset 0 2px 6px rgba(0,0,0,0.45)`
-            : "0 4px 14px rgba(0,0,0,0.42)";
-          nodes.root.style.opacity = isPressed ? "0.98" : "0.72";
+          setStyle(
+            nodes.root,
+            "transform",
+            isPressed ? "translate(-50%, -50%) scale(0.92)" : "translate(-50%, -50%) scale(1)"
+          );
+          setStyle(nodes.root, "border", `2px solid ${isPressed ? "#ffffff" : color}`);
+          setStyle(nodes.root, "background", isPressed ? `${color}99` : "rgba(15, 23, 42, 0.68)");
+          setStyle(
+            nodes.root,
+            "boxShadow",
+            isPressed
+              ? `0 0 12px ${color}88, inset 0 2px 6px rgba(0,0,0,0.45)`
+              : "0 4px 14px rgba(0,0,0,0.42)"
+          );
+          setStyle(nodes.root, "opacity", isPressed ? "0.98" : "0.72");
           if (nodes.handleIcon) {
-            nodes.handleIcon.textContent = icon;
-            nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
+            setText(nodes.handleIcon, icon);
+            setStyle(nodes.handleIcon, "fontSize", `${Math.round(diam * 0.42)}px`);
           }
         }
       } else if (kind === "switch") {
         const notchCount = Math.max(2, Math.round(widget.switchNotches ?? 2));
         const diam = radiusPx * 2;
+        const diamStr = `${diam.toFixed(1)}px`;
         const isHorizontal = widget.switchAxis === "horizontal";
 
         if (notchCount >= 3) {
           const trackMult = widget.switchTrackLength ?? 2.5;
           const halfSpanPx = Math.max(38, radiusPx * Math.max(1.1, trackMult - 1.0) * 0.92);
           const totalSpanPx = halfSpanPx * 2;
-          const trackLenPx = diam + totalSpanPx + 10;
-          const trackCx = homePxX + (isHorizontal ? halfSpanPx : 0);
-          const trackCy = homePxY - (isHorizontal ? 0 : halfSpanPx);
-          const curNotch = Math.max(0, Math.min(notchCount - 1, st?.switchNotch ?? 0));
+          const hasNeg = Boolean(widget.switchNegativeNotch);
+          const minNotch = hasNeg ? -1 : 0;
+          const maxNotch = notchCount - 1;
+          const stepPx = totalSpanPx / (notchCount - 1);
+          const trackSpanPx = (maxNotch - minNotch) * stepPx;
+          const trackLenPx = diam + trackSpanPx + 10;
+          const midOffsetPx = ((minNotch + maxNotch) / 2) * stepPx;
+          const trackCx = homePxX + (isHorizontal ? midOffsetPx : 0);
+          const trackCy = homePxY - (isHorizontal ? 0 : midOffsetPx);
+          const curNotch = Math.max(minNotch, Math.min(maxNotch, st?.switchNotch ?? 0));
           const showTrack =
             widget.switchAppearance === "full" ||
-            curNotch > 0 ||
+            curNotch !== 0 ||
             Boolean(isTouching && st?.switchDragActive);
           const defaultColors = ["#94a3b8", "#38bdf8", "#f59e0b"];
           const defaultIcons = ["⏸", "🌀", "⚡"];
@@ -1325,114 +1497,140 @@ export class TouchControlsOverlay {
             const isInstantBaseHold = isTouching;
             const btnColor = widget.switchNotchColors?.[1] || color;
             const btnIcon = icon;
-            nodes.root.style.display = "block";
-            nodes.root.style.left = `${homePxX}px`;
-            nodes.root.style.top = `${homePxY}px`;
-            nodes.root.style.width = `${diam}px`;
-            nodes.root.style.height = `${diam}px`;
-            nodes.root.style.borderRadius = "999px";
-            nodes.root.style.background = "transparent";
-            if (nodes.base) nodes.base.style.display = "none";
+            setStyle(nodes.root, "display", "block");
+            setStyle(nodes.root, "left", `${homePxX.toFixed(1)}px`);
+            setStyle(nodes.root, "top", `${homePxY.toFixed(1)}px`);
+            setStyle(nodes.root, "width", diamStr);
+            setStyle(nodes.root, "height", diamStr);
+            setStyle(nodes.root, "borderRadius", "999px");
+            setStyle(nodes.root, "background", "transparent");
+            if (nodes.base) setStyle(nodes.base, "display", "none");
             if (nodes.handle) {
-              nodes.handle.style.display = "flex";
-              nodes.handle.style.left = `${homePxX}px`;
-              nodes.handle.style.top = `${homePxY}px`;
-              nodes.handle.style.width = `${diam}px`;
-              nodes.handle.style.height = `${diam}px`;
+              setStyle(nodes.handle, "display", "flex");
+              setStyle(nodes.handle, "left", `${homePxX.toFixed(1)}px`);
+              setStyle(nodes.handle, "top", `${homePxY.toFixed(1)}px`);
+              setStyle(nodes.handle, "width", diamStr);
+              setStyle(nodes.handle, "height", diamStr);
               const scaleVal = isInstantBaseHold ? 0.92 : 1;
-              nodes.handle.style.transform = `translate(-50%, -50%) scale(${scaleVal})`;
-              nodes.handle.style.border = `2px solid ${isInstantBaseHold ? "#ffffff" : btnColor}`;
-              nodes.handle.style.background = isInstantBaseHold
-                ? `${btnColor}99`
-                : "rgba(15, 23, 42, 0.55)";
-              nodes.handle.style.boxShadow = isInstantBaseHold
-                ? `0 0 12px ${btnColor}88, inset 0 2px 6px rgba(0,0,0,0.45)`
-                : "0 4px 14px rgba(0,0,0,0.42)";
-              nodes.handle.style.opacity = isInstantBaseHold ? "0.98" : "0.72";
+              setStyle(nodes.handle, "transform", `translate3d(-50%, -50%, 0) scale(${scaleVal})`);
+              setStyle(nodes.handle, "border", `2px solid ${isInstantBaseHold ? "#ffffff" : btnColor}`);
+              setStyle(
+                nodes.handle,
+                "background",
+                isInstantBaseHold ? `${btnColor}99` : "rgba(15, 23, 42, 0.68)"
+              );
+              setStyle(
+                nodes.handle,
+                "boxShadow",
+                isInstantBaseHold
+                  ? `0 0 12px ${btnColor}88, inset 0 2px 6px rgba(0,0,0,0.45)`
+                  : "0 4px 14px rgba(0,0,0,0.42)"
+              );
+              setStyle(nodes.handle, "opacity", isInstantBaseHold ? "0.98" : "0.72");
             }
             if (nodes.handleIcon) {
-              nodes.handleIcon.textContent = btnIcon;
-              nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.44)}px`;
+              setText(nodes.handleIcon, btnIcon);
+              setStyle(nodes.handleIcon, "fontSize", `${Math.round(diam * 0.44)}px`);
             }
             continue;
           }
 
           const visNotch = isTouching && st ? st.switchVisualNotch : curNotch;
-          const frac = visNotch / (notchCount - 1);
-          const offsetPx = isHorizontal ? frac * totalSpanPx : -frac * totalSpanPx;
+          const offsetPx = isHorizontal ? visNotch * stepPx : -visNotch * stepPx;
           const offsetX = isHorizontal ? offsetPx : 0;
           const offsetY = isHorizontal ? 0 : offsetPx;
 
-          const notchColor = widget.switchNotchColors?.[curNotch] || defaultColors[curNotch] || color;
+          const notchColor =
+            curNotch < 0
+              ? (widget.switchNegativeNotchColor || "#ef4444")
+              : (widget.switchNotchColors?.[curNotch] || defaultColors[curNotch] || color);
           const notchIcon =
-            curNotch === 1
-              ? ((widget.icon && widget.icon.trim()) || widget.switchNotchIcons?.[1] || defaultIcons[1] || icon)
-              : (widget.switchNotchIcons?.[curNotch] || defaultIcons[curNotch] || icon);
-          const isActive = curNotch > 0;
+            curNotch < 0
+              ? (widget.switchNegativeNotchIcon || "🛑")
+              : curNotch === 1
+                ? ((widget.icon && widget.icon.trim()) || widget.switchNotchIcons?.[1] || defaultIcons[1] || icon)
+                : (widget.switchNotchIcons?.[curNotch] || defaultIcons[curNotch] || icon);
+          const isActive = curNotch !== 0;
 
-          // Hit target spans the full track anchored upward/rightward from home bottom/left
-          nodes.root.style.display = "block";
-          nodes.root.style.left = `${trackCx}px`;
-          nodes.root.style.top = `${trackCy}px`;
-          nodes.root.style.width = `${isHorizontal ? trackLenPx + 12 : Math.max(diam + 18, 56)}px`;
-          nodes.root.style.height = `${isHorizontal ? Math.max(diam + 18, 56) : trackLenPx + 12}px`;
-          nodes.root.style.borderRadius = "999px";
-          nodes.root.style.background = "transparent";
+          // Hit target spans the full track anchored from minNotch to maxNotch around home
+          setStyle(nodes.root, "display", "block");
+          setStyle(nodes.root, "left", `${trackCx.toFixed(1)}px`);
+          setStyle(nodes.root, "top", `${trackCy.toFixed(1)}px`);
+          setStyle(nodes.root, "width", `${(isHorizontal ? trackLenPx + 12 : Math.max(diam + 18, 56)).toFixed(1)}px`);
+          setStyle(nodes.root, "height", `${(isHorizontal ? Math.max(diam + 18, 56) : trackLenPx + 12).toFixed(1)}px`);
+          setStyle(nodes.root, "borderRadius", "999px");
+          setStyle(nodes.root, "background", "transparent");
 
           if (nodes.base) {
-            nodes.base.style.display = "block";
-            nodes.base.style.left = `${trackCx}px`;
-            nodes.base.style.top = `${trackCy}px`;
-            nodes.base.style.width = `${isHorizontal ? trackLenPx : diam + 10}px`;
-            nodes.base.style.height = `${isHorizontal ? diam + 10 : trackLenPx}px`;
-            nodes.base.style.borderColor = isActive ? notchColor : "rgba(255,255,255,0.34)";
-            nodes.base.style.boxShadow = isActive ? `0 0 10px ${notchColor}66` : "none";
+            setStyle(nodes.base, "display", "block");
+            setStyle(nodes.base, "left", `${trackCx.toFixed(1)}px`);
+            setStyle(nodes.base, "top", `${trackCy.toFixed(1)}px`);
+            setStyle(nodes.base, "width", `${(isHorizontal ? trackLenPx : diam + 10).toFixed(1)}px`);
+            setStyle(nodes.base, "height", `${(isHorizontal ? diam + 10 : trackLenPx).toFixed(1)}px`);
+            setStyle(nodes.base, "borderColor", isActive ? notchColor : "rgba(255,255,255,0.34)");
+            setStyle(nodes.base, "boxShadow", isActive ? `0 0 10px ${notchColor}66` : "none");
 
-            const setDot = (dot: HTMLElement | undefined, notchIdx: number, leftVal: string, topVal: string) => {
+            const setDotAtNotch = (dot: HTMLElement | undefined, notchIdx: number) => {
               if (!dot) return;
-              dot.style.display = "block";
-              dot.style.left = leftVal;
-              dot.style.top = topVal;
-              const dCol = widget.switchNotchColors?.[notchIdx] || defaultColors[notchIdx] || color;
+              setStyle(dot, "display", "block");
+              if (isHorizontal) {
+                setStyle(dot, "left", `${((notchIdx - minNotch) * stepPx + diam * 0.5 + 5).toFixed(1)}px`);
+                setStyle(dot, "top", "50%");
+              } else {
+                setStyle(dot, "left", "50%");
+                setStyle(dot, "top", `${((maxNotch - notchIdx) * stepPx + diam * 0.5 + 5).toFixed(1)}px`);
+              }
+              const dCol =
+                notchIdx < 0
+                  ? (widget.switchNegativeNotchColor || "#ef4444")
+                  : (widget.switchNotchColors?.[notchIdx] || defaultColors[notchIdx] || color);
               const on = curNotch === notchIdx;
-              dot.style.borderColor = on ? "#ffffff" : `${dCol}99`;
-              dot.style.background = on ? dCol : "transparent";
-              dot.style.boxShadow = on ? `0 0 8px ${dCol}` : "none";
+              setStyle(dot, "borderColor", on ? "#ffffff" : `${dCol}99`);
+              setStyle(dot, "background", on ? dCol : "transparent");
+              setStyle(dot, "boxShadow", on ? `0 0 8px ${dCol}` : "none");
             };
-            if (isHorizontal) {
-              setDot(nodes.detentNeg, 0, "14px", "50%");
-              setDot(nodes.detentMid, 1, "50%", "50%");
-              setDot(nodes.detentPos, notchCount - 1, "calc(100% - 14px)", "50%");
-            } else {
-              setDot(nodes.detentNeg, notchCount - 1, "50%", "14px");
-              setDot(nodes.detentMid, 1, "50%", "50%");
-              setDot(nodes.detentPos, 0, "50%", "calc(100% - 14px)");
+            setDotAtNotch(nodes.detentNeg, maxNotch);
+            setDotAtNotch(nodes.detentMid, 1);
+            setDotAtNotch(nodes.detentPos, 0);
+            if (hasNeg) {
+              setDotAtNotch(nodes.detentSub, -1);
+            } else if (nodes.detentSub) {
+              setStyle(nodes.detentSub, "display", "none");
             }
           }
 
           if (nodes.handle) {
-            nodes.handle.style.display = "flex";
-            nodes.handle.style.left = `${homePxX}px`;
-            nodes.handle.style.top = `${homePxY}px`;
-            nodes.handle.style.width = `${diam}px`;
-            nodes.handle.style.height = `${diam}px`;
+            setStyle(nodes.handle, "display", "flex");
+            setStyle(nodes.handle, "left", `${homePxX.toFixed(1)}px`);
+            setStyle(nodes.handle, "top", `${homePxY.toFixed(1)}px`);
+            setStyle(nodes.handle, "width", diamStr);
+            setStyle(nodes.handle, "height", diamStr);
             const scaleVal = isTouching ? 1.05 : isActive ? 0.96 : 1;
-            nodes.handle.style.transform = `translate(calc(-50% + ${offsetX.toFixed(1)}px), calc(-50% + ${offsetY.toFixed(1)}px)) scale(${scaleVal})`;
-            nodes.handle.style.border = `2px solid ${isTouching ? "#ffffff" : notchColor}`;
-            nodes.handle.style.background = isActive ? `${notchColor}88` : "rgba(15, 23, 42, 0.72)";
-            nodes.handle.style.boxShadow = isActive
-              ? `0 0 12px ${notchColor}99, inset 0 2px 6px rgba(0,0,0,0.45)`
-              : "0 4px 14px rgba(0,0,0,0.42)";
-            nodes.handle.style.opacity = isActive || isTouching ? "0.98" : "0.78";
+            setStyle(
+              nodes.handle,
+              "transform",
+              `translate3d(calc(-50% + ${offsetX.toFixed(1)}px), calc(-50% + ${offsetY.toFixed(1)}px), 0) scale(${scaleVal})`
+            );
+            setStyle(nodes.handle, "border", `2px solid ${isTouching ? "#ffffff" : notchColor}`);
+            setStyle(nodes.handle, "background", isActive ? `${notchColor}88` : "rgba(15, 23, 42, 0.72)");
+            setStyle(
+              nodes.handle,
+              "boxShadow",
+              isActive
+                ? `0 0 12px ${notchColor}99, inset 0 2px 6px rgba(0,0,0,0.45)`
+                : "0 4px 14px rgba(0,0,0,0.42)"
+            );
+            setStyle(nodes.handle, "opacity", isActive || isTouching ? "0.98" : "0.78");
           }
           if (nodes.handleIcon) {
-            nodes.handleIcon.textContent = notchIcon;
-            nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.44)}px`;
+            setText(nodes.handleIcon, notchIcon);
+            setStyle(nodes.handleIcon, "fontSize", `${Math.round(diam * 0.44)}px`);
           }
           continue;
         }
 
-        if (nodes.detentMid) nodes.detentMid.style.display = "none";
+        if (nodes.detentMid) setStyle(nodes.detentMid, "display", "none");
+        if (nodes.detentSub) setStyle(nodes.detentSub, "display", "none");
         const isDirectional = (widget.switchSlideMode || "directional") === "directional";
         const trackMult = widget.switchTrackLength ?? 2.2;
         const throwPx = isDirectional
@@ -1464,91 +1662,111 @@ export class TouchControlsOverlay {
         const trackCy = homePxY + (isHorizontal ? 0 : trackDir * throwPx * 0.5);
 
         // Hit target stays at home center as a circular button
-        nodes.root.style.display = "block";
-        nodes.root.style.left = `${homePxX}px`;
-        nodes.root.style.top = `${homePxY}px`;
-        nodes.root.style.width = `${diam}px`;
-        nodes.root.style.height = `${diam}px`;
-        nodes.root.style.borderRadius = "999px";
-        nodes.root.style.background = "transparent";
+        setStyle(nodes.root, "display", "block");
+        setStyle(nodes.root, "left", `${homePxX.toFixed(1)}px`);
+        setStyle(nodes.root, "top", `${homePxY.toFixed(1)}px`);
+        setStyle(nodes.root, "width", diamStr);
+        setStyle(nodes.root, "height", diamStr);
+        setStyle(nodes.root, "borderRadius", "999px");
+        setStyle(nodes.root, "background", "transparent");
 
         if (nodes.base) {
-          nodes.base.style.display = showTrack ? "block" : "none";
+          setStyle(nodes.base, "display", showTrack ? "block" : "none");
           if (showTrack) {
-            nodes.base.style.left = `${trackCx}px`;
-            nodes.base.style.top = `${trackCy}px`;
-            nodes.base.style.width = `${isHorizontal ? trackLenPx : diam + 10}px`;
-            nodes.base.style.height = `${isHorizontal ? diam + 10 : trackLenPx}px`;
+            setStyle(nodes.base, "left", `${trackCx.toFixed(1)}px`);
+            setStyle(nodes.base, "top", `${trackCy.toFixed(1)}px`);
+            setStyle(nodes.base, "width", `${(isHorizontal ? trackLenPx : diam + 10).toFixed(1)}px`);
+            setStyle(nodes.base, "height", `${(isHorizontal ? diam + 10 : trackLenPx).toFixed(1)}px`);
             const targetAccent = isTurningOff ? "#94a3b8" : color;
-            nodes.base.style.borderColor = isDetent || (isSwitchOn && !isTurningOff) ? targetAccent : `${targetAccent}88`;
-            nodes.base.style.boxShadow = isDetent ? `0 0 10px ${targetAccent}66` : "none";
+            setStyle(
+              nodes.base,
+              "borderColor",
+              isDetent || (isSwitchOn && !isTurningOff) ? targetAccent : `${targetAccent}88`
+            );
+            setStyle(nodes.base, "boxShadow", isDetent ? `0 0 10px ${targetAccent}66` : "none");
             if (nodes.detentNeg && nodes.detentPos) {
-              nodes.detentNeg.style.left = isHorizontal ? "14px" : "50%";
-              nodes.detentNeg.style.top = isHorizontal ? "50%" : "14px";
-              nodes.detentPos.style.left = isHorizontal ? "calc(100% - 14px)" : "50%";
-              nodes.detentPos.style.top = isHorizontal ? "50%" : "calc(100% - 14px)";
-              nodes.detentNeg.style.display = isDirectional && trackDir > 0 ? "none" : "block";
-              nodes.detentPos.style.display = isDirectional && trackDir < 0 ? "none" : "block";
+              setStyle(nodes.detentNeg, "left", isHorizontal ? "14px" : "50%");
+              setStyle(nodes.detentNeg, "top", isHorizontal ? "50%" : "14px");
+              setStyle(nodes.detentPos, "left", isHorizontal ? "calc(100% - 14px)" : "50%");
+              setStyle(nodes.detentPos, "top", isHorizontal ? "50%" : "calc(100% - 14px)");
+              setStyle(nodes.detentNeg, "display", isDirectional && trackDir > 0 ? "none" : "block");
+              setStyle(nodes.detentPos, "display", isDirectional && trackDir < 0 ? "none" : "block");
               const negOn = isDetent && (st?.switchDetentDir ?? 0) < 0;
               const posOn = isDetent && (st?.switchDetentDir ?? 0) > 0;
               const negCol = isTurningOff ? "#94a3b8" : color;
               const posCol = isTurningOff ? "#94a3b8" : color;
-              nodes.detentNeg.style.borderColor = negOn ? "#ffffff" : `${negCol}99`;
-              nodes.detentNeg.style.background = negOn ? negCol : "transparent";
-              nodes.detentNeg.style.boxShadow = negOn ? `0 0 8px ${negCol}` : "none";
-              nodes.detentPos.style.borderColor = posOn ? "#ffffff" : `${posCol}99`;
-              nodes.detentPos.style.background = posOn ? posCol : "transparent";
-              nodes.detentPos.style.boxShadow = posOn ? `0 0 8px ${posCol}` : "none";
+              setStyle(nodes.detentNeg, "borderColor", negOn ? "#ffffff" : `${negCol}99`);
+              setStyle(nodes.detentNeg, "background", negOn ? negCol : "transparent");
+              setStyle(nodes.detentNeg, "boxShadow", negOn ? `0 0 8px ${negCol}` : "none");
+              setStyle(nodes.detentPos, "borderColor", posOn ? "#ffffff" : `${posCol}99`);
+              setStyle(nodes.detentPos, "background", posOn ? posCol : "transparent");
+              setStyle(nodes.detentPos, "boxShadow", posOn ? `0 0 8px ${posCol}` : "none");
             }
           }
         }
 
         if (nodes.handle) {
-          nodes.handle.style.display = "flex";
-          nodes.handle.style.left = `${homePxX}px`;
-          nodes.handle.style.top = `${homePxY}px`;
-          nodes.handle.style.width = `${diam}px`;
-          nodes.handle.style.height = `${diam}px`;
+          setStyle(nodes.handle, "display", "flex");
+          setStyle(nodes.handle, "left", `${homePxX.toFixed(1)}px`);
+          setStyle(nodes.handle, "top", `${homePxY.toFixed(1)}px`);
+          setStyle(nodes.handle, "width", diamStr);
+          setStyle(nodes.handle, "height", diamStr);
           const scaleVal = isPressedVisually ? 0.92 : 1;
-          nodes.handle.style.transform = `translate(calc(-50% + ${offsetX.toFixed(1)}px), calc(-50% + ${offsetY.toFixed(1)}px)) scale(${scaleVal})`;
+          setStyle(
+            nodes.handle,
+            "transform",
+            `translate3d(calc(-50% + ${offsetX.toFixed(1)}px), calc(-50% + ${offsetY.toFixed(1)}px), 0) scale(${scaleVal})`
+          );
           const handleBorder = isDetent && isTurningOff ? "#cbd5e1" : (isPressedVisually ? "#ffffff" : color);
-          nodes.handle.style.border = `2px solid ${handleBorder}`;
-          nodes.handle.style.background = isDetent && isTurningOff
-            ? "rgba(51, 65, 85, 0.85)"
-            : isPressedVisually
-              ? `${color}99`
-              : "rgba(15, 23, 42, 0.55)";
-          nodes.handle.style.boxShadow = isLockedVisually || isDetent
-            ? `0 0 12px ${isDetent && isTurningOff ? "rgba(148,163,184,0.5)" : `${color}88`}, inset 0 2px 6px rgba(0,0,0,0.45)`
-            : isTouching && !isDragActive
-              ? `0 0 8px ${color}66, inset 0 2px 5px rgba(0,0,0,0.4)`
-              : "0 4px 14px rgba(0,0,0,0.42)";
-          nodes.handle.style.opacity = isPressedVisually ? "0.98" : (isDetent && isTurningOff ? "0.88" : "0.72");
+          setStyle(nodes.handle, "border", `2px solid ${handleBorder}`);
+          setStyle(
+            nodes.handle,
+            "background",
+            isDetent && isTurningOff
+              ? "rgba(51, 65, 85, 0.85)"
+              : isPressedVisually
+                ? `${color}99`
+                : "rgba(15, 23, 42, 0.68)"
+          );
+          setStyle(
+            nodes.handle,
+            "boxShadow",
+            isLockedVisually || isDetent
+              ? `0 0 12px ${isDetent && isTurningOff ? "rgba(148,163,184,0.5)" : `${color}88`}, inset 0 2px 6px rgba(0,0,0,0.45)`
+              : isTouching && !isDragActive
+                ? `0 0 8px ${color}66, inset 0 2px 5px rgba(0,0,0,0.4)`
+                : "0 4px 14px rgba(0,0,0,0.42)"
+          );
+          setStyle(
+            nodes.handle,
+            "opacity",
+            isPressedVisually ? "0.98" : (isDetent && isTurningOff ? "0.88" : "0.72")
+          );
         }
         if (nodes.handleIcon) {
-          nodes.handleIcon.textContent = icon;
-          nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
+          setText(nodes.handleIcon, icon);
+          setStyle(nodes.handleIcon, "fontSize", `${Math.round(diam * 0.42)}px`);
         }
       } else if (kind === "trackpad") {
         const heightPx = radiusPx * 2;
         const widthPx = heightPx * (widget.aspectRatio ?? 1.5);
-        nodes.root.style.display = "block";
-        nodes.root.style.left = `${homePxX}px`;
-        nodes.root.style.top = `${homePxY}px`;
-        nodes.root.style.width = `${widthPx}px`;
-        nodes.root.style.height = `${heightPx}px`;
-        nodes.root.style.border = `1.5px solid ${isTouching ? color : `${color}66`}`;
-        nodes.root.style.backgroundColor = isTouching ? `${color}26` : "rgba(15, 23, 42, 0.25)";
-        nodes.root.style.opacity = isTouching ? "0.95" : "0.65";
+        setStyle(nodes.root, "display", "block");
+        setStyle(nodes.root, "left", `${homePxX.toFixed(1)}px`);
+        setStyle(nodes.root, "top", `${homePxY.toFixed(1)}px`);
+        setStyle(nodes.root, "width", `${widthPx.toFixed(1)}px`);
+        setStyle(nodes.root, "height", `${heightPx.toFixed(1)}px`);
+        setStyle(nodes.root, "border", `1.5px solid ${isTouching ? color : `${color}66`}`);
+        setStyle(nodes.root, "backgroundColor", isTouching ? `${color}26` : "rgba(15, 23, 42, 0.38)");
+        setStyle(nodes.root, "opacity", isTouching ? "0.95" : "0.65");
         if (nodes.handle) {
           if (isTouching && st) {
-            nodes.handle.style.display = "block";
-            nodes.handle.style.left = `${st.thumbPxX - (homePxX - widthPx / 2)}px`;
-            nodes.handle.style.top = `${st.thumbPxY - (homePxY - heightPx / 2)}px`;
-            nodes.handle.style.background = `${color}aa`;
-            nodes.handle.style.border = "2px solid #fff";
+            setStyle(nodes.handle, "display", "block");
+            setStyle(nodes.handle, "left", `${(st.thumbPxX - (homePxX - widthPx / 2)).toFixed(1)}px`);
+            setStyle(nodes.handle, "top", `${(st.thumbPxY - (homePxY - heightPx / 2)).toFixed(1)}px`);
+            setStyle(nodes.handle, "background", `${color}aa`);
+            setStyle(nodes.handle, "border", "2px solid #fff");
           } else {
-            nodes.handle.style.display = "none";
+            setStyle(nodes.handle, "display", "none");
           }
         }
       }

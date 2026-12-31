@@ -41,6 +41,14 @@ const MIME_TYPES = {
   '.wasm': 'application/wasm',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.opus': 'audio/opus',
+  '.webm': 'audio/webm',
+  '.aiff': 'audio/aiff',
+  '.aif': 'audio/aiff',
   '.webmanifest': 'application/manifest+json',
 };
 

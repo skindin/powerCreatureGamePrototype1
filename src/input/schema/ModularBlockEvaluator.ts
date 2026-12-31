@@ -3777,16 +3777,20 @@ export class ModularBlockEvaluator {
               ? b.touchMoveVectorCode.split(":")[1]
               : null;
           const effectiveRollMode = b.mode || (execCtx.gamepadStates ? "analogStick" : "wasd");
-          const isBrakeSharedWithDrive = Boolean(
-            char.locomotionMode === "roll" &&
-            effectiveRollMode === "stickDirectionDriveButton" &&
-            b.forwardTrigger?.code &&
-            b.brake?.code === b.forwardTrigger.code
-          );
-          if (!isBrakeSharedWithDrive && !char.locomotionStanceModule?.isRollDisabledByWalkStance && b.brake && b.brake.code) {
-            if (isSlotActive(b.brake, "hold", false, b.id, "roll.brake")) {
-              isBraking = true;
-              claimSlot(b.brake, b.id, "roll.brake", false);
+          if (!char.locomotionStanceModule?.isRollDisabledByWalkStance) {
+            for (const brakeSlot of [b.brake, b.additionalBrake]) {
+              if (!brakeSlot || !brakeSlot.code) continue;
+              const sharedWithDrive = Boolean(
+                char.locomotionMode === "roll" &&
+                effectiveRollMode === "stickDirectionDriveButton" &&
+                b.forwardTrigger?.code &&
+                brakeSlot.code === b.forwardTrigger.code
+              );
+              if (sharedWithDrive) continue;
+              if (isSlotActive(brakeSlot, "hold", false, b.id, "roll.brake")) {
+                isBraking = true;
+                claimSlot(brakeSlot, b.id, "roll.brake", false);
+              }
             }
           }
           char.isBraking = isBraking;

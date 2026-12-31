@@ -16,7 +16,12 @@ import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../engine/P
 import { PLAYER_COLORS } from "../engine/PlayerManager.js";
 import { prefabManager } from "../engine/prefab/PrefabManager.js";
 import { sceneSpawnerManager } from "../engine/spawner/SceneSpawnerManager.js";
-import type { OnlineUsernamePrompt, OnlineUsernamePromptRequest } from "../ui/OnlineUsernamePrompt.js";
+import {
+  getSavedPlayerHandle,
+  savePlayerHandle,
+  type OnlineUsernamePrompt,
+  type OnlineUsernamePromptRequest,
+} from "../ui/OnlineUsernamePrompt.js";
 import { SnapshotDeltaDecoder } from "./SnapshotDeltaCodec.js";
 
 export interface OnlineSessionDOMElements {
@@ -182,6 +187,9 @@ export class OnlineSessionManager {
       localPlayerId === "keyboard" ||
       !this.gameLoop?.playerManager?.players.size ||
       firstLocal?.id === localPlayerId;
+    const localJoinOrder =
+      this.gameLoop?.playerManager?.getOrAssignLocalJoinOrder(localPlayerId) ??
+      (isPrimary ? 1 : 2);
 
     if (isPrimary) {
       this.client.playerName = resolved;
@@ -200,14 +208,8 @@ export class OnlineSessionManager {
       if (this.dom.myName) {
         this.dom.myName.textContent = resolved;
       }
-      try {
-        if (isCustom) {
-          localStorage.setItem("pcg_player_handle", resolved);
-        } else {
-          localStorage.removeItem("pcg_player_handle");
-        }
-      } catch { }
     }
+    savePlayerHandle(localJoinOrder, resolved, isCustom);
 
     if (this.client.status === "connected" && this.client.localPlayers.has(localPlayerId)) {
       this.client.renamePlayer(resolved, localPlayerId);
@@ -592,7 +594,7 @@ export class OnlineSessionManager {
             ? `Controller #${targetGamepadIndex + 1}`
             : undefined;
       const predicted = this.predictNextOnlineSlot();
-      const defaultUsername = `Player ${localJoinOrder}`;
+      const defaultUsername = getSavedPlayerHandle(localJoinOrder) || `Player ${localJoinOrder}`;
 
       this.sessionPromptController.enqueue({
         key: playerId,
@@ -607,8 +609,9 @@ export class OnlineSessionManager {
         onSubmit: (rawName, isCustom) => {
           this.promptedOnlinePlayerIds.add(playerId);
           pm.setPendingOnlineUsername(playerId, rawName, isCustom);
+          const resolved = isCustom ? rawName.trim() : `Player ${predicted.playerNumber}`;
+          savePlayerHandle(localJoinOrder, resolved, isCustom);
           if (localJoinOrder === 1) {
-            const resolved = isCustom ? rawName.trim() : `Player ${predicted.playerNumber}`;
             this.client.playerName = resolved;
             this.client.hasCustomName = isCustom;
             if (this.dom.nameDisplay) this.dom.nameDisplay.textContent = resolved;
@@ -1209,7 +1212,11 @@ export class OnlineSessionManager {
           : targetGamepadIndex !== null
             ? `Controller #${targetGamepadIndex + 1}`
             : undefined;
-        const defaultUsername = `Player ${localJoinOrder}`;
+        const existingCustom =
+          p.character?.hasCustomName && !isReservedOrArchetypeName(p.name, prefabManager)
+            ? p.name.trim()
+            : null;
+        const defaultUsername = existingCustom || getSavedPlayerHandle(localJoinOrder) || `Player ${localJoinOrder}`;
 
         batch.push({
           key: p.id,
@@ -1242,7 +1249,7 @@ export class OnlineSessionManager {
       localJoinOrder: 1,
       onlineConnectionOrder: info.playerNumber,
       assignedColor: info.color,
-      defaultUsername: "Player 1",
+      defaultUsername: getSavedPlayerHandle(1) || "Player 1",
       targetGamepadIndex: null,
       onSubmit: (rawName, isCustom) => {
         this.hasPromptedInitialOnlineSlot = true;
@@ -1261,13 +1268,7 @@ export class OnlineSessionManager {
         }
         if (this.dom.myName) this.dom.myName.textContent = resolved;
         if (this.dom.nameDisplay) this.dom.nameDisplay.textContent = resolved;
-        try {
-          if (isCustom) {
-            localStorage.setItem("pcg_player_handle", resolved);
-          } else {
-            localStorage.removeItem("pcg_player_handle");
-          }
-        } catch { }
+        savePlayerHandle(1, resolved, isCustom);
         this.refreshHud();
 
         const deferred = this.deferredFirstJoinCallback;

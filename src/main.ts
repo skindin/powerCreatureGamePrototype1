@@ -13,7 +13,11 @@ import { OnlineRoomClient } from "./network/OnlineRoomClient.js";
 import { OnlineSessionManager, type OnlineSessionDOMElements } from "./network/OnlineSessionManager.js";
 import { OnlineHudController } from "./network/OnlineHudController.js";
 import type { LeaderboardEntry } from "./network/RelayClient.js";
-import { OnlineUsernamePrompt } from "./ui/OnlineUsernamePrompt.js";
+import {
+  OnlineUsernamePrompt,
+  getSavedPlayerHandle,
+  savePlayerHandle,
+} from "./ui/OnlineUsernamePrompt.js";
 import { DeployNotifier } from "./ui/DeployNotifier.js";
 import { PwaInstallPrompt } from "./ui/PwaInstallPrompt.js";
 import { OfflineModeController } from "./ui/OfflineModeController.js";
@@ -49,6 +53,9 @@ import {
 } from "./ui/ControllerQuickMenu.js";
 import { CharacterSelectModal } from "./ui/CharacterSelectModal.js";
 import { ControlMapOverlay } from "./ui/ControlMapOverlay.js";
+import { HeaderAudioControls } from "./ui/HeaderAudioControls.js";
+import { FpsHud } from "./ui/FpsHud.js";
+import { musicMixer } from "./audio/MusicMixer.js";
 import { registerViewportLayoutGameLoop } from "./ui/ViewportLayout.js";
 import { ClientActionDispatcher } from "./network/ClientActionDispatcher.js";
 import { BulletManager } from "./engine/bullet/BulletManager.js";
@@ -110,6 +117,7 @@ async function bootstrap(): Promise<void> {
     }
   }
   loadGlobalGamepadStickLerpFromWorldConfig(worldConfig);
+  void musicMixer.loadFromWorldConfig(worldConfig.musicMixer);
 
   // 1. Initialize Arena from cached local map (defaults to Quarry / worldConfig)
   let activeLocalMapId: string = getCachedMapId();
@@ -724,6 +732,8 @@ async function bootstrap(): Promise<void> {
     touchControlsOverlay.setVisible(visible);
     refreshJoinBanner?.();
   };
+  const fpsHud = new FpsHud();
+  gameLoop.onFrameRendered = (nowMs) => fpsHud.recordFrame(nowMs);
   gameLoop.onTouchFrame = () => {
     if (!touchControlsOverlay.isVisible()) return;
     const tChar = gameLoop.playerManager.getTouchSessionEntry()?.character ?? null;
@@ -1412,6 +1422,10 @@ async function bootstrap(): Promise<void> {
             : targetGamepadIndex !== null
               ? `Controller #${targetGamepadIndex + 1}`
               : undefined;
+          const existingCustom =
+            p.character?.hasCustomName && !isReservedOrArchetypeName(p.name, prefabManager)
+              ? p.name.trim()
+              : null;
           return {
             key: `rename:${p.id}`,
             localPlayerId: p.id,
@@ -1419,7 +1433,7 @@ async function bootstrap(): Promise<void> {
             onlineConnectionOrder,
             assignedColor,
             deviceLabel,
-            defaultUsername: p.name || `Player ${localJoinOrder}`,
+            defaultUsername: existingCustom || getSavedPlayerHandle(localJoinOrder) || `Player ${localJoinOrder}`,
             targetGamepadIndex,
             title: "Edit Username",
             onSubmit: (rawName, isCustom) => {
@@ -1435,7 +1449,16 @@ async function bootstrap(): Promise<void> {
     const localJoinOrder = primary ? gameLoop.playerManager.getOrAssignLocalJoinOrder(primary.id) : 1;
     const onlineConnectionOrder = primary?.playerNumber ?? onlineClient.playerNumber ?? 1;
     const assignedColor = primary?.color ?? onlineClient.assignedColor;
-    const currentHandle = primary?.name || onlineClient.playerName || `Player ${localJoinOrder}`;
+    const existingCustom =
+      primary?.character?.hasCustomName && !isReservedOrArchetypeName(primary.name, prefabManager)
+        ? primary.name.trim()
+        : null;
+    const currentHandle =
+      existingCustom ||
+      getSavedPlayerHandle(localJoinOrder) ||
+      primary?.name ||
+      onlineClient.playerName ||
+      `Player ${localJoinOrder}`;
 
     onlineUsernamePrompt.enqueue({
       key: "rename:primary",
@@ -1453,10 +1476,7 @@ async function bootstrap(): Promise<void> {
         }
         const resolved = resolvePlayerDisplayName(rawName, onlineConnectionOrder, prefabManager);
         onlineClient.renamePlayer(resolved, primary?.id ?? "keyboard");
-        try {
-          if (isCustom) localStorage.setItem("pcg_player_handle", resolved);
-          else localStorage.removeItem("pcg_player_handle");
-        } catch { }
+        savePlayerHandle(localJoinOrder, resolved, isCustom);
         if (primary) {
           gameLoop.playerManager.renamePlayer(primary.id, resolved);
           primary.name = resolved;
@@ -2453,6 +2473,7 @@ async function bootstrap(): Promise<void> {
   });
 
   // 8b. Setup View Settings Floating Panel & Vertical Visuals Mode
+  HeaderAudioControls.init();
   const toggleViewSettingsBtn = document.getElementById("toggle-view-settings-btn");
   const viewSettingsPanel = document.getElementById("view-settings-panel");
   const btnCloseViewSettings = document.getElementById("btn-close-view-settings");

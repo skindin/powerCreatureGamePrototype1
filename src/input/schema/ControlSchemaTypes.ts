@@ -466,6 +466,7 @@ export interface RollMovementControlBlock extends ControlBlockBase {
   doubleTapDirectionToSprint?: boolean; // When true, double-tapping any directional move key triggers fast roll / sprint until movement stops
   doubleTapSprintWindowMs?: number;     // Max time window (ms) between taps to trigger double-tap sprint (default 280)
   brake?: BlockInputSlot; // Dedicated brake key/button for rolling creatures (e.g. Space / Gamepad LT)
+  additionalBrake?: BlockInputSlot; // Optional secondary brake input (e.g. pull-down switch notch alongside brake button)
   autoWalkOnFullBrakeStop?: boolean; // Default true: automatically enter Walk mode when braking stops spin completely
   faceRollDirection?: boolean; // Default true: automatically face roll movement direction
   reenterRollOnAccelerateTrigger?: boolean; // When in Walk stance with enough roll energy, pressing roll accelerate trigger (forwardTrigger / accelerateInMotionTrigger) toggles Roll mode back on
@@ -930,6 +931,7 @@ export function collectActiveBlockSlots(block: ControlBlock): Array<{ slotName: 
     "accelerateInMotionTrigger",
     "sprint",
     "brake",
+    "additionalBrake",
   ];
   const flightSlots = [
     ...(isDriveMode ? ["forwardTrigger"] : []),
@@ -1289,6 +1291,12 @@ export interface TouchWidgetConfig {
   switchNotches?: number; // Number of latching detent positions (default 2 for On/Off; 3 for Bottom/Mid/Top throttle)
   switchNotchIcons?: string[]; // Optional per-notch icon overrides (index 0 = bottom/left)
   switchNotchColors?: string[]; // Optional per-notch color overrides (index 0 = bottom/left)
+  switchSnapInPlace?: boolean; // Snap strictly between states/notches with no rubbery elastic slide before threshold
+  switchNegativeNotch?: boolean; // For 3+ notch switches, adds a notch -1 below the default notch 0 (down/left)
+  switchNegativeNotchSpringBack?: boolean; // Default true: releasing from notch -1 springs back to default notch 0
+  switchNegativeNotchLabel?: string; // Optional signal/builder label for notch -1 (e.g. "Brake")
+  switchNegativeNotchIcon?: string; // Optional icon for notch -1 (e.g. "🛑")
+  switchNegativeNotchColor?: string; // Optional color for notch -1 (e.g. "#ef4444")
   // Button lock-toggle options
   lockTargetGroup?: string; // Button option: tapping toggles Position Lock for joysticks in this Lock Group (e.g. "aim")
   lockTargetWidgetId?: string; // Optional default joystick widget ID to lock when nothing in lockTargetGroup is currently touched or locked

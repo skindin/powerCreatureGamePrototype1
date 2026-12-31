@@ -61,6 +61,10 @@ export class GameLoop {
   private lastInspectorUpdateMs = 0;
   private accumulator = 0;
   private readonly fixedDt = 1 / 60; // 60Hz fixed simulation timestep
+  private readonly targetFrameMs = 1000 / 60;
+  private readonly renderDeadlineToleranceMs = 2.0;
+  private nextRenderTimeMs = 0;
+  private lastRenderTimeMs = 0;
   private rafId: number | null = null;
   private clockResyncGraceUntilMs = 0;
   private clockListenersBound = false;
@@ -73,6 +77,8 @@ export class GameLoop {
     const now = performance.now();
     this.lastTime = now;
     this.accumulator = 0;
+    this.nextRenderTimeMs = 0;
+    this.lastRenderTimeMs = 0;
     this.clockResyncGraceUntilMs = now + 300;
     if (this.activeMode !== "online") {
       this.timeDilation = 1.0;
@@ -137,6 +143,7 @@ export class GameLoop {
   public deletedConsumableIds = new Set<string>();
   public energyHud?: { update: (deltaSeconds?: number) => void };
   public onTouchFrame?: () => void;
+  public onFrameRendered?: (nowMs: number) => void;
 
   public get isSplitScreen(): boolean {
     return this.playerManager.players.size >= 2;
@@ -205,6 +212,8 @@ export class GameLoop {
       this.runInitialSpawnerPrefill();
       this.lastTime = performance.now();
       this.accumulator = 0;
+      this.nextRenderTimeMs = 0;
+      this.lastRenderTimeMs = 0;
     }
     this.onSimulationStateChanged?.();
   }
@@ -314,6 +323,8 @@ export class GameLoop {
     this.syncBackgroundDriver();
     this.lastTime = performance.now();
     this.accumulator = 0;
+    this.nextRenderTimeMs = 0;
+    this.lastRenderTimeMs = 0;
     this.clockResyncGraceUntilMs = this.lastTime + 300;
     if (!this.isPhysicsPaused) {
       this.runInitialSpawnerPrefill();
@@ -373,6 +384,8 @@ export class GameLoop {
       this.clockListenersBound = false;
     }
     this.isRunning = false;
+    this.nextRenderTimeMs = 0;
+    this.lastRenderTimeMs = 0;
   }
 
   public syncKeyboardViewport(advanceSmoother = false): void {
@@ -723,21 +736,45 @@ export class GameLoop {
         }
         this.accumulator -= this.fixedDt;
       }
-    } else {
-      // Allow controller Menu / Burger button (button 9) to open quick menu even while paused
-      this.inputManager.pollGamepadMenuButton();
     }
 
-    this.renderFrame(deltaSeconds);
-    if (currentTime - this.lastInspectorUpdateMs >= 100) {
-      this.lastInspectorUpdateMs = currentTime;
-      const panelContainer = (this.devPanel as any)?.container as HTMLElement | undefined;
-      if (!panelContainer || (!panelContainer.classList.contains("collapsed") && !panelContainer.classList.contains("hidden"))) {
-        this.devPanel.updateInspector();
+    const shouldRender =
+      this.nextRenderTimeMs === 0 ||
+      currentTime >= this.nextRenderTimeMs - this.renderDeadlineToleranceMs;
+
+    if (shouldRender) {
+      const renderDeltaSeconds =
+        this.lastRenderTimeMs > 0
+          ? Math.min(0.1, Math.max(0, (currentTime - this.lastRenderTimeMs) / 1000))
+          : this.fixedDt;
+      this.lastRenderTimeMs = currentTime;
+
+      if (this.nextRenderTimeMs === 0) {
+        this.nextRenderTimeMs = currentTime + this.targetFrameMs;
+      } else {
+        this.nextRenderTimeMs += this.targetFrameMs;
+        if (this.nextRenderTimeMs < currentTime - this.renderDeadlineToleranceMs) {
+          this.nextRenderTimeMs = currentTime + this.targetFrameMs;
+        }
       }
+
+      if (this.isPhysicsPaused) {
+        // Allow controller Menu / Burger button (button 9) to open quick menu even while paused
+        this.inputManager.pollGamepadMenuButton();
+      }
+
+      this.renderFrame(renderDeltaSeconds);
+      this.onFrameRendered?.(currentTime);
+      if (currentTime - this.lastInspectorUpdateMs >= 100) {
+        this.lastInspectorUpdateMs = currentTime;
+        const panelContainer = (this.devPanel as any)?.container as HTMLElement | undefined;
+        if (!panelContainer || (!panelContainer.classList.contains("collapsed") && !panelContainer.classList.contains("hidden"))) {
+          this.devPanel.updateInspector();
+        }
+      }
+      this.energyHud?.update(renderDeltaSeconds);
+      this.onTouchFrame?.();
     }
-    this.energyHud?.update(deltaSeconds);
-    this.onTouchFrame?.();
 
     this.rafId = requestAnimationFrame(() => this.tick());
   }

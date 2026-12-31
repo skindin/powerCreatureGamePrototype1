@@ -22,6 +22,7 @@ import { PlayerDeltaBuilder } from "./devpanel/PlayerDeltaBuilder.js";
 import { PrefabsPanelSection } from "./devpanel/PrefabsPanelSection.js";
 import { SpawnersPanelSection } from "./devpanel/SpawnersPanelSection.js";
 import { BotsPanelSection } from "./devpanel/BotsPanelSection.js";
+import { MusicMixerPanelSection } from "./devpanel/MusicMixerPanelSection.js";
 import { DevConfigPersistence } from "./devpanel/DevConfigPersistence.js";
 import { EntityModuleCardsHtml } from "./devpanel/EntityModuleCardsHtml.js";
 import { EntityModuleLifecycle } from "./devpanel/EntityModuleLifecycle.js";
@@ -394,6 +395,7 @@ export class DevPanel {
     this.renderScenePrefabs();
     this.renderSceneSpawners();
     this.renderBotsSection();
+    this.renderMusicMixerSection();
   }
 
   public setSelectedEntity(entity: GameObject, isManual: boolean = true): void {
@@ -1115,6 +1117,54 @@ export class DevPanel {
           </div>
         </div>
 
+        <!-- 🎵 Music Mixer Section -->
+        <div id="music-mixer-section" class="dev-section" style="border: 1px solid rgba(34, 211, 238, 0.3); background: rgba(34, 211, 238, 0.04);">
+          ${this.renderCollapsibleHeader("music-mixer", "🎵 Music Mixer", `<span id="badge-music-mixer-count" class="badge" style="background: rgba(34, 211, 238, 0.2); color: #67e8f9; border: 1px solid rgba(34, 211, 238, 0.4);">0 tracks</span>`)}
+          <div id="collapse-body-music-mixer" style="display: ${this.isSectionCollapsed('music-mixer') ? 'none' : 'block'}; margin-top: 8px;">
+            <p class="section-desc">Import audio files (MP3, WAV, OGG, FLAC, M4A, AAC, WebM) into a sequential playlist with shuffle on load, playlist looping, and optional single-track loop.</p>
+
+            <!-- Save Music Mixer to Project (Included in Push Data) -->
+            <div class="music-mixer-save-bar">
+              <button type="button" id="btn-mixer-save-project" class="btn-secondary-action mixer-save-btn" title="Save audio files, playlist settings & track order so Push Data in the app header commits them">💾 Save Music Mixer</button>
+              <span class="music-mixer-save-hint">Included in Push Data</span>
+            </div>
+
+            <!-- Master Volume & Mute Strip -->
+            <div class="music-mixer-master-strip">
+              <div class="music-mixer-master-row">
+                <button type="button" id="btn-mixer-master-mute" class="mixer-chip-btn mixer-master-mute-btn" title="Mute or unmute master audio">🔊 Mute</button>
+                <input type="range" id="slide-mixer-master-vol" class="mixer-range" min="0" max="100" step="1" value="75" aria-label="Master Volume" />
+                <span id="val-mixer-master-vol" class="music-mixer-master-val">75%</span>
+              </div>
+              <div class="music-mixer-transport-row">
+                <button type="button" id="btn-mixer-prev" class="btn-secondary-action mixer-transport-btn mixer-skip-btn" disabled title="Previous track (or restart if > 3s in)">⏮</button>
+                <button type="button" id="btn-mixer-play-all" class="btn-secondary-action mixer-transport-btn" disabled title="Play playlist sequentially">▶ Play</button>
+                <button type="button" id="btn-mixer-pause-all" class="btn-secondary-action mixer-transport-btn" disabled title="Pause current track">⏸ Pause</button>
+                <button type="button" id="btn-mixer-next" class="btn-secondary-action mixer-transport-btn mixer-skip-btn" disabled title="Next track">⏭</button>
+                <button type="button" id="btn-mixer-stop-all" class="btn-secondary-action mixer-transport-btn mixer-skip-btn" disabled title="Stop and rewind">⏹</button>
+                <button type="button" id="btn-mixer-clear-all" class="btn-secondary-action mixer-transport-btn mixer-clear-btn" disabled title="Remove all tracks">Clear</button>
+              </div>
+              <div class="music-mixer-playlist-toggles">
+                <button type="button" id="btn-mixer-playlist-loop" class="mixer-chip-btn mixer-playlist-toggle-btn is-active" title="Loop the entire playlist when the last track finishes">🔁 Loop List</button>
+                <button type="button" id="btn-mixer-shuffle" class="mixer-chip-btn mixer-playlist-toggle-btn" title="Shuffle playlist order on load and when enabled">🔀 Shuffle</button>
+                <button type="button" id="btn-mixer-autoplay" class="mixer-chip-btn mixer-playlist-toggle-btn is-active" title="Automatically start playing the playlist on game load">⚡ Auto-Play</button>
+              </div>
+            </div>
+
+            <!-- Drag & Drop / File Picker Zone -->
+            <div id="music-mixer-dropzone" class="music-mixer-dropzone" role="button" tabindex="0" aria-label="Select or drop audio files">
+              <input type="file" id="input-music-mixer-files" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac,.opus,.webm,.aiff,.aif" multiple hidden />
+              <div class="music-mixer-drop-icon">🎶</div>
+              <div class="music-mixer-drop-text">Drag &amp; drop audio files here</div>
+              <button type="button" id="btn-mixer-select-files" class="btn-secondary-action music-mixer-select-btn">📁 Select Files</button>
+            </div>
+            <div id="music-mixer-status" class="music-mixer-status hidden"></div>
+
+            <!-- Loaded Tracks List -->
+            <div id="music-mixer-tracks" class="music-mixer-tracks"></div>
+          </div>
+        </div>
+
         <!-- 🌍 World & Arena Physics -->
         <div class="dev-section">
           ${this.renderCollapsibleHeader("world-physics", "🌍 World Physics & Environment")}
@@ -1141,6 +1191,7 @@ export class DevPanel {
     this.renderScenePrefabs();
     this.renderSceneSpawners();
     this.renderBotsSection();
+    this.renderMusicMixerSection();
   }
 
   public syncEntitySliders(): void {
@@ -1739,6 +1790,9 @@ export class DevPanel {
 
     // 3c-2. AI Bots Sandbox controls
     BotsPanelSection.bindStaticControls(this);
+
+    // 3c-3. Music Mixer controls
+    MusicMixerPanelSection.bindStaticControls(this);
 
     // 3d. Object Name & Color Listeners
     const entityNameInput = this.container.querySelector("#input-entity-name") as HTMLInputElement | null;
@@ -2802,6 +2856,14 @@ export class DevPanel {
 
   public updateBotsTelemetry(): void {
     BotsPanelSection.updateBotsTelemetry(this);
+  }
+
+  public renderMusicMixerSection(): void {
+    if (this.isPanelCollapsed()) {
+      this.pendingUiRefresh = true;
+      return;
+    }
+    MusicMixerPanelSection.render(this);
   }
 
   public markDirty(category: "arena" | "globalPhysics" | "player" | "objects", targetEntity?: GameObject): void {

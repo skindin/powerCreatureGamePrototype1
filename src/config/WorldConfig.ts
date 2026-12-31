@@ -510,6 +510,27 @@ export interface SerializedViewSettingsConfig {
   hudOpacity: number;
 }
 
+export interface SerializedMusicTrackConfig {
+  id: string;
+  name: string;
+  fileName: string;
+  url: string;
+  volume: number;
+  muted?: boolean;
+  solo?: boolean;
+  loop: boolean;
+  autoPlay?: boolean;
+}
+
+export interface SerializedMusicMixerConfig {
+  masterVolume: number;
+  masterMuted: boolean;
+  playlistLoop?: boolean;
+  shuffle?: boolean;
+  autoPlay?: boolean;
+  tracks: SerializedMusicTrackConfig[];
+}
+
 export interface WorldConfig {
   version: number;
   lastSaved: string;
@@ -527,6 +548,7 @@ export interface WorldConfig {
   };
   viewSettings?: SerializedViewSettingsConfig;
   gamepadStickLerp?: GamepadStickLerpSettings;
+  musicMixer?: SerializedMusicMixerConfig;
   player?: SerializedCharacterConfig;
   objects: SerializedGameObjectConfig[];
   prefabs?: SerializedPrefabConfig[];
@@ -535,11 +557,12 @@ export interface WorldConfig {
 
 export interface WorldConfigDelta {
   clientVersion: number;
-  sections: ("arena" | "globalPhysics" | "viewSettings" | "gamepadStickLerp" | "player" | "objects" | "prefabs" | "spawners")[];
+  sections: ("arena" | "globalPhysics" | "viewSettings" | "gamepadStickLerp" | "musicMixer" | "player" | "objects" | "prefabs" | "spawners")[];
   arena?: Partial<WorldConfig["arena"]>;
   globalPhysics?: Partial<WorldConfig["globalPhysics"]>;
   viewSettings?: Partial<SerializedViewSettingsConfig>;
   gamepadStickLerp?: GamepadStickLerpSettings;
+  musicMixer?: SerializedMusicMixerConfig;
   player?: SerializedCharacterConfig;
   objectsDelta?: {
     upsert?: SerializedGameObjectConfig[];

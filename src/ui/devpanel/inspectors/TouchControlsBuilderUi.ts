@@ -556,6 +556,12 @@ export class TouchControlsBuilderUi {
                   <option value="right" ${widget.buttonModeSpringSwitch === "right" ? "selected" : ""}>Pull Right</option>
                 </select>
               </label>
+              ${widget.buttonModeSpringSwitch && widget.buttonModeSpringSwitch !== "none" ? `
+                <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Snap strictly between rest and engaged positions without rubbery elastic slide before the threshold">
+                  <input id="touch-w-switch-snap" type="checkbox" ${widget.switchSnapInPlace ? "checked" : ""} />
+                  <span>Snap Switch in Place</span>
+                </label>
+              ` : ""}
             ` : ""}
             <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Draw a hollow ring at the center of the screen and a cursor mirroring this stick's position inside its base once you drag in a direction">
               <input id="touch-w-char-ring" type="checkbox" ${charRingEnabled ? "checked" : ""} />
@@ -656,6 +662,34 @@ export class TouchControlsBuilderUi {
                 <option value="3" ${(widget.switchNotches ?? 2) >= 3 ? "selected" : ""}>3 (Bottom / Mid / Top)</option>
               </select>
             </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Snap strictly between states/notches without rubbery elastic slide before the threshold">
+              <input id="touch-w-switch-snap" type="checkbox" ${widget.switchSnapInPlace ? "checked" : ""} />
+              <span>Snap in Place</span>
+            </label>
+            ${(widget.switchNotches ?? 2) >= 3 ? `
+              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Add a state underneath/left of the default notch (emits :notch:-1)">
+                <input id="touch-w-switch-neg-notch" type="checkbox" ${widget.switchNegativeNotch ? "checked" : ""} />
+                <span>Below-Default State</span>
+              </label>
+              ${widget.switchNegativeNotch ? `
+                <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Release from the below-default state springs back to default">
+                  <input id="touch-w-switch-neg-spring" type="checkbox" ${widget.switchNegativeNotchSpringBack !== false ? "checked" : ""} />
+                  <span>Spring Back</span>
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:4px;">
+                  <span style="color:#94a3b8;">Label:</span>
+                  <input id="touch-w-switch-neg-label" type="text" class="dev-input" value="${esc(widget.switchNegativeNotchLabel ?? "")}" placeholder="Brake" style="width:68px;font-size:0.66rem;padding:1px 4px;" />
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:4px;">
+                  <span style="color:#94a3b8;">Icon:</span>
+                  <input id="touch-w-switch-neg-icon" type="text" class="dev-input" value="${esc(widget.switchNegativeNotchIcon ?? "")}" placeholder="🛑" style="width:36px;text-align:center;font-size:0.68rem;padding:1px 2px;" />
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:4px;">
+                  <span style="color:#94a3b8;">Color:</span>
+                  <input id="touch-w-switch-neg-color" type="color" value="${esc(widget.switchNegativeNotchColor || "#ef4444")}" style="width:24px;height:20px;padding:0;border:none;background:transparent;cursor:pointer;" />
+                </label>
+              ` : ""}
+            ` : ""}
             <label style="display:inline-flex;align-items:center;gap:4px;">
               <span style="color:#94a3b8;">Track Len (×):</span>
               <input id="touch-w-switch-len" type="number" step="0.1" min="1.4" max="3.8" class="dev-input" value="${(widget.switchTrackLength ?? 2.2).toFixed(1)}" style="width:52px;font-size:0.66rem;padding:1px 4px;" />
@@ -898,6 +932,7 @@ export class TouchControlsBuilderUi {
                 switchTrackLength: 2.2,
                 switchAppearance: "handleOnlyUntilDragged",
                 switchSlideMode: "directional",
+                switchSnapInPlace: true,
               }
           : type === "trackpad"
             ? {
@@ -1215,7 +1250,7 @@ export class TouchControlsBuilderUi {
     const springSwitchSel = root.querySelector("#touch-w-spring-switch") as HTMLSelectElement | null;
     springSwitchSel?.addEventListener("change", () => {
       selected.buttonModeSpringSwitch = springSwitchSel.value as "none" | "down" | "up" | "left" | "right";
-      cb.onMutated(false);
+      cb.onMutated(true);
     });
 
     const charRingChk = root.querySelector("#touch-w-char-ring") as HTMLInputElement | null;
@@ -1302,6 +1337,45 @@ export class TouchControlsBuilderUi {
     swNotchesSel?.addEventListener("change", () => {
       selected.switchNotches = Math.max(2, Math.min(3, Math.round(Number(swNotchesSel.value) || 2)));
       cb.onMutated(true);
+    });
+
+    const swSnapChk = root.querySelector("#touch-w-switch-snap") as HTMLInputElement | null;
+    swSnapChk?.addEventListener("change", () => {
+      selected.switchSnapInPlace = swSnapChk.checked;
+      cb.onMutated(false);
+    });
+
+    const swNegNotchChk = root.querySelector("#touch-w-switch-neg-notch") as HTMLInputElement | null;
+    swNegNotchChk?.addEventListener("change", () => {
+      selected.switchNegativeNotch = swNegNotchChk.checked;
+      if (swNegNotchChk.checked && selected.switchNegativeNotchSpringBack === undefined) {
+        selected.switchNegativeNotchSpringBack = true;
+      }
+      cb.onMutated(true);
+    });
+
+    const swNegSpringChk = root.querySelector("#touch-w-switch-neg-spring") as HTMLInputElement | null;
+    swNegSpringChk?.addEventListener("change", () => {
+      selected.switchNegativeNotchSpringBack = swNegSpringChk.checked;
+      cb.onMutated(false);
+    });
+
+    const swNegLabelInp = root.querySelector("#touch-w-switch-neg-label") as HTMLInputElement | null;
+    swNegLabelInp?.addEventListener("change", () => {
+      selected.switchNegativeNotchLabel = swNegLabelInp.value.trim() || undefined;
+      cb.onMutated(true);
+    });
+
+    const swNegIconInp = root.querySelector("#touch-w-switch-neg-icon") as HTMLInputElement | null;
+    swNegIconInp?.addEventListener("change", () => {
+      selected.switchNegativeNotchIcon = swNegIconInp.value.trim() || undefined;
+      cb.onMutated(false);
+    });
+
+    const swNegColorInp = root.querySelector("#touch-w-switch-neg-color") as HTMLInputElement | null;
+    swNegColorInp?.addEventListener("change", () => {
+      selected.switchNegativeNotchColor = swNegColorInp.value;
+      cb.onMutated(false);
     });
 
     const swLenInput = root.querySelector("#touch-w-switch-len") as HTMLInputElement | null;

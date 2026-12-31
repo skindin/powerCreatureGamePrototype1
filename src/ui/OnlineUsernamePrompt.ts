@@ -62,6 +62,34 @@ export function getColorDisplayName(hex: string): string {
   return COLOR_DISPLAY_NAMES[norm] || hex.toUpperCase();
 }
 
+export function getSavedPlayerHandle(localJoinOrder: number = 1): string | null {
+  try {
+    const key = localJoinOrder <= 1 ? "pcg_player_handle" : `pcg_player_handle_${localJoinOrder}`;
+    const raw = localStorage.getItem(key);
+    const trimmed = raw ? raw.trim() : "";
+    if (!trimmed) return null;
+    if (isReservedOrArchetypeName(trimmed, prefabManager)) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
+export function savePlayerHandle(localJoinOrder: number, name: string, isCustom: boolean): void {
+  try {
+    const key = localJoinOrder <= 1 ? "pcg_player_handle" : `pcg_player_handle_${localJoinOrder}`;
+    const trimmed = (name || "").trim();
+    if (isCustom && trimmed.length > 0 && !isReservedOrArchetypeName(trimmed, prefabManager)) {
+      localStorage.setItem(key, trimmed);
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch { }
+}
+
 /**
  * Manages sequential one-at-a-time username prompting for local players
  * joining/connecting to an online room.
@@ -82,9 +110,11 @@ export class OnlineUsernamePrompt {
   private cancelClosedAtByGamepad: Map<number, number> = new Map();
   private keyboardCancelClosedAt: number = 0;
   private windowKeyListener: ((e: KeyboardEvent) => void) | null = null;
-  private focusedControl: "input" | "done" = "input";
+  private focusedControl: "input" | "done" = "done";
   private lastGamepadNavX: number = 0;
   private lastGamepadNavY: number = 0;
+  private defaultHintText: string = "";
+  private validationErrorActive: boolean = false;
 
   constructor(dom: OnlineUsernamePromptDOM) {
     this.dom = dom;
@@ -133,6 +163,9 @@ export class OnlineUsernamePrompt {
     this.dom.input?.addEventListener("focus", () => {
       this.setFocusedControl("input", false);
     });
+    this.dom.input?.addEventListener("input", () => {
+      this.updateSubmitValidationState(!this.isCurrentInputValid());
+    });
     this.dom.input?.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
@@ -149,6 +182,10 @@ export class OnlineUsernamePrompt {
         } else {
           this.submitActive("Escape");
         }
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.setFocusedControl("done", true);
       } else if (
         e.key === "ArrowRight" &&
         this.dom.input &&
@@ -162,10 +199,54 @@ export class OnlineUsernamePrompt {
     });
   }
 
+  private isCurrentInputValid(): boolean {
+    if (this.dom.input) {
+      return this.dom.input.value.trim().length > 0;
+    }
+    return Boolean(this.activeRequest?.defaultUsername?.trim());
+  }
+
+  private updateSubmitValidationState(showError: boolean): boolean {
+    const valid = this.isCurrentInputValid();
+    this.validationErrorActive = !valid && showError;
+    if (this.dom.submitBtn) {
+      if ("disabled" in this.dom.submitBtn) {
+        (this.dom.submitBtn as HTMLButtonElement).disabled = !valid;
+      }
+      this.dom.submitBtn.style.opacity = valid ? "1" : "0.45";
+      this.dom.submitBtn.style.cursor = valid ? "pointer" : "not-allowed";
+    }
+    if (this.dom.input) {
+      if (this.validationErrorActive) {
+        this.dom.input.style.borderColor = "#ef4444";
+        this.dom.input.style.boxShadow = "0 0 0 2px rgba(239, 68, 68, 0.45)";
+      } else if (this.focusedControl === "input") {
+        this.dom.input.style.borderColor = "#38bdf8";
+        this.dom.input.style.boxShadow = "0 0 0 2px rgba(56, 189, 248, 0.45)";
+      } else {
+        this.dom.input.style.borderColor = "rgba(56, 189, 248, 0.4)";
+        this.dom.input.style.boxShadow = "none";
+      }
+    }
+    if (this.dom.hintEl) {
+      if (this.validationErrorActive) {
+        this.dom.hintEl.textContent = "Username cannot be empty or spaces only.";
+        this.dom.hintEl.style.color = "#f87171";
+      } else {
+        this.dom.hintEl.textContent = this.defaultHintText;
+        this.dom.hintEl.style.color = "#94a3b8";
+      }
+    }
+    return valid;
+  }
+
   private setFocusedControl(control: "input" | "done", focusDom: boolean = true): void {
     this.focusedControl = control;
     if (this.dom.input) {
-      if (control === "input") {
+      if (this.validationErrorActive) {
+        this.dom.input.style.borderColor = "#ef4444";
+        this.dom.input.style.boxShadow = "0 0 0 2px rgba(239, 68, 68, 0.45)";
+      } else if (control === "input") {
         this.dom.input.style.borderColor = "#38bdf8";
         this.dom.input.style.boxShadow = "0 0 0 2px rgba(56, 189, 248, 0.45)";
       } else {
@@ -298,8 +379,16 @@ export class OnlineUsernamePrompt {
   }
 
   private renderActiveRequest(req: OnlineUsernamePromptRequest): void {
+    const fallbackName = `Player ${Math.max(1, req.localJoinOrder)}`;
+    const reqDefault = (req.defaultUsername || "").trim();
+    const savedHandle = getSavedPlayerHandle(req.localJoinOrder);
+    const initialName =
+      reqDefault && !isReservedOrArchetypeName(reqDefault, prefabManager)
+        ? reqDefault
+        : (savedHandle || reqDefault || fallbackName);
+
     if (!this.dom.modal) {
-      const fallbackRaw = req.defaultUsername.trim() || `Player ${req.localJoinOrder}`;
+      const fallbackRaw = initialName;
       const isCustom = !isReservedOrArchetypeName(fallbackRaw, prefabManager);
       this.activeRequest = null;
       req.onSubmit(fallbackRaw, isCustom);
@@ -333,38 +422,38 @@ export class OnlineUsernamePrompt {
     if (this.dom.descEl) {
       this.dom.descEl.textContent =
         req.description ||
-        `Enter a username for this player, or press Done to use "${req.defaultUsername}":`;
+        `Enter a username for this player, or press Done to use "${initialName}":`;
     }
     this.activeOpenedAt = performance.now();
     const hasGamepad = Boolean(this.readActiveGamepad(req.targetGamepadIndex));
+    const cancelSuffix = req.allowCancel
+      ? typeof req.targetGamepadIndex === "number"
+        ? " · (B) Cancel"
+        : " · Esc Cancel"
+      : "";
+    this.defaultHintText =
+      hasGamepad || typeof req.targetGamepadIndex === "number"
+        ? `Left Stick / D-Pad: Switch field & Done · (A) / Enter: Select${cancelSuffix}`
+        : `Press Enter or Done to continue${cancelSuffix}`;
     if (this.dom.hintEl) {
-      const cancelSuffix = req.allowCancel
-        ? typeof req.targetGamepadIndex === "number"
-          ? " · (B) Cancel"
-          : " · Esc Cancel"
-        : "";
-      this.dom.hintEl.textContent =
-        hasGamepad || typeof req.targetGamepadIndex === "number"
-          ? `Left Stick / D-Pad: Switch field & Done · (A) / Enter: Select${cancelSuffix}`
-          : `Press Enter or Done to continue${cancelSuffix}`;
+      this.dom.hintEl.textContent = this.defaultHintText;
+      this.dom.hintEl.style.color = "#94a3b8";
     }
 
     this.refreshStepBadgeAndButton();
 
     if (this.dom.input) {
-      this.dom.input.value = req.defaultUsername;
-      this.dom.input.placeholder = req.defaultUsername;
+      this.dom.input.value = initialName;
+      this.dom.input.placeholder = fallbackName;
     }
+    this.updateSubmitValidationState(false);
 
     this.dom.modal.classList.remove("hidden");
-    this.setFocusedControl("input", false);
+    this.setFocusedControl("done", true);
 
-    const focusTarget = this.dom.input;
     requestAnimationFrame(() => {
-      if (this.activeRequest !== req || !focusTarget) return;
-      focusTarget.focus();
-      focusTarget.select();
-      this.setFocusedControl("input", false);
+      if (this.activeRequest !== req) return;
+      this.setFocusedControl("done", true);
     });
 
     this.startWindowKeyListener();
@@ -437,8 +526,13 @@ export class OnlineUsernamePrompt {
     const req = this.activeRequest;
     if (!req) return;
 
-    const rawInput = this.dom.input ? this.dom.input.value.trim() : "";
-    const finalRaw = rawInput.length > 0 ? rawInput : req.defaultUsername;
+    const rawInput = this.dom.input ? this.dom.input.value.trim() : (req.defaultUsername || "").trim();
+    if (rawInput.length === 0) {
+      this.updateSubmitValidationState(true);
+      this.setFocusedControl("input", true);
+      return;
+    }
+    const finalRaw = rawInput;
     const isCustom = !isReservedOrArchetypeName(finalRaw, prefabManager);
 
     this.activeRequest = null;
@@ -584,8 +678,11 @@ export class OnlineUsernamePrompt {
       if (gp) {
         if (this.dom.hintEl && typeof req.targetGamepadIndex !== "number") {
           const cancelSuffix = req.allowCancel ? " · Esc Cancel" : "";
-          this.dom.hintEl.textContent =
+          this.defaultHintText =
             `Left Stick / D-Pad: Switch field & Done · (A) / Enter: Select${cancelSuffix}`;
+          if (!this.validationErrorActive) {
+            this.dom.hintEl.textContent = this.defaultHintText;
+          }
         }
 
         const nav = this.readGamepadNavAxes(gp, this.lastGamepadNavX, this.lastGamepadNavY);

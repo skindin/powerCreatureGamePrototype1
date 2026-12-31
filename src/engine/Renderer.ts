@@ -13,7 +13,10 @@ import { BulletManager } from "./bullet/BulletManager.js";
 import { RollMovementCapability } from "../character/capabilities/RollMovementCapability.js";
 import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
 import { ThrowCapability } from "../character/capabilities/ThrowCapability.js";
-import type { TouchCharacterRingIndicator } from "../input/touch/TouchControlsRuntime.js";
+import type {
+  TouchCharacterRingIndicator,
+  TouchSwitchStageIndicator,
+} from "../input/touch/TouchControlsRuntime.js";
 import type { CanvasViewport } from "../ui/InputManager.js";
 
 export type VerticalVisualMode = "bigger" | "hover" | "both";
@@ -471,6 +474,15 @@ export class Renderer {
     if (hero?.rollTriggerGauge?.active && !hero.isDying && !(hero as any).isAwaitingCharacterSelect) {
       this.drawRollTriggerGauge(hero, vp);
     }
+    if (
+      hero &&
+      !hero.isDying &&
+      !(hero as any).isAwaitingCharacterSelect &&
+      Array.isArray((hero as any)._touchSwitchIndicators) &&
+      (hero as any)._touchSwitchIndicators.length > 0
+    ) {
+      this.drawTouchSwitchStageIndicator(hero, vp);
+    }
 
     return vp;
   }
@@ -560,6 +572,14 @@ export class Renderer {
         this.drawViewportHeader(ctx, vp, pv, ghostSnapshot);
         if (pv.character.rollTriggerGauge?.active && !pv.character.isDying && !(pv.character as any).isAwaitingCharacterSelect) {
           this.drawRollTriggerGauge(pv.character, vp);
+        }
+        if (
+          !pv.character.isDying &&
+          !(pv.character as any).isAwaitingCharacterSelect &&
+          Array.isArray((pv.character as any)._touchSwitchIndicators) &&
+          (pv.character as any)._touchSwitchIndicators.length > 0
+        ) {
+          this.drawTouchSwitchStageIndicator(pv.character, vp);
         }
       }
 
@@ -653,6 +673,14 @@ export class Renderer {
           this.drawViewportHeader(ctx, vp, pv, ghostSnapshot);
           if (pv.character.rollTriggerGauge?.active && !pv.character.isDying && !(pv.character as any).isAwaitingCharacterSelect) {
             this.drawRollTriggerGauge(pv.character, vp);
+          }
+          if (
+            !pv.character.isDying &&
+            !(pv.character as any).isAwaitingCharacterSelect &&
+            Array.isArray((pv.character as any)._touchSwitchIndicators) &&
+            (pv.character as any)._touchSwitchIndicators.length > 0
+          ) {
+            this.drawTouchSwitchStageIndicator(pv.character, vp);
           }
 
         } else if (i === 3 && playerViews.length === 3) {
@@ -3028,6 +3056,209 @@ export class Renderer {
   }
 
   /**
+   * Renders a centered vertical stage rail showing discrete notches for multi-notch
+   * touch switches (e.g. Speed Ball's accel_switch: MAX, ACCEL, OFF, BRAKE).
+   */
+  public drawTouchSwitchStageIndicator(char: Character, vp: CanvasViewport): void {
+    const indicators = (char as any)._touchSwitchIndicators as TouchSwitchStageIndicator[] | undefined;
+    if (!indicators || indicators.length === 0) return;
+
+    const ctx = this.ctx;
+    const baseHudOpacity =
+      typeof this.viewSettings.hudOpacity === "number" && Number.isFinite(this.viewSettings.hudOpacity)
+        ? Math.max(0.1, Math.min(1.0, this.viewSettings.hudOpacity))
+        : 0.7;
+
+    const cx = vp.x + vp.width / 2;
+    const cy = vp.y + vp.height / 2;
+    const minDim = Math.min(vp.width, vp.height);
+    const totalSpan = Math.max(108, Math.min(170, minDim * 0.24));
+    const barW = 12;
+    const radius = barW / 2;
+    const padY = 14;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(vp.x, vp.y, vp.width, vp.height);
+    ctx.clip();
+
+    for (let i = 0; i < indicators.length; i++) {
+      const ind = indicators[i];
+      if (!ind || ind.fadeAlpha <= 0.01) continue;
+      const offsetX = indicators.length > 1 ? (i - (indicators.length - 1) / 2) * 86 : 0;
+      const ix = cx + offsetX;
+      const x = ix - barW / 2;
+      const count = Math.max(1, ind.maxNotch - ind.minNotch);
+      const yTopSpan = cy - totalSpan / 2;
+      const yBottomSpan = cy + totalSpan / 2;
+      const yTop = yTopSpan - padY;
+      const barH = totalSpan + padY * 2;
+
+      const yAtNotch = (n: number) =>
+        yBottomSpan - ((n - ind.minNotch) / count) * totalSpan;
+
+      const activeMeta =
+        ind.notches.find((n) => n.index === ind.activeNotch) ||
+        ind.notches[0] || { index: 0, icon: "⏸", color: "#94a3b8", label: "OFF" };
+
+      const opacityScale = ind.isDragging ? 1.0 : ind.isLocked ? 0.78 : 0.9;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.05, Math.min(1, baseHudOpacity * opacityScale * ind.fadeAlpha));
+
+      // 1. Dark rounded pill housing
+      ctx.beginPath();
+      ctx.roundRect(x, yTop, barW, barH, radius);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.52)";
+      ctx.fill();
+
+      // 2. Clipped directional active fill from notch 0 (OFF) to activeNotch
+      const yZero = yAtNotch(0);
+      const yActive = yAtNotch(ind.activeNotch);
+      if (ind.activeNotch !== 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(x, yTop, barW, barH, radius);
+        ctx.clip();
+
+        if (ind.activeNotch > 0) {
+          const yOne = yAtNotch(Math.min(1, ind.activeNotch));
+          const grad1 = ctx.createLinearGradient(0, yOne, 0, yZero);
+          grad1.addColorStop(0, "#38bdf8");
+          grad1.addColorStop(1, "#0284c7");
+          ctx.fillStyle = grad1;
+          ctx.fillRect(x, yOne, barW, yZero - yOne);
+
+          if (ind.activeNotch > 1) {
+            const grad2 = ctx.createLinearGradient(0, yActive, 0, yOne);
+            grad2.addColorStop(0, "#fde047");
+            grad2.addColorStop(1, "#f59e0b");
+            ctx.fillStyle = grad2;
+            ctx.fillRect(x, yActive, barW, yOne - yActive);
+          }
+        } else {
+          const brakeCol = activeMeta.color || "#ef4444";
+          const gradNeg = ctx.createLinearGradient(0, yZero, 0, yActive);
+          gradNeg.addColorStop(0, brakeCol);
+          gradNeg.addColorStop(1, "#991b1b");
+          ctx.fillStyle = gradNeg;
+          ctx.fillRect(x, yZero, barW, yActive - yZero);
+        }
+        ctx.restore();
+      }
+
+      // Stroke pill border tinted by active stage color
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x, yTop, barW, barH, radius);
+      ctx.strokeStyle = activeMeta.color;
+      ctx.lineWidth = ind.isDragging ? 1.8 : 1.4;
+      if (ind.activeNotch !== 0) {
+        ctx.shadowColor = activeMeta.color;
+        ctx.shadowBlur = ind.isDragging ? 10 : 6;
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // 3. Subtle horizontal baseline tick at notch 0 (OFF)
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(ix - barW / 2 - 6, yZero);
+      ctx.lineTo(ix + barW / 2 + 6, yZero);
+      ctx.strokeStyle = "rgba(226, 232, 240, 0.5)";
+      ctx.lineWidth = 1.5;
+      ctx.lineCap = "round";
+      ctx.stroke();
+      ctx.restore();
+
+      // 4. Discrete notch dots, mini inactive icons on left, glowing active badge + right label pill
+      for (const n of ind.notches) {
+        const ny = yAtNotch(n.index);
+        if (n.index === ind.activeNotch) continue;
+
+        ctx.beginPath();
+        ctx.arc(ix, ny, 4, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.fill();
+        ctx.strokeStyle = n.color;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        ctx.save();
+        ctx.globalAlpha *= ind.isDragging ? 0.72 : 0.42;
+        ctx.font = "11px sans-serif";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillText(n.icon, ix - barW / 2 - 10, ny + 0.5);
+        ctx.restore();
+      }
+
+      // Active glowing badge
+      const badgeR = 13.5;
+      ctx.save();
+      ctx.shadowColor = activeMeta.color;
+      ctx.shadowBlur = ind.isDragging ? 14 : 9;
+      ctx.beginPath();
+      ctx.arc(ix, yActive, badgeR, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+      ctx.fill();
+      ctx.strokeStyle = activeMeta.color;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.restore();
+
+      if (ind.isDragging) {
+        ctx.beginPath();
+        ctx.arc(ix, yActive, badgeR + 2.6, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+      } else if (ind.isLocked) {
+        ctx.beginPath();
+        ctx.arc(ix, yActive, badgeR + 3.2, 0, Math.PI * 2);
+        ctx.strokeStyle = activeMeta.color;
+        ctx.globalAlpha *= 0.65;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.globalAlpha /= 0.65;
+      }
+
+      ctx.font = "14px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText(activeMeta.icon, ix, yActive + 0.5);
+
+      // Right-side compact stage pill next to active notch
+      const labelText = ind.isLocked ? `${activeMeta.label} 🔒` : activeMeta.label;
+      ctx.font = "700 10px sans-serif";
+      const textW = ctx.measureText(labelText).width;
+      const pillPadX = 6;
+      const pillW = textW + pillPadX * 2;
+      const pillH = 18;
+      const pillX = ix + badgeR + 7;
+      const pillY = yActive - pillH / 2;
+
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 5);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+      ctx.fill();
+      ctx.strokeStyle = activeMeta.color;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = activeMeta.index === 0 ? "#e2e8f0" : activeMeta.color;
+      ctx.fillText(labelText, pillX + pillPadX, yActive + 0.5);
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  /**
    * Renders a burst of Telepath's psychokinetic powers erupting from the character
    * in the opposite direction of their self-throw dash (local & remote).
    */
@@ -3348,22 +3579,31 @@ export class Renderer {
         ctx.stroke();
       }
 
+      const mainLineWidth = isOuterOverlap
+        ? (highlightOuter ? 3.5 : 2.6)
+        : (highlightOuter ? (activeEdgeRing ? 3.5 : 3) : 2);
+      const mainAlpha = isOuterOverlap
+        ? (highlightOuter ? 0.78 : 0.58)
+        : (highlightOuter ? 0.65 : 0.38);
+      if (highlightOuter) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, startAng, endAng);
+        if (isOuterOverlap) {
+          ctx.setLineDash([8, 8]);
+        }
+        ctx.strokeStyle = edgeAccent;
+        ctx.lineWidth = mainLineWidth + 5;
+        ctx.globalAlpha = mainAlpha * 0.28;
+        ctx.stroke();
+      }
       ctx.beginPath();
       ctx.arc(cx, cy, R, startAng, endAng);
       if (isOuterOverlap) {
         ctx.setLineDash([8, 8]);
       }
       ctx.strokeStyle = highlightOuter ? edgeAccent : baseAccent;
-      ctx.lineWidth = isOuterOverlap
-        ? (highlightOuter ? 3.5 : 2.6)
-        : (highlightOuter ? (activeEdgeRing ? 3.5 : 3) : 2);
-      ctx.globalAlpha = isOuterOverlap
-        ? (highlightOuter ? 0.78 : 0.58)
-        : (highlightOuter ? 0.65 : 0.38);
-      if (highlightOuter) {
-        ctx.shadowBlur = 6;
-        ctx.shadowColor = edgeAccent;
-      }
+      ctx.lineWidth = mainLineWidth;
+      ctx.globalAlpha = mainAlpha;
       ctx.stroke();
       ctx.restore();
 
@@ -3396,20 +3636,23 @@ export class Renderer {
         ? "#ef4444"
         : (ind.isEdgeActive ? edgeAccent : (ind.cursorColor || baseAccent));
       // Action emoji cursor badge
+      if (ind.isEdgeActive) {
+        ctx.beginPath();
+        ctx.arc(dotX, dotY, 13.5, 0, Math.PI * 2);
+        ctx.strokeStyle = edgeAccent;
+        ctx.lineWidth = 5;
+        ctx.globalAlpha = 0.28;
+        ctx.stroke();
+      }
       ctx.beginPath();
       ctx.arc(dotX, dotY, 12.5, 0, Math.PI * 2);
       ctx.fillStyle = ind.inCancelZone ? "rgba(127, 29, 29, 0.85)" : "rgba(15, 23, 42, 0.78)";
       ctx.strokeStyle = badgeColor;
       ctx.lineWidth = 2;
       ctx.globalAlpha = ind.isEdgeActive || ind.inCancelZone ? 0.88 : 0.78;
-      if (ind.isEdgeActive) {
-        ctx.shadowBlur = 6;
-        ctx.shadowColor = edgeAccent;
-      }
       ctx.fill();
       ctx.stroke();
 
-      ctx.shadowBlur = 0;
       ctx.font = "13px 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
