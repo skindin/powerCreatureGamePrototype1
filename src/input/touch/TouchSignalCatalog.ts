@@ -493,7 +493,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         snapBackOnRelease: true,
         centerDeadzone: 0.28,
         tapMaxMs: 220,
-        holdMinMs: 0,
+        holdMinMs: 220,
         enableDragCancel: true,
         showCharacterRing: true,
         rings: [
@@ -534,7 +534,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         snapBackOnRelease: true,
         centerDeadzone: 0.25,
         tapMaxMs: 220,
-        holdMinMs: 0,
+        holdMinMs: 180,
         enableDragCancel: true,
         showCharacterRing: true,
         rings: [

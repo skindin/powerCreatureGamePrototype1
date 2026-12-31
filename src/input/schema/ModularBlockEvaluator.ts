@@ -7570,7 +7570,17 @@ export class ModularBlockEvaluator {
             b.drop.code.split(":")[1] === b.swap.code.split(":")[1] &&
             execCtx.touchStates.isDown(b.drop.code)
           );
-          if (!isDrop && !dropRingReleasedSameWidget && !swapDeferredToConsume && !slotConflictsWithActiveLaser(b.swap) && !slotConflictsWithActiveVomit(b.swap) && isSlotActive(b.swap, "down", true, b.id, "pickup.swap")) {
+          const isTouchHoldSwapSeeking = Boolean(
+            execCtx.touchStates &&
+            b.swap?.code &&
+            b.swap.code.startsWith("Touch:") &&
+            b.swap.code.endsWith(":tapOrHoldOrDragRelease") &&
+            isSlotStageSatisfied(b.swap) &&
+            !isSlotStageLocked(b.swap) &&
+            !tokens.isConsumed(b.swap.code) &&
+            tokens.isDown(b.swap.code)
+          );
+          if (!isDrop && !dropRingReleasedSameWidget && !swapDeferredToConsume && !slotConflictsWithActiveLaser(b.swap) && !slotConflictsWithActiveVomit(b.swap) && (isSlotActive(b.swap, "down", true, b.id, "pickup.swap") || isTouchHoldSwapSeeking)) {
             if (b.swapRequiresHolding && !execCtx.isHoldingItem && !char.telekineticTarget) {
               // Denied: user configured swap to require holding an item
             } else if (execCtx.isHoldingItem || char.telekineticTarget) {

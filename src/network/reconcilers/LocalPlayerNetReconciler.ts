@@ -519,13 +519,38 @@ export class LocalPlayerNetReconciler {
         }
       }
     }
+    const hasGrowthMaxStamina = Boolean(
+      localChar.energyGrowthModule?.enabled &&
+      localChar.energyGrowthModule.scaledProperties.some(
+        (r) => r.enabled && (r.propertyKey || r.key) === "stamina.maxStamina"
+      )
+    );
+    const prevMaxStamina = localChar.energyPool
+      ? Math.max(1, localChar.energyPool.getMaxStamina(localChar.properties))
+      : 5000;
+    const serverMaxStamina =
+      c.maxStaminaSeconds !== undefined && c.maxStaminaSeconds > 0
+        ? Math.max(1, c.maxStaminaSeconds)
+        : prevMaxStamina;
+
     if (localChar.energyPool && c.maxStaminaSeconds !== undefined && c.maxStaminaSeconds > 0) {
-      const localMaxS = localChar.energyPool.getMaxStamina(localChar.properties);
-      if (Math.abs(c.maxStaminaSeconds - localMaxS) > 1.0) {
-        localChar.energyPool.maxStaminaProp.set(c.maxStaminaSeconds, localChar.properties);
-        if (localChar.energyGrowthModule?.enabled) {
-          localChar.energyGrowthModule.lastAppliedValues["stamina.maxStamina"] = c.maxStaminaSeconds;
+      if (hasGrowthMaxStamina && localChar.energyGrowthModule) {
+        const keepLocalMaxStamina =
+          isRecentlyEating ||
+          isRecentlyDepositing ||
+          Math.abs(serverMaxStamina - prevMaxStamina) <= Math.max(25.0, prevMaxStamina * 0.12);
+        if (!keepLocalMaxStamina && Math.abs(serverMaxStamina - prevMaxStamina) > 1.0) {
+          const ratioS = Math.max(
+            0,
+            Math.min(1, localChar.energyPool.getCurrentStamina(localChar.properties) / prevMaxStamina)
+          );
+          localChar.energyPool.maxStaminaProp.set(serverMaxStamina, localChar.properties);
+          localChar.energyPool.currentStaminaProp.set(serverMaxStamina * ratioS, localChar.properties);
         }
+        localChar.energyGrowthModule.lastAppliedValues["stamina.maxStamina"] =
+          localChar.energyPool.getMaxStamina(localChar.properties);
+      } else if (Math.abs(serverMaxStamina - prevMaxStamina) > 1.0) {
+        localChar.energyPool.maxStaminaProp.set(serverMaxStamina, localChar.properties);
       }
     }
     if (localChar.energyPool && c.recoveryThresholdRatio !== undefined) {
@@ -549,12 +574,16 @@ export class LocalPlayerNetReconciler {
     if (mainBus && c.currentStaminaSeconds !== undefined) {
       const curStam = curStamForExhaust;
       const maxS = maxSForExhaust;
+      const effectiveServerStamina =
+        hasGrowthMaxStamina && serverMaxStamina > 0
+          ? Math.max(0, Math.min(maxS, (c.currentStaminaSeconds / serverMaxStamina) * maxS))
+          : c.currentStaminaSeconds;
       if (c.currentStaminaSeconds <= 0.01) {
         mainBus.currentStaminaProp.set(0, localChar.properties);
       } else if (c.isExhausted) {
         const regenW = Math.max(0, mainBus.getStaminaRegenRate(localChar.properties));
         const recoverCap = Math.max(0, maxS * mainBus.recoveryThresholdRatio - 0.5);
-        const projected = Math.min(recoverCap, c.currentStaminaSeconds + regenW * lagSec);
+        const projected = Math.min(recoverCap, effectiveServerStamina + regenW * lagSec);
         if (Math.abs(projected - curStam) > 250) {
           mainBus.currentStaminaProp.set(projected, localChar.properties);
         } else {
@@ -562,14 +591,14 @@ export class LocalPlayerNetReconciler {
         }
       } else if (
         (isRecentlyExhaustedLocally || isRecentlyBurstLocally || isLocallyExhaustedBelowThreshold) &&
-        c.currentStaminaSeconds > curStam
+        effectiveServerStamina > curStam
       ) {
         // Ignore trailing pre-burst/pre-exhaustion server stamina snapshots while recovering from local exhaustion
       } else {
         const staminaDeadzone = Math.max(150.0, activeDrainWatts * Math.max(0.2, rttSec));
-        const stamErr = c.currentStaminaSeconds - curStam;
+        const stamErr = effectiveServerStamina - curStam;
         if (Math.abs(stamErr) > Math.max(1200.0, staminaDeadzone * 2.5)) {
-          mainBus.currentStaminaProp.set(Math.max(0, Math.min(maxS, c.currentStaminaSeconds)), localChar.properties);
+          mainBus.currentStaminaProp.set(Math.max(0, Math.min(maxS, effectiveServerStamina)), localChar.properties);
         } else if (Math.abs(stamErr) > staminaDeadzone) {
           mainBus.currentStaminaProp.set(Math.max(0, Math.min(maxS, curStam + stamErr * 0.2)), localChar.properties);
         }
