@@ -394,7 +394,17 @@ function autoTunnelPlugin(): Plugin {
       }
 
       if (server.httpServer) {
-        const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+        const wss = new WebSocketServer({
+          noServer: true,
+          perMessageDeflate: {
+            zlibDeflateOptions: { chunkSize: 1024, memLevel: 7, level: 1 },
+            zlibInflateOptions: { chunkSize: 4 * 1024 },
+            clientNoContextTakeover: true,
+            serverNoContextTakeover: false,
+            concurrencyLimit: 10,
+            threshold: 256,
+          },
+        });
 
         server.httpServer.on('upgrade', (req: IncomingMessage, socket, head) => {
           try {

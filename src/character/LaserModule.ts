@@ -4,13 +4,14 @@ import type { Character } from "./Character.js";
 import type { Arena, Wall } from "../engine/Arena.js";
 import type { GameObject } from "../engine/GameObject.js";
 import { ElevationRaycaster } from "../engine/physics/ElevationRaycaster.js";
-import { getCanonicalEntityId } from "../engine/KillAttribution.js";
+import { getCanonicalEntityId, recordHostileImpulse } from "../engine/KillAttribution.js";
 
 export interface LaserModuleOptions {
   damageRate?: number;
   maxDamageRate?: number;
   thickness?: number;
   maxPower?: number;
+  kickbackMultiplier?: number;
   energyBusId?: string;
   consumesEnergy?: boolean;
   allowPartialPower?: boolean;
@@ -22,6 +23,13 @@ export interface LaserHitResult {
   hitWall: Wall | null;
   hitEntities: GameObject[];
   isBlockedByWall: boolean;
+}
+
+export interface LaserRecoilHit {
+  entity: GameObject;
+  enterDist: number;
+  along: number;
+  absorbedFraction: number;
 }
 
 /**
@@ -45,8 +53,13 @@ export class LaserModule {
   public maxDamageRateProp: DynamicProperty;
   /** Width/thickness of the laser beam in world units (dev tool property, effects hit detection) */
   public thicknessProp: DynamicProperty;
+  /** Base kickback force coefficient in Newtons per Watt of power spent (0.02 N/W = 20 N per 1000 W). */
+  public static readonly KICKBACK_FORCE_PER_WATT: number = 0.02;
+
   /** Maximum power rating (Watts) demanded when operating at max damage rate */
   public maxPowerProp: DynamicProperty;
+  /** Recoil kickback multiplier scaling force proportional to laser energy cost */
+  public kickbackMultiplierProp: DynamicProperty;
 
   /** Whether firing the laser consumes energy from EnergyPool */
   public consumesEnergy: boolean = true;
@@ -60,6 +73,7 @@ export class LaserModule {
   public throttle: number = 1.0;
   public actualPowerWatts: number = 0;
   public actualDamageRate: number = 0;
+  public lastKickbackForce: number = 0;
   public currentEndpoint: { x: number; y: number; z: number } | null = null;
   public startPoint: { x: number; y: number; z: number } | null = null;
   public hitWall: Wall | null = null;
@@ -74,11 +88,13 @@ export class LaserModule {
     const baseMaxDamage = options?.maxDamageRate ?? 50.0;
     const baseThickness = options?.thickness ?? 0.35;
     const baseMaxPower = options?.maxPower ?? 2000.0;
+    const baseKickbackMultiplier = options?.kickbackMultiplier ?? 1.0;
 
     this.damageRateProp = new DynamicProperty(baseDamage);
     this.maxDamageRateProp = new DynamicProperty(baseMaxDamage);
     this.thicknessProp = new DynamicProperty(baseThickness);
     this.maxPowerProp = new DynamicProperty(baseMaxPower);
+    this.kickbackMultiplierProp = new DynamicProperty(baseKickbackMultiplier);
   }
 
   public get damageRate(): number {
@@ -95,6 +111,10 @@ export class LaserModule {
 
   public get maxPower(): number {
     return this.maxPowerProp.literalValue;
+  }
+
+  public get kickbackMultiplier(): number {
+    return this.kickbackMultiplierProp.literalValue;
   }
 
   public getDamageRate(registry?: ObjectPropertiesRegistry): number {
@@ -134,6 +154,14 @@ export class LaserModule {
 
   public setMaxPower(val: number, registry?: ObjectPropertiesRegistry): void {
     this.maxPowerProp.set(Math.max(1, val), registry);
+  }
+
+  public getKickbackMultiplier(registry?: ObjectPropertiesRegistry): number {
+    return Math.max(0, this.kickbackMultiplierProp.get(registry));
+  }
+
+  public setKickbackMultiplier(val: number, registry?: ObjectPropertiesRegistry): void {
+    this.kickbackMultiplierProp.set(Math.max(0, val), registry);
   }
 
   /**
@@ -266,6 +294,112 @@ export class LaserModule {
   }
 
   /**
+   * Computes front-to-back beam cross-section occlusion so closer entities subtract
+   * their blocked portion of the laser's width from entities behind them.
+   * Returned fractions sum to at most 1.0 (exact Newton's 3rd law recoil conservation).
+   */
+  public static computeBeamRecoilHits(
+    start: { x: number; y: number; z: number },
+    beamDirX: number,
+    beamDirY: number,
+    thickness: number,
+    hitEntities: GameObject[]
+  ): LaserRecoilHit[] {
+    const safeThickness = Math.max(0.05, thickness);
+    const halfW = safeThickness * 0.5;
+    const perpX = -beamDirY;
+    const perpY = beamDirX;
+
+    const spans: Array<{
+      entity: GameObject;
+      enterDist: number;
+      along: number;
+      lo: number;
+      hi: number;
+    }> = [];
+
+    for (const ent of hitEntities) {
+      if (!ent.hasCollider || ent.isHeld || (ent as any).isDying) continue;
+
+      const entRadius = ent.colliderRadius > 0 ? ent.colliderRadius : (ent.colliderModule?.radius ?? 0.35);
+      const pDx = ent.position.x - start.x;
+      const pDy = ent.position.y - start.y;
+      const pDz = (ent.position.z ?? 0) - start.z;
+
+      const along = pDx * beamDirX + pDy * beamDirY;
+      const clampedDz = Math.max(-halfW, Math.min(halfW, pDz));
+      const deltaZ = pDz - clampedDz;
+      const rHSq = entRadius * entRadius - deltaZ * deltaZ;
+      if (rHSq <= 1e-8) continue;
+
+      const rH = Math.sqrt(rHSq);
+      if (along + rH <= 1e-4) continue;
+
+      const perp = pDx * perpX + pDy * perpY;
+      const lo = perp - rH;
+      const hi = perp + rH;
+      if (hi <= -halfW || lo >= halfW) continue;
+
+      spans.push({
+        entity: ent,
+        enterDist: along - rH,
+        along,
+        lo,
+        hi,
+      });
+    }
+
+    spans.sort((a, b) => {
+      if (Math.abs(a.enterDist - b.enterDist) > 1e-6) return a.enterDist - b.enterDist;
+      if (Math.abs(a.along - b.along) > 1e-6) return a.along - b.along;
+      return (a.entity.id || "").localeCompare(b.entity.id || "");
+    });
+
+    let remainingIntervals: Array<[number, number]> = [[-halfW, halfW]];
+    const results: LaserRecoilHit[] = [];
+
+    for (const span of spans) {
+      if (remainingIntervals.length === 0) break;
+
+      let capturedWidth = 0;
+      const nextIntervals: Array<[number, number]> = [];
+
+      for (const [intLo, intHi] of remainingIntervals) {
+        if (span.hi <= intLo || span.lo >= intHi) {
+          nextIntervals.push([intLo, intHi]);
+          continue;
+        }
+
+        const ovLo = Math.max(intLo, span.lo);
+        const ovHi = Math.min(intHi, span.hi);
+        if (ovHi > ovLo) {
+          capturedWidth += ovHi - ovLo;
+        }
+
+        if (ovLo - intLo > 1e-6) {
+          nextIntervals.push([intLo, ovLo]);
+        }
+        if (intHi - ovHi > 1e-6) {
+          nextIntervals.push([ovHi, intHi]);
+        }
+      }
+
+      remainingIntervals = nextIntervals;
+      const absorbedFraction = Math.max(0, Math.min(1, capturedWidth / safeThickness));
+      if (absorbedFraction > 1e-6) {
+        results.push({
+          entity: span.entity,
+          enterDist: span.enterDist,
+          along: span.along,
+          absorbedFraction,
+        });
+      }
+    }
+
+    return results;
+  }
+
+  /**
    * Per-frame update for LaserModule.
    * @param powerFraction Degree of trigger pull (0.0 to 1.0) scaling laser wattage and damage rate
    */
@@ -286,6 +420,7 @@ export class LaserModule {
       this.throttle = 1.0;
       this.actualPowerWatts = 0;
       this.actualDamageRate = 0;
+      this.lastKickbackForce = 0;
       this.currentEndpoint = null;
       this.startPoint = null;
       this.hitWall = null;
@@ -306,6 +441,7 @@ export class LaserModule {
       this.throttle = 1.0;
       this.actualPowerWatts = 0;
       this.actualDamageRate = 0;
+      this.lastKickbackForce = 0;
       this.currentEndpoint = null;
       this.startPoint = null;
       this.hitWall = null;
@@ -383,6 +519,7 @@ export class LaserModule {
             });
           }
           this.actualDamageRate = 0;
+          this.lastKickbackForce = 0;
           this.isFiring = false;
           character.isLaserFiring = false;
           this.hitEntities = [];
@@ -397,13 +534,69 @@ export class LaserModule {
       const effectiveDamageRate = this.getDamageRate(registry) * throttle * powerRatio;
       this.actualDamageRate = effectiveDamageRate;
 
+      // Apply continuous kickback force opposite the beam direction, proportional to energy spent
+      const segDx = this.currentEndpoint.x - this.startPoint.x;
+      const segDy = this.currentEndpoint.y - this.startPoint.y;
+      const segLen = Math.hypot(segDx, segDy);
+      let beamDirX = Math.cos(character.facingAngle ?? 0);
+      let beamDirY = Math.sin(character.facingAngle ?? 0);
+      if (segLen > 1e-6) {
+        beamDirX = segDx / segLen;
+        beamDirY = segDy / segLen;
+      }
+
+      const kickbackMult = this.getKickbackMultiplier(registry);
+      const kickbackForce = grantedWatts * LaserModule.KICKBACK_FORCE_PER_WATT * kickbackMult;
+      this.lastKickbackForce = kickbackForce;
+
+      if (
+        kickbackForce > 0.0001 &&
+        !character.isImmovable &&
+        !character.isHeld &&
+        character.hasRigidbody &&
+        character.hasMass
+      ) {
+        const charMass = Math.max(0.2, character.mass);
+        const dv = (kickbackForce * dt) / charMass;
+        character.velocity.x -= beamDirX * dv;
+        character.velocity.y -= beamDirY * dv;
+        if (typeof (character as any).wakeUp === "function") {
+          (character as any).wakeUp();
+        }
+      }
+
       // 2. Query intersecting entities along the beam up to the endpoint
       const list = candidateEntities ?? arena.entities ?? [];
       this.hitEntities = this.findIntersectingEntities(this.startPoint, this.currentEndpoint, thickness, list, character);
 
+      const shooterId = getCanonicalEntityId(character);
+
+      // 2b. Apply forward recoil to hit entities, front-to-back with beam width subtraction
+      if (kickbackForce > 0.0001 && this.hitEntities.length > 0) {
+        const recoilHits = LaserModule.computeBeamRecoilHits(
+          this.startPoint,
+          beamDirX,
+          beamDirY,
+          thickness,
+          this.hitEntities
+        );
+        for (const hit of recoilHits) {
+          const ent = hit.entity;
+          if (ent.isImmovable || ent.isHeld || !ent.hasRigidbody || !ent.hasMass) continue;
+          const targetForce = kickbackForce * hit.absorbedFraction;
+          const targetMass = Math.max(0.2, ent.mass);
+          const targetDv = (targetForce * dt) / targetMass;
+          ent.velocity.x += beamDirX * targetDv;
+          ent.velocity.y += beamDirY * targetDv;
+          if (typeof (ent as any).wakeUp === "function") {
+            (ent as any).wakeUp();
+          }
+          recordHostileImpulse(ent, shooterId);
+        }
+      }
+
       // 3. Apply continuous damage to pierced entities
       const damageTick = effectiveDamageRate * dt;
-      const shooterId = getCanonicalEntityId(character);
       for (const ent of this.hitEntities) {
         if (ent.isCharacter) {
           const targetChar = ent as Character;
@@ -424,6 +617,7 @@ export class LaserModule {
       this.throttle = 1.0;
       this.actualPowerWatts = 0;
       this.actualDamageRate = 0;
+      this.lastKickbackForce = 0;
       this.hitEntities = [];
     }
   }

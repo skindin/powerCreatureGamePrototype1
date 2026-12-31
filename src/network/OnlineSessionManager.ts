@@ -17,6 +17,7 @@ import { PLAYER_COLORS } from "../engine/PlayerManager.js";
 import { prefabManager } from "../engine/prefab/PrefabManager.js";
 import { sceneSpawnerManager } from "../engine/spawner/SceneSpawnerManager.js";
 import type { OnlineUsernamePrompt, OnlineUsernamePromptRequest } from "../ui/OnlineUsernamePrompt.js";
+import { SnapshotDeltaDecoder } from "./SnapshotDeltaCodec.js";
 
 export interface OnlineSessionDOMElements {
   badgeStatus: HTMLElement | null;
@@ -78,6 +79,7 @@ export class OnlineSessionManager {
   private autoReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private autoReconnectAttempts: number = 0;
   private wasConnectedBeforePageHide: boolean = false;
+  private snapshotDeltaDecoder = new SnapshotDeltaDecoder();
 
   private clearCoalescedSnapshot(): void {
     this.pendingCoalescedSnapshot = null;
@@ -271,6 +273,7 @@ export class OnlineSessionManager {
   public connect(): void {
     this.clearCoalescedSnapshot();
     this.clearAutoReconnect();
+    this.snapshotDeltaDecoder.reset();
     this.resetUsernamePromptSessionState();
     this.spawnAlignedPlayerIds.clear();
     this.processedBulletIds.clear();
@@ -394,6 +397,7 @@ export class OnlineSessionManager {
   public disconnect(): void {
     this.clearCoalescedSnapshot();
     this.clearAutoReconnect();
+    this.snapshotDeltaDecoder.reset();
     this.autoReconnectAttempts = 0;
     this.resetUsernamePromptSessionState();
     this.spawnAlignedPlayerIds.clear();
@@ -721,6 +725,7 @@ export class OnlineSessionManager {
     this.client.onKicked = () => {
       this.clearCoalescedSnapshot();
       this.clearAutoReconnect();
+      this.snapshotDeltaDecoder.reset();
       this.autoReconnectAttempts = 0;
       this.resetUsernamePromptSessionState();
       this.spawnAlignedPlayerIds.clear();
@@ -775,6 +780,7 @@ export class OnlineSessionManager {
     this.client.onMapChanged = (info) => {
       if (this.gameLoop && this.gameLoop.activeMode === "online") {
         this.clearCoalescedSnapshot();
+        this.snapshotDeltaDecoder.reset();
         this.lastAppliedSnapshotSeq = 0;
         this.processedBulletIds.clear();
         this.processedGrappleEventIds.clear();
@@ -857,6 +863,8 @@ export class OnlineSessionManager {
     };
 
     this.client.onSnapshotReceived = (snapshot: GhostSnapshot) => {
+      const decoded = this.snapshotDeltaDecoder.decodeInPlace(snapshot);
+      if (!decoded) return;
       if (this.gameLoop && this.gameLoop.activeMode === "online") {
         this.handleSnapshotReceived(snapshot);
       }

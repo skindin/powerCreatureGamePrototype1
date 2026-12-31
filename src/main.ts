@@ -15,6 +15,8 @@ import { OnlineHudController } from "./network/OnlineHudController.js";
 import type { LeaderboardEntry } from "./network/RelayClient.js";
 import { OnlineUsernamePrompt } from "./ui/OnlineUsernamePrompt.js";
 import { DeployNotifier } from "./ui/DeployNotifier.js";
+import { PwaInstallPrompt } from "./ui/PwaInstallPrompt.js";
+import { OfflineModeController } from "./ui/OfflineModeController.js";
 import { EnergyHud } from "./ui/EnergyHud.js";
 import { TouchControlsOverlay } from "./ui/touch/TouchControlsOverlay.js";
 import QRCode from "qrcode";
@@ -69,6 +71,13 @@ if ((import.meta as any).hot) {
 }
 
 async function bootstrap(): Promise<void> {
+  // Instantiate immediately so early beforeinstallprompt events are never missed
+  new PwaInstallPrompt();
+
+  // Start connectivity probe in parallel with initialization (0ms added online latency)
+  const offlineModeController = new OfflineModeController();
+  const initialOnlinePromise = offlineModeController.checkInitialConnectivity();
+
   const canvas = document.getElementById("game-canvas") as HTMLCanvasElement;
   const devContainer = document.getElementById("dev-sidebar") as HTMLElement;
 
@@ -85,12 +94,21 @@ async function bootstrap(): Promise<void> {
 
   // Fetch freshest world configuration from disk via local dev API if available
   let worldConfig: any = initialWorldConfig;
-  try {
-    const resp = await fetch("/api/dev/world-config", { cache: "no-store" });
-    if (resp.ok) {
-      worldConfig = await resp.json();
+  if (navigator.onLine !== false) {
+    const cfgController = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const cfgTimer = cfgController ? window.setTimeout(() => cfgController.abort(), 1500) : null;
+    try {
+      const resp = await fetch("/api/dev/world-config", {
+        cache: "no-store",
+        signal: cfgController?.signal,
+      });
+      if (resp.ok) {
+        worldConfig = await resp.json();
+      }
+    } catch { } finally {
+      if (cfgTimer !== null) window.clearTimeout(cfgTimer);
     }
-  } catch { }
+  }
   loadGlobalGamepadStickLerpFromWorldConfig(worldConfig);
 
   // 1. Initialize Arena from cached local map (defaults to Quarry / worldConfig)
@@ -626,14 +644,21 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  // Register PWA Service Worker for offline play on explicit tunnel, unregister on cloud/dev for live updates
+  // Register PWA Service Worker on public tunnels and production hosts; unregister on local dev for live updates
   if ("serviceWorker" in navigator) {
-    if (window.location.hostname.includes("loca.lt")) {
+    const isLocalHost =
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1" ||
+      window.location.hostname === "[::1]";
+    const shouldRegisterSw =
+      window.location.hostname.includes("loca.lt") ||
+      (!(import.meta as any).env?.DEV && !isLocalHost);
+    if (shouldRegisterSw) {
       navigator.serviceWorker.register("/sw.js").catch((err) => {
         console.warn("PWA ServiceWorker registration notice:", err);
       });
     } else {
-      // On dev / cloud run preview / localhost: unregister service workers so changes and styles are always 100% live
+      // On dev / localhost: unregister service workers so changes and styles are always 100% live
       navigator.serviceWorker.getRegistrations().then((registrations) => {
         for (const registration of registrations) {
           registration.unregister();
@@ -1508,6 +1533,14 @@ async function bootstrap(): Promise<void> {
   };
 
   const setGameMode = (mode: GameModeType) => {
+    if (mode !== "local" && offlineModeController.isMultiplayerLocked()) {
+      offlineModeController.notifyBlockedMultiplayerAttempt();
+      if (activeGameMode !== "local") {
+        mode = "local";
+      } else {
+        return;
+      }
+    }
     activeGameMode = mode;
     currentAppUrl = syncBrowserUrlGameMode(mode);
     if (gameLoop) {
@@ -1775,6 +1808,12 @@ async function bootstrap(): Promise<void> {
     const canRespawn = Boolean(
       targetChar && !targetChar.isDying && !(targetChar as any).isAwaitingRespawn
     );
+    const canSwitchToOnline = !offlineModeController.isMultiplayerLocked();
+    const switchToOnlineBlockedReason = canSwitchToOnline
+      ? undefined
+      : offlineModeController.isPendingUpdateRefresh()
+        ? "Back online — refresh to update and enable Online Mode"
+        : "Offline — connect to the internet to play Online Mode";
 
     return {
       currentMode: activeGameMode,
@@ -1785,6 +1824,8 @@ async function bootstrap(): Promise<void> {
       removePlayersBlockedReason,
       canRemoveSelf: Boolean(selfPlayerId && gameLoop.playerManager.players.has(selfPlayerId)),
       canRespawn,
+      canSwitchToOnline,
+      switchToOnlineBlockedReason,
     };
   };
 
@@ -1842,6 +1883,8 @@ async function bootstrap(): Promise<void> {
       canChangeMap: perms.canChangeMap,
       changeMapBlockedReason: perms.changeMapBlockedReason,
       currentMapTitle: perms.currentMapTitle,
+      canSwitchToOnline: perms.canSwitchToOnline,
+      switchToOnlineBlockedReason: perms.switchToOnlineBlockedReason,
       selfPlayerId,
       playerLabel,
       onSwitchMode: (targetMode) => {
@@ -1924,6 +1967,8 @@ async function bootstrap(): Promise<void> {
       canChangeMap: perms.canChangeMap,
       changeMapBlockedReason: perms.changeMapBlockedReason,
       currentMapTitle: perms.currentMapTitle,
+      canSwitchToOnline: perms.canSwitchToOnline,
+      switchToOnlineBlockedReason: perms.switchToOnlineBlockedReason,
       selfPlayerId,
       playerLabel,
       onSwitchMode: (targetMode) => {
@@ -3224,6 +3269,8 @@ async function bootstrap(): Promise<void> {
       canChangeMap: perms.canChangeMap,
       changeMapBlockedReason: perms.changeMapBlockedReason,
       currentMapTitle: perms.currentMapTitle,
+      canSwitchToOnline: perms.canSwitchToOnline,
+      switchToOnlineBlockedReason: perms.switchToOnlineBlockedReason,
       selfPlayerId,
       playerLabel,
       onSwitchMode: (targetMode) => {
@@ -3367,10 +3414,20 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  if (bootGameMode !== "local") {
+  offlineModeController.setCallbacks({
+    getActiveMode: () => activeGameMode,
+    forceLocalMode: () => setGameMode("local"),
+  });
+
+  const isInitiallyOnline = await initialOnlinePromise;
+  if (bootGameMode !== "local" && isInitiallyOnline) {
     setGameMode(bootGameMode);
   } else {
-    refreshLocalLeaderboard();
+    if (bootGameMode !== "local" && !isInitiallyOnline) {
+      setGameMode("local");
+    } else {
+      refreshLocalLeaderboard();
+    }
   }
   gameLoop.start();
 

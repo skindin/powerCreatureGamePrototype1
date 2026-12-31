@@ -40,6 +40,8 @@ export interface QuickMenuLivePermissions {
   removePlayersBlockedReason?: string;
   canRemoveSelf: boolean;
   canRespawn: boolean;
+  canSwitchToOnline?: boolean;
+  switchToOnlineBlockedReason?: string;
 }
 
 export interface ControllerQuickMenuOptions {
@@ -59,6 +61,8 @@ export interface ControllerQuickMenuOptions {
   canChangeMap: boolean;
   changeMapBlockedReason?: string;
   currentMapTitle: string;
+  canSwitchToOnline?: boolean;
+  switchToOnlineBlockedReason?: string;
   selfPlayerId?: string | null;
   playerLabel?: string;
   onSwitchMode: (targetMode: "local" | "online") => void;
@@ -264,6 +268,8 @@ export class ControllerQuickMenu {
     menu.options.removePlayersBlockedReason = live.removePlayersBlockedReason;
     menu.options.canRemoveSelf = live.canRemoveSelf;
     menu.options.canRespawn = live.canRespawn;
+    menu.options.canSwitchToOnline = live.canSwitchToOnline;
+    menu.options.switchToOnlineBlockedReason = live.switchToOnlineBlockedReason;
   }
 
   private readGamepadForMenu(menu: ActiveQuickMenu): Gamepad | null {
@@ -450,6 +456,7 @@ export class ControllerQuickMenu {
 
     const isOnline = opts.currentMode === "online";
     const targetMode: "local" | "online" = isOnline ? "local" : "online";
+    const onlineBlocked = targetMode === "online" && opts.canSwitchToOnline === false;
     const localPlayerCount = opts.getLocalPlayers().length;
     const removePlayersSubtitle = !opts.canRemovePlayers
       ? opts.removePlayersBlockedReason || "Only the oldest local player can remove other players"
@@ -462,10 +469,14 @@ export class ControllerQuickMenu {
         id: "switch_mode",
         icon: targetMode === "online" ? "🌐" : "🏠",
         title: targetMode === "online" ? "Switch to Online Mode" : "Switch to Local Mode",
-        subtitle:
-          targetMode === "online"
+        subtitle: onlineBlocked
+          ? opts.switchToOnlineBlockedReason || "Offline — connect to the internet to play online"
+          : targetMode === "online"
             ? "Connect to the live multiplayer arena"
             : "Disconnect and return to offline sandbox",
+        trailingLabel: onlineBlocked ? "🔒 Offline" : undefined,
+        trailingTone: onlineBlocked ? "locked" : undefined,
+        disabled: onlineBlocked,
         accent: targetMode === "online" ? "#22d3ee" : "#f59e0b",
       },
       {
