@@ -234,40 +234,39 @@ export class VomitCapability {
     char: Character,
     activeBarfObj: GameObject | null,
     isRisingEdge: boolean,
-    nowMs: number
+    nowMs: number,
+    allowNormalChordRollback: boolean = false
   ): number {
     const maxCap = char.vomitModule ? char.vomitModule.getMaxBallEnergy(char.properties) : 8000;
     const defaultE = char.vomitModule ? char.vomitModule.energyPerGlobProp.get(char.properties) : 1200;
 
     if (isRisingEdge) {
-      const priorNormalBallId = (char as any)._normalDepositNewBallId as string | null | undefined;
-      const priorNormalStartMs = Number((char as any)._normalDepositNewBallStartMs ?? -1e9);
-      const savedBeforeNormal = (char as any)._autoBarfTargetEnergyBeforeNormalDeposit;
+      const priorPressStartMs = Number((char as any)._normalDepositPressStartMs ?? -1e9);
+      const hasSavedBeforeNormal = Boolean((char as any)._hasAutoBarfTargetBeforeNormalPress);
+      const savedBeforeNormal = (char as any)._autoBarfTargetEnergyBeforeNormalPress as number | null | undefined;
       if (
-        activeBarfObj?.consumableModule &&
-        priorNormalBallId &&
-        activeBarfObj.id === priorNormalBallId &&
-        nowMs - priorNormalStartMs <= 180 &&
-        typeof savedBeforeNormal === "number" &&
-        Number.isFinite(savedBeforeNormal)
+        allowNormalChordRollback &&
+        hasSavedBeforeNormal &&
+        nowMs - priorPressStartMs <= 220
       ) {
-        char.autoBarfTargetEnergy = Math.max(80, Math.min(maxCap, savedBeforeNormal));
-        (activeBarfObj as any)._createdByAutoBarf = true;
-        (char as any)._lastAutoBarfGlobId = activeBarfObj.id;
-      } else if (
-        activeBarfObj?.consumableModule &&
-        (!this.isAutoBarfBall(char, activeBarfObj) ||
-          char.autoBarfTargetEnergy === null ||
-          !Number.isFinite(char.autoBarfTargetEnergy))
-      ) {
-        const heldRem = activeBarfObj.consumableModule.getRemainingEnergy(activeBarfObj.properties);
-        char.autoBarfTargetEnergy = Math.max(80, Math.min(maxCap, heldRem));
-      } else if (char.autoBarfTargetEnergy === null || !Number.isFinite(char.autoBarfTargetEnergy)) {
-        char.autoBarfTargetEnergy = Math.max(80, Math.min(maxCap, defaultE || 1200));
+        char.autoBarfTargetEnergy =
+          typeof savedBeforeNormal === "number" && Number.isFinite(savedBeforeNormal)
+            ? Math.max(80, Math.min(maxCap, savedBeforeNormal))
+            : null;
+        if (activeBarfObj) {
+          (activeBarfObj as any)._createdByAutoBarf = true;
+          (char as any)._lastAutoBarfGlobId = activeBarfObj.id;
+        }
+        (char as any)._hasAutoBarfTargetBeforeNormalPress = false;
+        (char as any)._autoBarfTargetEnergyBeforeNormalPress = null;
+        (char as any)._normalDepositPressStartMs = 0;
       }
     }
 
-    return Math.max(80, Math.min(maxCap, char.autoBarfTargetEnergy ?? defaultE ?? 1200));
+    if (char.autoBarfTargetEnergy !== null && Number.isFinite(char.autoBarfTargetEnergy)) {
+      return Math.max(80, Math.min(maxCap, char.autoBarfTargetEnergy));
+    }
+    return Math.max(80, Math.min(maxCap, defaultE || 1200));
   }
 
   public static getAutoBarfPreviewSpec(char: Character, arena: Arena): AutoBarfPreviewSpec | null {
@@ -461,9 +460,6 @@ export class VomitCapability {
       if (isAutoBarfDeposit) {
         (char as any)._lastAutoBarfGlobId = glob.id;
       } else if (!isReplayTick) {
-        (char as any)._autoBarfTargetEnergyBeforeNormalDeposit = char.autoBarfTargetEnergy;
-        (char as any)._normalDepositNewBallStartMs = performance.now();
-        (char as any)._normalDepositNewBallId = glob.id;
         if (!isAutoFillDrop || char.autoBarfTargetEnergy === null || !Number.isFinite(char.autoBarfTargetEnergy)) {
           char.autoBarfTargetEnergy = Math.min(maxBallCap, Math.max(80, initialEnergy));
         }
@@ -484,16 +480,6 @@ export class VomitCapability {
     if (isAutoBarfDeposit) {
       (glob as any)._createdByAutoBarf = true;
       (char as any)._lastAutoBarfGlobId = glob.id;
-    } else {
-      (glob as any)._createdByAutoBarf = false;
-      if ((char as any)._lastAutoBarfGlobId === glob.id) {
-        (char as any)._lastAutoBarfGlobId = null;
-      }
-      if (!isReplayTick) {
-        if (!isAutoFillDrop || curBallEnergy >= (char.autoBarfTargetEnergy ?? 0)) {
-          char.autoBarfTargetEnergy = Math.min(maxBallCap, Math.max(80, curBallEnergy));
-        }
-      }
     }
     const headroom = Math.max(0, effectiveMaxCap - curBallEnergy);
     if (headroom <= 0.001) {
@@ -528,9 +514,15 @@ export class VomitCapability {
     const effectiveTotalEnergy = Math.max(maxBallCap, newBallEnergy);
     cons.setEnergyEffect(effectiveTotalEnergy, newBallEnergy, undefined, glob.properties);
     cons.isConsumed = false;
-    if (!isAutoBarfDeposit && !isReplayTick) {
-      if (!isAutoFillDrop || newBallEnergy >= (char.autoBarfTargetEnergy ?? 0)) {
-        char.autoBarfTargetEnergy = Math.min(maxBallCap, Math.max(80, newBallEnergy));
+    if (!isAutoBarfDeposit) {
+      (glob as any)._createdByAutoBarf = false;
+      if ((char as any)._lastAutoBarfGlobId === glob.id) {
+        (char as any)._lastAutoBarfGlobId = null;
+      }
+      if (!isReplayTick) {
+        if (!isAutoFillDrop || newBallEnergy >= (char.autoBarfTargetEnergy ?? 0)) {
+          char.autoBarfTargetEnergy = Math.min(maxBallCap, Math.max(80, newBallEnergy));
+        }
       }
     }
 

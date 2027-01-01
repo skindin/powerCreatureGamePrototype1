@@ -981,8 +981,10 @@ export class Character extends GameObject {
     (this as any)._suppressNormalBarfUntilReleaseCode = null;
     (this as any)._isVomitAutoFillDropActive = false;
     (this as any)._lastAutoBarfGlobId = null;
-    (this as any)._normalDepositNewBallStartMs = 0;
-    (this as any)._normalDepositNewBallId = null;
+    (this as any)._wasNormalDepositHeld = false;
+    (this as any)._normalDepositPressStartMs = 0;
+    (this as any)._hasAutoBarfTargetBeforeNormalPress = false;
+    (this as any)._autoBarfTargetEnergyBeforeNormalPress = null;
     this.isAutoBarfPreview = false;
     this.autoBarfPreviewSpec = null;
     (this as any).isTkRawAimLocked = false;
@@ -1602,7 +1604,10 @@ export class Character extends GameObject {
     (this as any)._activeGunAimAngle = null;
     (this as any).isHoldingGunFire = false;
     this.autoBarfTargetEnergy = null;
-    (this as any)._autoBarfTargetEnergyBeforeNormalDeposit = null;
+    (this as any)._wasNormalDepositHeld = false;
+    (this as any)._normalDepositPressStartMs = 0;
+    (this as any)._hasAutoBarfTargetBeforeNormalPress = false;
+    (this as any)._autoBarfTargetEnergyBeforeNormalPress = null;
     this.vomitDepositTargetCapEnergy = null;
     (this as any)._isAutoBarfActive = false;
     this.isAutoBarfPreview = false;

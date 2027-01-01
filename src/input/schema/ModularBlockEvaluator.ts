@@ -538,6 +538,10 @@ export class ModularBlockEvaluator {
       (char as any).isHoldingGunFire = false;
       (char as any)._isAutoBarfActive = false;
       char.isAutoBarfPreview = false;
+      (char as any)._wasNormalDepositHeld = false;
+      (char as any)._normalDepositPressStartMs = 0;
+      (char as any)._hasAutoBarfTargetBeforeNormalPress = false;
+      (char as any)._autoBarfTargetEnergyBeforeNormalPress = null;
       (char as any).isTkRawAimLocked = false;
       (char as any)._tkRawAimAwaitingStickRecenter = false;
       (char as any)._wasTkRawAimSession = false;
@@ -5258,12 +5262,18 @@ export class ModularBlockEvaluator {
               ? b.depositTrigger
               : (b.aimTrigger?.code ? b.aimTrigger : b.chargeTrigger);
 
+            const wasNormalDepositHeld = Boolean((char as any)._wasNormalDepositHeld);
+            const isDepSharedAutoBarfGate = Boolean(
+              depSlot?.code && autoBarfSlot?.gateButtons?.includes(depSlot.code)
+            );
+
             if (isAutoBarfHeld && autoBarfSlot) {
               isAutoBarfActive = true;
               isAutoBarfPreview = true;
               (char as any)._isAutoBarfActive = true;
               (char as any)._isVomitAutoFillDropActive = false;
               (char as any)._suppressNormalBarfUntilReleaseCode = null;
+              (char as any)._wasNormalDepositHeld = false;
               if (!char.throwStyleMode) {
                 char.throwStyleMode = throwBlockForPreEval?.defaultThrowStyle || "power";
               }
@@ -5287,7 +5297,8 @@ export class ModularBlockEvaluator {
                 char,
                 activeBarfObj,
                 !wasAutoBarfActive,
-                now
+                now,
+                !wasAutoBarfActive && wasNormalDepositHeld && isDepSharedAutoBarfGate
               );
               const depositRate = typeof b.sizeChargeRate === "number" && b.sizeChargeRate > 0 ? b.sizeChargeRate : 3500;
               const effAimForBarf = getEffectiveAimPos();
@@ -5473,6 +5484,12 @@ export class ModularBlockEvaluator {
               isDepHeld && b.autoDropAtFullSizeOnDropHold && (isItemDropSlotHeldPre || isTouchAutoFillDropHeld)
             );
             if (isDepHeld && depSlot) {
+              if (!wasNormalDepositHeld) {
+                (char as any)._wasNormalDepositHeld = true;
+                (char as any)._normalDepositPressStartMs = now;
+                (char as any)._hasAutoBarfTargetBeforeNormalPress = true;
+                (char as any)._autoBarfTargetEnergyBeforeNormalPress = char.autoBarfTargetEnergy;
+              }
               if (b.autoDropAtFullSizeOnDropHold && (isItemDropSlotHeldPre || isTouchAutoFillDropHeld)) {
                 const heldBarfObj = char.heldObject && VomitCapability.isVomitBall(char, char.heldObject)
                   ? char.heldObject
@@ -5546,6 +5563,11 @@ export class ModularBlockEvaluator {
               (char as any)._isConsumeToggledOn = false;
               (char as any)._toggledConsumeItemId = null;
               claimSlot(depSlot, b.id, "vomit.deposit", false);
+            } else {
+              (char as any)._wasNormalDepositHeld = false;
+              (char as any)._normalDepositPressStartMs = 0;
+              (char as any)._hasAutoBarfTargetBeforeNormalPress = false;
+              (char as any)._autoBarfTargetEnergyBeforeNormalPress = null;
             }
             break;
           }

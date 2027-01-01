@@ -3,7 +3,6 @@ import type { Character } from "./Character.js";
 import type { Arena } from "../engine/Arena.js";
 import { DynamicProperty } from "../engine/properties/DynamicProperty.js";
 import type { ObjectPropertiesRegistry } from "../engine/properties/DynamicProperty.js";
-import { VomitCapability } from "./capabilities/VomitCapability.js";
 
 export interface ConsumeModuleOptions {
   enabled?: boolean;
@@ -149,14 +148,6 @@ export class ConsumeModule {
     }
     const speedMultiplier = this.getConsumptionSpeedMultiplier(consumer.properties);
     const res = heldObj.consumableModule.consume(dt, consumer, heldObj, objects, arena, speedMultiplier);
-    if (VomitCapability.isVomitBall(consumer, heldObj) && (res.joules > 0 || res.isDepleted)) {
-      if (res.isDepleted) {
-        consumer.autoBarfTargetEnergy = null;
-      } else {
-        const rem = heldObj.consumableModule.getRemainingEnergy(heldObj.properties);
-        consumer.autoBarfTargetEnergy = rem > 0.01 ? Math.max(80, rem) : null;
-      }
-    }
     if (res.isDepleted) {
       console.log(`🍎 [ConsumeModule] Object ${heldObj.id} depleted! isDepleted=true`);
     }
