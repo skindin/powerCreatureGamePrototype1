@@ -1,6 +1,6 @@
 {
-  "version": 341,
-  "lastSaved": "2027-01-01T11:42:17.683Z",
+  "version": 348,
+  "lastSaved": "2027-01-01T11:52:39.730Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -3399,7 +3399,7 @@
             "icon": "⚾",
             "visibilityCondition": "holdingAnyItem",
             "appearance": "handleOnlyUntilActive",
-            "handleScale": 0.42,
+            "handleScale": 0.7,
             "recenterOnTouch": true,
             "followDrag": true,
             "snapBackOnRelease": true,
@@ -3443,7 +3443,7 @@
             "icon": "☢️",
             "visibilityCondition": "hasLaser",
             "appearance": "handleOnlyUntilActive",
-            "handleScale": 0.42,
+            "handleScale": 0.7,
             "recenterOnTouch": true,
             "followDrag": true,
             "snapBackOnRelease": true,
@@ -3489,7 +3489,7 @@
             "icon": "🔫",
             "visibilityCondition": "holdingGun",
             "appearance": "handleOnlyUntilActive",
-            "handleScale": 0.42,
+            "handleScale": 0.7,
             "recenterOnTouch": true,
             "followDrag": true,
             "snapBackOnRelease": true,
@@ -3535,7 +3535,7 @@
             "icon": "🍎",
             "visibilityCondition": "always",
             "appearance": "handleOnlyUntilActive",
-            "handleScale": 0.42,
+            "handleScale": 0.7,
             "recenterOnTouch": true,
             "followDrag": true,
             "snapBackOnRelease": true,
@@ -3576,7 +3576,7 @@
             "icon": "✋",
             "visibilityCondition": "always",
             "appearance": "handleOnlyUntilActive",
-            "handleScale": 0.42,
+            "handleScale": 0.7,
             "recenterOnTouch": true,
             "followDrag": true,
             "snapBackOnRelease": true,
@@ -3625,7 +3625,7 @@
             "type": "switch",
             "x": 0.8353571428571428,
             "y": 0.8182608695652174,
-            "scale": 0.12,
+            "scale": 0.1,
             "color": "#38bdf8",
             "icon": "🦘",
             "visibilityCondition": "always",
@@ -3641,9 +3641,9 @@
             "id": "sprint_btn",
             "name": "Sprint Toggle",
             "type": "button",
-            "x": 0.9321428571428572,
-            "y": 0.8213043478260869,
-            "scale": 0.08,
+            "x": 0.9410714285714286,
+            "y": 0.8126086956521739,
+            "scale": 0.1,
             "color": "#f59e0b",
             "icon": "⚡",
             "visibilityCondition": "always",
@@ -3656,7 +3656,7 @@
             "type": "button",
             "x": 0.8821428571428572,
             "y": 0.5852173913043478,
-            "scale": 0.08,
+            "scale": 0.1,
             "color": "#a855f7",
             "icon": "🥊",
             "visibilityCondition": "hasMelee",
@@ -3669,7 +3669,7 @@
             "type": "button",
             "x": 0.945,
             "y": 0.285,
-            "scale": 0.07,
+            "scale": 0.1,
             "color": "#ef4444",
             "icon": "🔒",
             "visibilityCondition": "always",
@@ -7616,7 +7616,7 @@
                 "icon": "⚾",
                 "visibilityCondition": "holdingAnyItem",
                 "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
+                "handleScale": 0.7,
                 "recenterOnTouch": true,
                 "followDrag": true,
                 "snapBackOnRelease": true,
@@ -7660,7 +7660,7 @@
                 "icon": "☢️",
                 "visibilityCondition": "hasLaser",
                 "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
+                "handleScale": 0.7,
                 "recenterOnTouch": true,
                 "followDrag": true,
                 "snapBackOnRelease": true,
@@ -7706,7 +7706,7 @@
                 "icon": "🔫",
                 "visibilityCondition": "holdingGun",
                 "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
+                "handleScale": 0.7,
                 "recenterOnTouch": true,
                 "followDrag": true,
                 "snapBackOnRelease": true,
@@ -7752,7 +7752,7 @@
                 "icon": "🍎",
                 "visibilityCondition": "always",
                 "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
+                "handleScale": 0.7,
                 "recenterOnTouch": true,
                 "followDrag": true,
                 "snapBackOnRelease": true,
@@ -7793,7 +7793,7 @@
                 "icon": "✋",
                 "visibilityCondition": "always",
                 "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
+                "handleScale": 0.7,
                 "recenterOnTouch": true,
                 "followDrag": true,
                 "snapBackOnRelease": true,
@@ -7842,7 +7842,7 @@
                 "type": "switch",
                 "x": 0.8353571428571428,
                 "y": 0.8182608695652174,
-                "scale": 0.12,
+                "scale": 0.1,
                 "color": "#38bdf8",
                 "icon": "🦘",
                 "visibilityCondition": "always",
@@ -7858,9 +7858,9 @@
                 "id": "sprint_btn",
                 "name": "Sprint Toggle",
                 "type": "button",
-                "x": 0.9321428571428572,
-                "y": 0.8213043478260869,
-                "scale": 0.08,
+                "x": 0.9410714285714286,
+                "y": 0.8126086956521739,
+                "scale": 0.1,
                 "color": "#f59e0b",
                 "icon": "⚡",
                 "visibilityCondition": "always",
@@ -7873,7 +7873,7 @@
                 "type": "button",
                 "x": 0.8821428571428572,
                 "y": 0.5852173913043478,
-                "scale": 0.08,
+                "scale": 0.1,
                 "color": "#a855f7",
                 "icon": "🥊",
                 "visibilityCondition": "hasMelee",
@@ -7886,7 +7886,7 @@
                 "type": "button",
                 "x": 0.945,
                 "y": 0.285,
-                "scale": 0.07,
+                "scale": 0.1,
                 "color": "#ef4444",
                 "icon": "🔒",
                 "visibilityCondition": "always",
@@ -10805,7 +10805,7 @@
               "icon": "⚾",
               "visibilityCondition": "holdingAnyItem",
               "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
+              "handleScale": 0.7,
               "recenterOnTouch": true,
               "followDrag": true,
               "snapBackOnRelease": true,
@@ -10849,7 +10849,7 @@
               "icon": "☢️",
               "visibilityCondition": "hasLaser",
               "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
+              "handleScale": 0.7,
               "recenterOnTouch": true,
               "followDrag": true,
               "snapBackOnRelease": true,
@@ -10895,7 +10895,7 @@
               "icon": "🔫",
               "visibilityCondition": "holdingGun",
               "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
+              "handleScale": 0.7,
               "recenterOnTouch": true,
               "followDrag": true,
               "snapBackOnRelease": true,
@@ -10941,7 +10941,7 @@
               "icon": "🍎",
               "visibilityCondition": "always",
               "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
+              "handleScale": 0.7,
               "recenterOnTouch": true,
               "followDrag": true,
               "snapBackOnRelease": true,
@@ -10982,7 +10982,7 @@
               "icon": "✋",
               "visibilityCondition": "always",
               "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
+              "handleScale": 0.7,
               "recenterOnTouch": true,
               "followDrag": true,
               "snapBackOnRelease": true,
@@ -11031,7 +11031,7 @@
               "type": "switch",
               "x": 0.8353571428571428,
               "y": 0.8182608695652174,
-              "scale": 0.12,
+              "scale": 0.1,
               "color": "#38bdf8",
               "icon": "🦘",
               "visibilityCondition": "always",
@@ -11047,9 +11047,9 @@
               "id": "sprint_btn",
               "name": "Sprint Toggle",
               "type": "button",
-              "x": 0.9321428571428572,
-              "y": 0.8213043478260869,
-              "scale": 0.08,
+              "x": 0.9410714285714286,
+              "y": 0.8126086956521739,
+              "scale": 0.1,
               "color": "#f59e0b",
               "icon": "⚡",
               "visibilityCondition": "always",
@@ -11062,7 +11062,7 @@
               "type": "button",
               "x": 0.8821428571428572,
               "y": 0.5852173913043478,
-              "scale": 0.08,
+              "scale": 0.1,
               "color": "#a855f7",
               "icon": "🥊",
               "visibilityCondition": "hasMelee",
@@ -11075,7 +11075,7 @@
               "type": "button",
               "x": 0.945,
               "y": 0.285,
-              "scale": 0.07,
+              "scale": 0.1,
               "color": "#ef4444",
               "icon": "🔒",
               "visibilityCondition": "always",
@@ -13543,7 +13543,7 @@
                 "type": "button",
                 "x": 0.16892857142857143,
                 "y": 0.42347826086956525,
-                "scale": 0.082,
+                "scale": 0.1,
                 "color": "#ef4444",
                 "icon": "🛑",
                 "visibilityCondition": "always",
@@ -13552,13 +13552,6 @@
               },
               {
                 "id": "throw_stick",
-                "inheritFromPrefabId": "prefab_player",
-                "inheritPosition": true,
-                "inheritScale": true,
-                "type": "joystick"
-              },
-              {
-                "id": "laser_stick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
                 "inheritScale": true,
@@ -13605,8 +13598,8 @@
                 "inheritPosition": false,
                 "inheritScale": true,
                 "type": "button",
-                "x": 0.8857142857142858,
-                "y": 0.5852173913043479
+                "x": 0.8642857142857143,
+                "y": 0.5547826086956522
               },
               {
                 "id": "lock_toggle_btn",
@@ -13619,9 +13612,9 @@
                 "id": "accel_switch",
                 "name": "Accel Throttle",
                 "type": "switch",
-                "x": 0.9328571428571428,
-                "y": 0.8095652173913044,
-                "scale": 0.068,
+                "x": 0.94,
+                "y": 0.7704347826086957,
+                "scale": 0.08,
                 "color": "#38bdf8",
                 "icon": "🛞",
                 "visibilityCondition": "always",
@@ -16307,7 +16300,7 @@
               "type": "button",
               "x": 0.16892857142857143,
               "y": 0.42347826086956525,
-              "scale": 0.082,
+              "scale": 0.1,
               "color": "#ef4444",
               "icon": "🛑",
               "visibilityCondition": "always",
@@ -16316,13 +16309,6 @@
             },
             {
               "id": "throw_stick",
-              "inheritFromPrefabId": "prefab_player",
-              "inheritPosition": true,
-              "inheritScale": true,
-              "type": "joystick"
-            },
-            {
-              "id": "laser_stick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
               "inheritScale": true,
@@ -16369,8 +16355,8 @@
               "inheritPosition": false,
               "inheritScale": true,
               "type": "button",
-              "x": 0.8857142857142858,
-              "y": 0.5852173913043479
+              "x": 0.8642857142857143,
+              "y": 0.5547826086956522
             },
             {
               "id": "lock_toggle_btn",
@@ -16383,9 +16369,9 @@
               "id": "accel_switch",
               "name": "Accel Throttle",
               "type": "switch",
-              "x": 0.9328571428571428,
-              "y": 0.8095652173913044,
-              "scale": 0.068,
+              "x": 0.94,
+              "y": 0.7704347826086957,
+              "scale": 0.08,
               "color": "#38bdf8",
               "icon": "🛞",
               "visibilityCondition": "always",
@@ -22421,22 +22407,22 @@
             ],
             "blocks": [
               {
-                "id": "block-walk-gp",
                 "type": "walkSprint",
+                "id": "block-walk-gp",
                 "name": "Walk & Sprint",
                 "enabled": true,
                 "inheritFromPrefabId": "prefab_player"
               },
               {
-                "id": "block-cursor-gp",
                 "type": "cursor",
+                "id": "block-cursor-gp",
                 "name": "Game Cursor",
                 "enabled": true,
                 "inheritFromPrefabId": "prefab_player"
               },
               {
-                "id": "block-jump-gp",
                 "type": "jump",
+                "id": "block-jump-gp",
                 "name": "Jump",
                 "enabled": true,
                 "inheritFromPrefabId": "prefab_player"
@@ -22449,8 +22435,8 @@
                 "inheritFromPrefabId": "prefab_player"
               },
               {
-                "id": "block-throw-gp",
                 "type": "throw",
+                "id": "block-throw-gp",
                 "name": "Throwing & Ballistics",
                 "enabled": true,
                 "inheritFromPrefabId": "prefab_player"
@@ -22468,8 +22454,8 @@
                 "holdToRepeat": false
               },
               {
-                "id": "block-facing-gp",
                 "type": "facing",
+                "id": "block-facing-gp",
                 "name": "Aim / Heading Facing",
                 "enabled": true,
                 "inheritFromPrefabId": "prefab_player"
@@ -22545,17 +22531,17 @@
             "widgets": [
               {
                 "id": "move_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "throw_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "barf_stick",
@@ -22568,7 +22554,7 @@
                 "icon": "🤮",
                 "visibilityCondition": "always",
                 "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
+                "handleScale": 0.7,
                 "recenterOnTouch": true,
                 "followDrag": true,
                 "followDragThreshold": 1,
@@ -22608,59 +22594,59 @@
               },
               {
                 "id": "gun_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "food_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "grab_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "throw_style_btn",
-                "type": "button",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "button"
               },
               {
                 "id": "jump_btn",
-                "type": "switch",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "switch"
               },
               {
                 "id": "sprint_btn",
-                "type": "button",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "button"
               },
               {
                 "id": "melee_btn",
-                "type": "button",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "button"
               },
               {
                 "id": "lock_toggle_btn",
-                "type": "button",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "button"
               }
             ],
             "rules": [],
@@ -25272,22 +25258,22 @@
           ],
           "blocks": [
             {
-              "id": "block-walk-gp",
               "type": "walkSprint",
+              "id": "block-walk-gp",
               "name": "Walk & Sprint",
               "enabled": true,
               "inheritFromPrefabId": "prefab_player"
             },
             {
-              "id": "block-cursor-gp",
               "type": "cursor",
+              "id": "block-cursor-gp",
               "name": "Game Cursor",
               "enabled": true,
               "inheritFromPrefabId": "prefab_player"
             },
             {
-              "id": "block-jump-gp",
               "type": "jump",
+              "id": "block-jump-gp",
               "name": "Jump",
               "enabled": true,
               "inheritFromPrefabId": "prefab_player"
@@ -25300,8 +25286,8 @@
               "inheritFromPrefabId": "prefab_player"
             },
             {
-              "id": "block-throw-gp",
               "type": "throw",
+              "id": "block-throw-gp",
               "name": "Throwing & Ballistics",
               "enabled": true,
               "inheritFromPrefabId": "prefab_player"
@@ -25319,8 +25305,8 @@
               "holdToRepeat": false
             },
             {
-              "id": "block-facing-gp",
               "type": "facing",
+              "id": "block-facing-gp",
               "name": "Aim / Heading Facing",
               "enabled": true,
               "inheritFromPrefabId": "prefab_player"
@@ -25396,17 +25382,17 @@
           "widgets": [
             {
               "id": "move_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "throw_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "barf_stick",
@@ -25419,7 +25405,7 @@
               "icon": "🤮",
               "visibilityCondition": "always",
               "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
+              "handleScale": 0.7,
               "recenterOnTouch": true,
               "followDrag": true,
               "followDragThreshold": 1,
@@ -25459,59 +25445,59 @@
             },
             {
               "id": "gun_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "food_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "grab_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "throw_style_btn",
-              "type": "button",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "button"
             },
             {
               "id": "jump_btn",
-              "type": "switch",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "switch"
             },
             {
               "id": "sprint_btn",
-              "type": "button",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "button"
             },
             {
               "id": "melee_btn",
-              "type": "button",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "button"
             },
             {
               "id": "lock_toggle_btn",
-              "type": "button",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "button"
             }
           ],
           "rules": [],
@@ -27872,17 +27858,17 @@
             "widgets": [
               {
                 "id": "move_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "throw_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "tk_move_stick",
@@ -27895,7 +27881,7 @@
                 "icon": "🪄",
                 "visibilityCondition": "holdingAnyItem",
                 "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
+                "handleScale": 0.7,
                 "recenterOnTouch": true,
                 "followDrag": true,
                 "followDragThreshold": 1,
@@ -27921,39 +27907,39 @@
               },
               {
                 "id": "gun_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "food_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "grab_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "throw_style_btn",
-                "type": "button",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "button"
               },
               {
                 "id": "flight_btn",
                 "name": "Flight Toggle",
                 "type": "button",
-                "x": 0.8353571428571428,
+                "x": 0.8246428571428571,
                 "y": 0.8182608695652174,
-                "scale": 0.085,
+                "scale": 0.12,
                 "color": "#38bdf8",
                 "icon": "🪽",
                 "visibilityCondition": "always",
@@ -27964,9 +27950,9 @@
                 "id": "dash_btn",
                 "name": "Dash",
                 "type": "button",
-                "x": 0.9321428571428572,
-                "y": 0.8213043478260869,
-                "scale": 0.08,
+                "x": 0.9375,
+                "y": 0.8169565217391304,
+                "scale": 0.12,
                 "color": "#f59e0b",
                 "icon": "💨",
                 "visibilityCondition": "always",
@@ -27979,12 +27965,12 @@
                 "type": "joystick",
                 "x": 0.8821428571428572,
                 "y": 0.5852173913043478,
-                "scale": 0.175,
+                "scale": 0.15,
                 "color": "#a855f7",
                 "icon": "🥊",
                 "visibilityCondition": "hasMelee",
                 "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
+                "handleScale": 0.7,
                 "recenterOnTouch": true,
                 "followDrag": true,
                 "followDragThreshold": 1,
@@ -28016,10 +28002,10 @@
               },
               {
                 "id": "lock_toggle_btn",
-                "type": "button",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "button"
               }
             ],
             "rules": [],
@@ -30569,17 +30555,17 @@
           "widgets": [
             {
               "id": "move_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "throw_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "tk_move_stick",
@@ -30592,7 +30578,7 @@
               "icon": "🪄",
               "visibilityCondition": "holdingAnyItem",
               "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
+              "handleScale": 0.7,
               "recenterOnTouch": true,
               "followDrag": true,
               "followDragThreshold": 1,
@@ -30618,39 +30604,39 @@
             },
             {
               "id": "gun_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "food_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "grab_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "throw_style_btn",
-              "type": "button",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "button"
             },
             {
               "id": "flight_btn",
               "name": "Flight Toggle",
               "type": "button",
-              "x": 0.8353571428571428,
+              "x": 0.8246428571428571,
               "y": 0.8182608695652174,
-              "scale": 0.085,
+              "scale": 0.12,
               "color": "#38bdf8",
               "icon": "🪽",
               "visibilityCondition": "always",
@@ -30661,9 +30647,9 @@
               "id": "dash_btn",
               "name": "Dash",
               "type": "button",
-              "x": 0.9321428571428572,
-              "y": 0.8213043478260869,
-              "scale": 0.08,
+              "x": 0.9375,
+              "y": 0.8169565217391304,
+              "scale": 0.12,
               "color": "#f59e0b",
               "icon": "💨",
               "visibilityCondition": "always",
@@ -30676,12 +30662,12 @@
               "type": "joystick",
               "x": 0.8821428571428572,
               "y": 0.5852173913043478,
-              "scale": 0.175,
+              "scale": 0.15,
               "color": "#a855f7",
               "icon": "🥊",
               "visibilityCondition": "hasMelee",
               "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
+              "handleScale": 0.7,
               "recenterOnTouch": true,
               "followDrag": true,
               "followDragThreshold": 1,
@@ -30713,10 +30699,10 @@
             },
             {
               "id": "lock_toggle_btn",
-              "type": "button",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "button"
             }
           ],
           "rules": [],
