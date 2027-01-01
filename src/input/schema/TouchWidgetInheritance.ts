@@ -17,7 +17,7 @@ export const LOCAL_WIDGET_META_KEYS = new Set<string>([
 ]);
 
 export const POSITION_KEYS = new Set<string>(["x", "y"]);
-export const SCALE_KEYS = new Set<string>(["scale"]);
+export const SCALE_KEYS = new Set<string>(["scale", "handleScale"]);
 
 const FLOAT_TOLERANCE = 1e-4;
 
@@ -192,6 +192,7 @@ export class TouchWidgetInheritance {
     }
     if (!inheritSc) {
       if (rawWidget.scale !== undefined) merged.scale = rawWidget.scale;
+      if (rawWidget.handleScale !== undefined) merged.handleScale = rawWidget.handleScale;
     }
 
     return (deepClone ? cloneValue(merged) : merged) as TouchWidgetConfig;
@@ -239,6 +240,7 @@ export class TouchWidgetInheritance {
     const savedX = rawWidget.x;
     const savedY = rawWidget.y;
     const savedScale = rawWidget.scale;
+    const savedHandleScale = rawWidget.handleScale;
     const savedInheritWidgetId = rawWidget.inheritWidgetId;
 
     const rawRec = rawWidget as Record<string, any>;
@@ -265,6 +267,7 @@ export class TouchWidgetInheritance {
     }
     if (keepScale) {
       if (savedScale !== undefined) rawWidget.scale = savedScale;
+      if (savedHandleScale !== undefined) rawWidget.handleScale = savedHandleScale;
     }
   }
 
@@ -310,7 +313,7 @@ export class TouchWidgetInheritance {
     }
   }
 
-  /** Toggles whether scale/size is tied to the parent widget or overridden locally. */
+  /** Toggles whether scale/size (and joystick handleScale ratio) is tied to the parent widget or overridden locally. */
   public static setInheritScale(
     rawWidget: TouchWidgetConfig,
     tiedToParent: boolean,
@@ -320,9 +323,11 @@ export class TouchWidgetInheritance {
     if (tiedToParent) {
       rawWidget.inheritScale = true;
       delete rawWidget.scale;
+      delete rawWidget.handleScale;
     } else {
       const resolved = this.resolveWidget(rawWidget, ownerPrefabId, false);
       if (resolved.scale !== undefined) rawWidget.scale = resolved.scale;
+      if (resolved.handleScale !== undefined) rawWidget.handleScale = resolved.handleScale;
       rawWidget.inheritScale = false;
     }
   }
@@ -352,7 +357,8 @@ export class TouchWidgetInheritance {
       (currentResolved.x === undefined && currentResolved.y === undefined) ||
       (approxEqual(currentResolved.x, parentResolved.x) && approxEqual(currentResolved.y, parentResolved.y));
     const scaleMatches =
-      currentResolved.scale === undefined || approxEqual(currentResolved.scale, parentResolved.scale);
+      (currentResolved.scale === undefined || approxEqual(currentResolved.scale, parentResolved.scale)) &&
+      (currentResolved.handleScale === undefined || approxEqual(currentResolved.handleScale, parentResolved.handleScale));
 
     rawWidget.inheritFromPrefabId = parentPrefabId;
     rawWidget.inheritPosition = posMatches;
@@ -361,8 +367,9 @@ export class TouchWidgetInheritance {
       if (currentResolved.x !== undefined) rawWidget.x = currentResolved.x;
       if (currentResolved.y !== undefined) rawWidget.y = currentResolved.y;
     }
-    if (!scaleMatches && currentResolved.scale !== undefined) {
-      rawWidget.scale = currentResolved.scale;
+    if (!scaleMatches) {
+      if (currentResolved.scale !== undefined) rawWidget.scale = currentResolved.scale;
+      if (currentResolved.handleScale !== undefined) rawWidget.handleScale = currentResolved.handleScale;
     }
     this.stripToInheritanceStub(rawWidget, ownerPrefabId);
     return true;

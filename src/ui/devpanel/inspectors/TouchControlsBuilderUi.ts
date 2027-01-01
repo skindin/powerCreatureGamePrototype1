@@ -109,7 +109,7 @@ export class TouchControlsBuilderUi {
 
         if (kind === "joystick") {
           const handleOnly = w.appearance === "handleOnlyUntilActive";
-          const handlePct = Math.round((w.handleScale ?? 0.44) * 100);
+          const handlePct = Math.max(10, Math.min(100, Math.round((w.handleScale ?? 0.42) * 100)));
           const czPct = Math.round(Math.max(0, Math.min(0.92, w.centerDeadzone ?? 0.28)) * 100);
           const ringsHtml = (w.rings || [])
             .map((r) => {
@@ -559,6 +559,12 @@ export class TouchControlsBuilderUi {
             <span>SCALE (%) ${scaleBadge}</span>
             <input id="touch-w-scale" type="number" step="0.5" min="4" max="32" class="dev-input" value="${((widget.scale ?? 0.14) * 100).toFixed(1)}" style="font-size:0.72rem;padding:3px 6px;" />
           </label>
+          ${kind === "joystick" ? `
+            <label style="display:flex;flex-direction:column;gap:2px;font-size:0.62rem;color:#94a3b8;font-weight:700;" title="Stick handle diameter as a percentage ratio of the base/background scale (10%–100%)">
+              <span>HANDLE (% BASE) ${scaleBadge}</span>
+              <input id="touch-w-handle-scale" type="number" step="2" min="10" max="100" class="dev-input" value="${Math.round((widget.handleScale ?? 0.42) * 100)}" style="font-size:0.72rem;padding:3px 6px;" />
+            </label>
+          ` : ""}
           <label style="display:flex;flex-direction:column;gap:2px;font-size:0.62rem;color:#94a3b8;font-weight:700;">
             <span>VISIBILITY</span>
             <select id="touch-w-visibility" class="dev-select" style="font-size:0.68rem;padding:3px 6px;">
@@ -1318,6 +1324,16 @@ export class TouchControlsBuilderUi {
     scaleInput?.addEventListener("change", () => {
       const v = Number(scaleInput.value);
       if (Number.isFinite(v)) selected.scale = Math.max(0.04, Math.min(0.32, v / 100));
+      cb.onMutated(true);
+    });
+
+    const handleScaleInput = root.querySelector("#touch-w-handle-scale") as HTMLInputElement | null;
+    handleScaleInput?.addEventListener("change", () => {
+      const v = Number(handleScaleInput.value);
+      if (Number.isFinite(v)) {
+        const clamped = Math.max(0.10, Math.min(1.0, v / 100));
+        selected.handleScale = Math.round(clamped * 1000) / 1000;
+      }
       cb.onMutated(true);
     });
 

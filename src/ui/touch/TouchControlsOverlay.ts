@@ -860,7 +860,7 @@ export class TouchControlsOverlay {
           : stancePair
             ? !zoneStanceOk
             : (handleOnlyUntilActive && !isActiveStanceZoneOwner);
-        const handleDiameter = Math.max(30, radiusPx * 2 * (widget.handleScale ?? 0.44));
+        const handleDiameter = Math.max(14, radiusPx * 2 * (widget.handleScale ?? 0.42));
         const hasBroadZone = Boolean(widget.activationZone && widget.activationZone !== "widget");
         const dragShowThresholdPx = Math.max(5, Math.min(10, radiusPx * 0.08));
         const hasStartedDragging = Boolean(
@@ -870,7 +870,7 @@ export class TouchControlsOverlay {
         const basePxX = isTouching && st ? st.basePxX : homePxX;
         const basePxY = isTouching && st ? st.basePxY : homePxY;
 
-        const springHandleRadiusPx = Math.max(15, radiusPx * (widget.handleScale ?? 0.42));
+        const springHandleRadiusPx = Math.max(7, radiusPx * (widget.handleScale ?? 0.42));
         const springThrowPx = Math.max(48, springHandleRadiusPx * 2.2);
         const springHorizontal = springDir === "left" || springDir === "right";
         const springDirSign = springDir === "down" || springDir === "right" ? 1 : -1;

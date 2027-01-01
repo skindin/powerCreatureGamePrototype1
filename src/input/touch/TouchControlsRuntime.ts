@@ -1846,7 +1846,7 @@ export class TouchControlsRuntime {
             const cx = candSt?.touching ? candSt.basePxX : (cand.x ?? 0.5) * containerW;
             const cy = candSt?.touching ? candSt.basePxY : (cand.y ?? 0.5) * containerH;
             const candRadiusPx = Math.max(24, (cand.scale ?? 0.14) * containerH);
-            const candHandleRadiusPx = Math.max(15, candRadiusPx * (cand.handleScale ?? 0.42));
+            const candHandleRadiusPx = Math.max(7, candRadiusPx * (cand.handleScale ?? 0.42));
             const hitRadiusPx = Math.max(candHandleRadiusPx + 26, candRadiusPx * 0.68);
             const d = Math.hypot(localX - cx, localY - cy);
             if (d <= hitRadiusPx && d < bestDist) {
@@ -2071,7 +2071,7 @@ export class TouchControlsRuntime {
 
       const springDir = widget.buttonModeSpringSwitch || "none";
       if (springDir !== "none") {
-        const handleRadiusPx = Math.max(15, radiusPx * (widget.handleScale ?? 0.42));
+        const handleRadiusPx = Math.max(7, radiusPx * (widget.handleScale ?? 0.42));
         const isHorizontal = springDir === "left" || springDir === "right";
         const dirSign = springDir === "down" || springDir === "right" ? 1 : -1;
         const axisDelta = isHorizontal ? localX - st.startPxX : localY - st.startPxY;
