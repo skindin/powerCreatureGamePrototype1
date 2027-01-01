@@ -758,9 +758,24 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
   };
 }
 
+function makeInheritedTouchWidgetStub(
+  w: TouchWidgetConfig,
+  parentPrefabId = "prefab_player"
+): TouchWidgetConfig {
+  return {
+    id: w.id,
+    type: w.type,
+    inheritFromPrefabId: parentPrefabId,
+    inheritPosition: true,
+    inheritScale: true,
+  };
+}
+
 export function createDefaultSpeedBallTouchConfig(): TouchConfig {
   const base = createDefaultLaserGoatTouchConfig();
-  const widgets = (base.widgets || []).filter((w) => w.id !== "sprint_btn" && w.id !== "brake_stick");
+  const widgets = (base.widgets || [])
+    .filter((w) => w.id !== "sprint_btn" && w.id !== "brake_stick")
+    .map((w) => makeInheritedTouchWidgetStub(w));
   const moveIdx = widgets.findIndex((w) => w.id === "move_stick");
   const moveStick: TouchWidgetConfig = {
     id: "move_stick",
@@ -868,7 +883,13 @@ export function createDefaultSpeedBallTouchConfig(): TouchConfig {
         holdToRepeat: true,
       };
     }
-    return b;
+    return {
+      type: b.type,
+      id: b.id,
+      name: b.name,
+      enabled: b.enabled,
+      inheritFromPrefabId: "prefab_player",
+    } as ControlBlock;
   });
 
   const rollBlock: ControlBlock = {
@@ -983,7 +1004,9 @@ export function createDefaultBulkerTouchConfig(): TouchConfig {
     ],
   };
 
-  const widgets = (base.widgets || []).map((w) => (w.id === "laser_stick" ? barfStick : w));
+  const widgets = (base.widgets || []).map((w) =>
+    w.id === "laser_stick" ? barfStick : makeInheritedTouchWidgetStub(w)
+  );
   if (!widgets.some((w) => w.id === "barf_stick")) {
     widgets.push(barfStick);
   }
@@ -1025,7 +1048,13 @@ export function createDefaultBulkerTouchConfig(): TouchConfig {
         },
       });
     }
-    blocks.push(b);
+    blocks.push({
+      type: b.type,
+      id: b.id,
+      name: b.name,
+      enabled: b.enabled,
+      inheritFromPrefabId: "prefab_player",
+    } as ControlBlock);
   }
 
   return {
@@ -1145,7 +1174,7 @@ export function createDefaultTelepathTouchConfig(): TouchConfig {
     if (w.id === "jump_btn") return flightBtn;
     if (w.id === "sprint_btn") return dashBtn;
     if (w.id === "melee_btn") return telepunchStick;
-    return w;
+    return makeInheritedTouchWidgetStub(w);
   });
 
   const blocks: ControlBlock[] = [

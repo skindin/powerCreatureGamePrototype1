@@ -1249,6 +1249,14 @@ export interface TouchWidgetConfig {
   id: string;
   name?: string; // Shown in builder mock-screen ONLY, never in live view
   type: "joystick" | "button" | "trackpad" | "switch" | "actionButton" | "gestureZone";
+  /** Prefab ID (e.g. "prefab_player") whose touch UI widget with matching ID supplies inherited properties. */
+  inheritFromPrefabId?: string | null;
+  /** Optional widget ID in the parent schema if different from `id` (defaults to `id`). */
+  inheritWidgetId?: string | null;
+  /** When inheriting, true (default) ties X & Y position to the parent widget; false overrides X & Y locally. */
+  inheritPosition?: boolean;
+  /** When inheriting, true (default) ties scale/size to the parent widget; false overrides scale locally. */
+  inheritScale?: boolean;
   x?: number; // Normalized 0..1 across full mobile landscape screen width
   y?: number; // Normalized 0..1 across full mobile landscape screen height
   scale?: number; // Normalized radius/size relative to screen height (e.g. 0.14 joystick, 0.085 button)

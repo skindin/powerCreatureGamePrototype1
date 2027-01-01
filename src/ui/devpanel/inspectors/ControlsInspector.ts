@@ -62,6 +62,7 @@ import {
 import { ControlActionCatalog } from "../../../input/schema/ControlActionCatalog.js";
 import { ControlSchemaArbiter } from "../../../input/schema/ControlSchemaArbiter.js";
 import { ControlBlockInheritance, type BlockDeviceChannel } from "../../../input/schema/ControlBlockInheritance.js";
+import { TouchWidgetInheritance } from "../../../input/schema/TouchWidgetInheritance.js";
 import {
   createDefaultBulkerTouchConfig,
   createDefaultLaserGoatTouchConfig,
@@ -1501,8 +1502,8 @@ export class ControlsInspector {
         <div id="controls-scroll-body" style="position: relative; flex: 1 1 0px; min-height: 0; overflow-y: scroll; scrollbar-width: thin; scrollbar-color: rgba(148, 163, 184, 0.4) rgba(15, 23, 42, 0.6); padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; background: #090d16;">
           
           ${this.activeTab === "touch" ? `
-            ${TouchControlsBuilderUi.renderStickyMockScreenHtml(schema, this.selectedTouchWidgetId)}
-            ${TouchControlsBuilderUi.renderSelectedWidgetEditorHtml(schema, this.selectedTouchWidgetId)}
+            ${TouchControlsBuilderUi.renderStickyMockScreenHtml(schema, this.selectedTouchWidgetId, this.getTargetPrefabId(this.modalChar))}
+            ${TouchControlsBuilderUi.renderSelectedWidgetEditorHtml(schema, this.selectedTouchWidgetId, this.getTargetPrefabId(this.modalChar))}
             ${this.renderBlocksHtml(schema)}
           ` : this.activeTab === "keyboardMouse" || this.activeTab === "gamepad" ? `
             ${this.renderBlocksHtml(schema)}
@@ -2064,7 +2065,7 @@ export class ControlsInspector {
 
           <!-- Primary Input Slot Badge -->
           ${this.activeTab === "touch" ? `
-            ${TouchControlsBuilderUi.renderTouchSlotDropdownHtml(blockId, slotName, code, this.workingSchema?.touch?.widgets || [])}
+            ${TouchControlsBuilderUi.renderTouchSlotDropdownHtml(blockId, slotName, code, TouchWidgetInheritance.resolveWidgets(this.workingSchema?.touch?.widgets || [], this.getTargetPrefabId(this.modalChar)))}
           ` : `
           <div style="display: inline-flex; align-items: center; gap: 2px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 4px; padding: 1px 4px;">
             <button class="btn-block-slot-bind btn-secondary-action" data-block-id="${blockId}" data-slot-name="${slotName}" type="button" style="
@@ -2097,7 +2098,7 @@ export class ControlsInspector {
         return `
           <div style="display: inline-flex; align-items: center; gap: 2px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 4px; padding: 1px 4px;">
             <span style="font-size: 0.62rem; color: #38bdf8; font-weight: 700;">+</span>
-            ${TouchControlsBuilderUi.renderTouchSlotDropdownHtml(blockId, slotName, gCode, this.workingSchema?.touch?.widgets || [], gIdx)}
+            ${TouchControlsBuilderUi.renderTouchSlotDropdownHtml(blockId, slotName, gCode, TouchWidgetInheritance.resolveWidgets(this.workingSchema?.touch?.widgets || [], this.getTargetPrefabId(this.modalChar)), gIdx)}
             <button class="btn-block-slot-gate-remove" data-block-id="${blockId}" data-slot-name="${slotName}" data-gate-idx="${gIdx}" type="button" style="font-size: 0.62rem; color: #ef4444; background: transparent; border: none; cursor: pointer; padding: 0 2px; line-height: 1;" title="Remove this held input requirement">✕</button>
           </div>
         `;
@@ -2309,7 +2310,7 @@ export class ControlsInspector {
 
   private static renderTouchVectorBindingsForBlock(block: ControlBlock): string {
     if (this.activeTab !== "touch") return "";
-    const widgets = this.workingSchema?.touch?.widgets || [];
+    const widgets = TouchWidgetInheritance.resolveWidgets(this.workingSchema?.touch?.widgets || [], this.getTargetPrefabId(this.modalChar));
     const b = block as any;
     const rows: string[] = [];
 
@@ -5723,9 +5724,13 @@ export class ControlsInspector {
     if (this.activeTab === "touch") {
       TouchControlsBuilderUi.attachListeners(root, {
         getSchema: () => this.workingSchema,
+        getOwnerPrefabId: () => this.getTargetPrefabId(this.modalChar),
         getSelectedWidgetId: () => this.selectedTouchWidgetId,
         setSelectedWidgetId: (id) => {
           this.selectedTouchWidgetId = id;
+        },
+        onParentMutated: (rootPrefabId, affectedPrefabIds) => {
+          this.handleParentBlockMutation(rootPrefabId, affectedPrefabIds);
         },
         onMutated: (rerender) => {
           ControlsInspector.syncLiveWorkingSchema();

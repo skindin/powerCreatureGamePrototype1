@@ -13552,279 +13552,68 @@
               },
               {
                 "id": "throw_stick",
-                "name": "Throw",
                 "type": "joystick",
-                "x": 0.7260714285714285,
-                "y": 0.4852173913043478,
-                "scale": 0.12,
-                "color": "#f59e0b",
-                "icon": "⚾",
-                "visibilityCondition": "holdingAnyItem",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "followDrag": true,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.28,
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "enableDragCancel": true,
-                "positionLockTrigger": "external",
-                "positionLockGroup": "aim",
-                "rings": [
-                  {
-                    "id": "ring_cancel",
-                    "name": "Center / Cancel",
-                    "innerRadius": 0,
-                    "outerRadius": 0.28,
-                    "color": "#ef4444",
-                    "includeBeyondOuter": false
-                  },
-                  {
-                    "id": "ring_throw_aim",
-                    "name": "Throw Range",
-                    "innerRadius": 0.28,
-                    "outerRadius": 1,
-                    "color": "#f59e0b",
-                    "includeBeyondOuter": true,
-                    "icon": "⚾"
-                  }
-                ],
-                "showCharacterRing": true,
-                "tapTogglesPositionLock": false,
-                "followDragThreshold": 1
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "laser_stick",
-                "name": "Laser",
                 "type": "joystick",
-                "x": 0.8400000000000001,
-                "y": 0.2847826086956522,
-                "scale": 0.12,
-                "color": "#ef4444",
-                "icon": "☢️",
-                "visibilityCondition": "hasLaser",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "followDrag": true,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.06,
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "enableDragCancel": false,
-                "tapTogglesPositionLock": false,
-                "positionLockTrigger": "external",
-                "positionLockGroup": "aim",
-                "rings": [
-                  {
-                    "id": "ring_laser_fire",
-                    "name": "Fire Edge",
-                    "innerRadius": 1,
-                    "outerRadius": 1,
-                    "color": "#ef4444",
-                    "includeBeyondOuter": true,
-                    "edgeOnly": true,
-                    "icon": "☢️"
-                  },
-                  {
-                    "id": "ring_laser_aim",
-                    "name": "Aim Area",
-                    "innerRadius": 0,
-                    "outerRadius": 1,
-                    "color": "#f87171",
-                    "includeBeyondOuter": true,
-                    "icon": "🎯"
-                  }
-                ],
-                "showCharacterRing": true,
-                "followDragThreshold": 1
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "gun_stick",
-                "name": "Gun",
                 "type": "joystick",
-                "x": 0.7789285714285715,
-                "y": 0.3556521739130435,
-                "scale": 0.12,
-                "color": "#fb923c",
-                "icon": "🔫",
-                "visibilityCondition": "holdingGun",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "followDrag": true,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.06,
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "enableDragCancel": false,
-                "tapTogglesPositionLock": false,
-                "positionLockTrigger": "external",
-                "positionLockGroup": "aim",
-                "rings": [
-                  {
-                    "id": "ring_gun_fire",
-                    "name": "Fire Edge",
-                    "innerRadius": 1,
-                    "outerRadius": 1,
-                    "color": "#fb923c",
-                    "includeBeyondOuter": true,
-                    "edgeOnly": true,
-                    "icon": "🔫"
-                  },
-                  {
-                    "id": "ring_gun_aim",
-                    "name": "Aim Area",
-                    "innerRadius": 0,
-                    "outerRadius": 1,
-                    "color": "#f97316",
-                    "includeBeyondOuter": true,
-                    "icon": "🎯"
-                  }
-                ],
-                "showCharacterRing": true,
-                "followDragThreshold": 1
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "food_stick",
-                "name": "Eat / Food",
                 "type": "joystick",
-                "x": 0.7017857142857142,
-                "y": 0.8130434782608696,
-                "scale": 0.12,
-                "color": "#22c55e",
-                "icon": "🍎",
-                "visibilityCondition": "always",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "followDrag": true,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.28,
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "enableDragCancel": true,
-                "rings": [
-                  {
-                    "id": "ring_food_deadzone",
-                    "name": "Center Deadzone",
-                    "innerRadius": 0,
-                    "outerRadius": 0.28,
-                    "color": "#94a3b8",
-                    "includeBeyondOuter": false
-                  },
-                  {
-                    "id": "ring_food_select",
-                    "name": "Selection Range",
-                    "innerRadius": 0.28,
-                    "outerRadius": 1,
-                    "color": "#22c55e",
-                    "includeBeyondOuter": true,
-                    "icon": "🍎"
-                  }
-                ],
-                "showCharacterRing": true,
-                "followDragThreshold": 1
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "grab_stick",
-                "name": "Grab / Swap",
                 "type": "joystick",
-                "x": 0.7060714285714286,
-                "y": 0.6495652173913044,
-                "scale": 0.12,
-                "color": "#10b981",
-                "icon": "✋",
-                "visibilityCondition": "always",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "followDrag": true,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.25,
-                "tapMaxMs": 220,
-                "holdMinMs": 180,
-                "enableDragCancel": true,
-                "rings": [
-                  {
-                    "id": "ring_grab_deadzone",
-                    "name": "Center Deadzone",
-                    "innerRadius": 0,
-                    "outerRadius": 0.25,
-                    "color": "#94a3b8",
-                    "includeBeyondOuter": false
-                  },
-                  {
-                    "id": "ring_grab_select",
-                    "name": "Selection Range",
-                    "innerRadius": 0.25,
-                    "outerRadius": 1,
-                    "color": "#10b981",
-                    "includeBeyondOuter": true,
-                    "icon": "✋"
-                  }
-                ],
-                "showCharacterRing": true,
-                "followDragThreshold": 1
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "throw_style_btn",
-                "name": "Hard Throw Mode",
                 "type": "button",
-                "x": 0.08285714285714285,
-                "y": 0.38347826086956527,
-                "scale": 0.078,
-                "color": "#f59e0b",
-                "icon": "💥",
-                "visibilityCondition": "always",
-                "tapMaxMs": 220,
-                "holdMinMs": 220
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "jump_btn",
-                "name": "Jump",
                 "type": "switch",
-                "x": 0.8353571428571428,
-                "y": 0.8182608695652174,
-                "scale": 0.085,
-                "color": "#38bdf8",
-                "icon": "🦘",
-                "visibilityCondition": "always",
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "switchAxis": "vertical",
-                "switchTrackLength": 2.2,
-                "switchAppearance": "handleOnlyUntilDragged",
-                "switchSlideMode": "directional",
-                "switchSnapInPlace": true
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "melee_btn",
-                "name": "Melee",
                 "type": "button",
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": false,
+                "inheritScale": true,
                 "x": 0.8857142857142858,
-                "y": 0.5852173913043479,
-                "scale": 0.08,
-                "color": "#a855f7",
-                "icon": "🥊",
-                "visibilityCondition": "hasMelee",
-                "tapMaxMs": 220,
-                "holdMinMs": 220
+                "y": 0.5852173913043479
               },
               {
                 "id": "lock_toggle_btn",
-                "name": "Lock Toggle",
                 "type": "button",
-                "x": 0.945,
-                "y": 0.285,
-                "scale": 0.07,
-                "color": "#ef4444",
-                "icon": "🔒",
-                "visibilityCondition": "always",
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "lockTargetGroup": "aim"
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "accel_switch",
@@ -13923,15 +13712,11 @@
                 "doubleTapDirectionToSprint": false
               },
               {
-                "type": "jump",
                 "id": "block-touch-jump",
+                "type": "jump",
                 "name": "Jump",
                 "enabled": true,
-                "jump": {
-                  "code": "Touch:jump_btn:press",
-                  "requireCleanPress": false
-                },
-                "requireCleanPress": false
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "melee",
@@ -13946,91 +13731,32 @@
                 "holdToRepeat": true
               },
               {
-                "type": "laser",
                 "id": "block-touch-laser",
+                "type": "laser",
                 "name": "Laser Beam",
                 "enabled": true,
-                "aimTrigger": {
-                  "code": "Touch:laser_stick:touch",
-                  "requireCleanPress": false
-                },
-                "fireTrigger": {
-                  "code": "Touch:laser_stick:ringOrCenterHold:ring_laser_fire",
-                  "autoFireWhenAiming": false,
-                  "requireCleanPress": false
-                },
-                "aimMode": "rawDirection",
-                "touchAimVectorCode": "Touch:laser_stick:ringVec:ring_laser_aim"
+                "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "throw",
                 "id": "block-touch-throw",
+                "type": "throw",
                 "name": "Throwing & Ballistics",
                 "enabled": true,
-                "mode": "holdAndRelease",
-                "defaultThrowStyle": "power",
-                "powerThrowMode": "maxForce",
-                "throwStyleToggleTrigger": {
-                  "code": "Touch:throw_style_btn:press",
-                  "requireCleanPress": true
-                },
-                "chargeTrigger": {
-                  "code": "Touch:throw_stick:holdOrDrag",
-                  "requireCleanPress": false
-                },
-                "cancelTrigger": {
-                  "code": "Touch:throw_stick:dragCancel",
-                  "requireCleanPress": false
-                },
-                "enableProximityCancel": false,
-                "touchAimVectorCode": "Touch:throw_stick:ringVec:ring_throw_aim"
+                "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "itemInteraction",
                 "id": "block-touch-items",
+                "type": "itemInteraction",
                 "name": "Item Interaction",
                 "enabled": true,
-                "pickup": {
-                  "code": null,
-                  "requireCleanPress": true
-                },
-                "drop": {
-                  "code": "Touch:throw_stick:tap",
-                  "requireCleanPress": true
-                },
-                "swap": {
-                  "code": "Touch:grab_stick:tapOrHoldOrDragRelease",
-                  "requireCleanPress": true
-                },
-                "fireWeapon": {
-                  "code": "Touch:gun_stick:ringOrCenterHold:ring_gun_fire",
-                  "requireCleanPress": false
-                },
-                "consume": {
-                  "code": "Touch:food_stick:tapOrHoldOrDragRelease",
-                  "requireCleanPress": false,
-                  "mode": "toggle"
-                },
-                "consumeMode": "toggle",
-                "consumeHoldContinue": true,
-                "consumeHoldThresholdMs": 220,
-                "consumeChainPickupOnHold": true,
-                "consumeToggleStopWhenFull": true,
-                "swapRequiresHolding": false,
-                "triggerPickupWhenEmptyHanded": true,
-                "pickupAndConsumeWhenEmpty": true,
-                "pickupAndConsumeSwapNonFood": true,
-                "touchGunAimVectorCode": "Touch:gun_stick:ringVec:ring_gun_aim",
-                "touchGrabAimVectorCode": "Touch:grab_stick:ringVec:ring_grab_select",
-                "touchConsumeAimVectorCode": "Touch:food_stick:ringVec:ring_food_select"
+                "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "facing",
                 "id": "block-touch-facing",
+                "type": "facing",
                 "name": "Heading / Facing",
                 "enabled": true,
-                "mode": "fromMovement",
-                "touchAimVectorCode": null
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "locomotionStance",
@@ -16590,279 +16316,68 @@
             },
             {
               "id": "throw_stick",
-              "name": "Throw",
               "type": "joystick",
-              "x": 0.7260714285714285,
-              "y": 0.4852173913043478,
-              "scale": 0.12,
-              "color": "#f59e0b",
-              "icon": "⚾",
-              "visibilityCondition": "holdingAnyItem",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "followDrag": true,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.28,
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "enableDragCancel": true,
-              "positionLockTrigger": "external",
-              "positionLockGroup": "aim",
-              "rings": [
-                {
-                  "id": "ring_cancel",
-                  "name": "Center / Cancel",
-                  "innerRadius": 0,
-                  "outerRadius": 0.28,
-                  "color": "#ef4444",
-                  "includeBeyondOuter": false
-                },
-                {
-                  "id": "ring_throw_aim",
-                  "name": "Throw Range",
-                  "innerRadius": 0.28,
-                  "outerRadius": 1,
-                  "color": "#f59e0b",
-                  "includeBeyondOuter": true,
-                  "icon": "⚾"
-                }
-              ],
-              "showCharacterRing": true,
-              "tapTogglesPositionLock": false,
-              "followDragThreshold": 1
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "laser_stick",
-              "name": "Laser",
               "type": "joystick",
-              "x": 0.8400000000000001,
-              "y": 0.2847826086956522,
-              "scale": 0.12,
-              "color": "#ef4444",
-              "icon": "☢️",
-              "visibilityCondition": "hasLaser",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "followDrag": true,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.06,
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "enableDragCancel": false,
-              "tapTogglesPositionLock": false,
-              "positionLockTrigger": "external",
-              "positionLockGroup": "aim",
-              "rings": [
-                {
-                  "id": "ring_laser_fire",
-                  "name": "Fire Edge",
-                  "innerRadius": 1,
-                  "outerRadius": 1,
-                  "color": "#ef4444",
-                  "includeBeyondOuter": true,
-                  "edgeOnly": true,
-                  "icon": "☢️"
-                },
-                {
-                  "id": "ring_laser_aim",
-                  "name": "Aim Area",
-                  "innerRadius": 0,
-                  "outerRadius": 1,
-                  "color": "#f87171",
-                  "includeBeyondOuter": true,
-                  "icon": "🎯"
-                }
-              ],
-              "showCharacterRing": true,
-              "followDragThreshold": 1
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "gun_stick",
-              "name": "Gun",
               "type": "joystick",
-              "x": 0.7789285714285715,
-              "y": 0.3556521739130435,
-              "scale": 0.12,
-              "color": "#fb923c",
-              "icon": "🔫",
-              "visibilityCondition": "holdingGun",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "followDrag": true,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.06,
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "enableDragCancel": false,
-              "tapTogglesPositionLock": false,
-              "positionLockTrigger": "external",
-              "positionLockGroup": "aim",
-              "rings": [
-                {
-                  "id": "ring_gun_fire",
-                  "name": "Fire Edge",
-                  "innerRadius": 1,
-                  "outerRadius": 1,
-                  "color": "#fb923c",
-                  "includeBeyondOuter": true,
-                  "edgeOnly": true,
-                  "icon": "🔫"
-                },
-                {
-                  "id": "ring_gun_aim",
-                  "name": "Aim Area",
-                  "innerRadius": 0,
-                  "outerRadius": 1,
-                  "color": "#f97316",
-                  "includeBeyondOuter": true,
-                  "icon": "🎯"
-                }
-              ],
-              "showCharacterRing": true,
-              "followDragThreshold": 1
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "food_stick",
-              "name": "Eat / Food",
               "type": "joystick",
-              "x": 0.7017857142857142,
-              "y": 0.8130434782608696,
-              "scale": 0.12,
-              "color": "#22c55e",
-              "icon": "🍎",
-              "visibilityCondition": "always",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "followDrag": true,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.28,
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "enableDragCancel": true,
-              "rings": [
-                {
-                  "id": "ring_food_deadzone",
-                  "name": "Center Deadzone",
-                  "innerRadius": 0,
-                  "outerRadius": 0.28,
-                  "color": "#94a3b8",
-                  "includeBeyondOuter": false
-                },
-                {
-                  "id": "ring_food_select",
-                  "name": "Selection Range",
-                  "innerRadius": 0.28,
-                  "outerRadius": 1,
-                  "color": "#22c55e",
-                  "includeBeyondOuter": true,
-                  "icon": "🍎"
-                }
-              ],
-              "showCharacterRing": true,
-              "followDragThreshold": 1
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "grab_stick",
-              "name": "Grab / Swap",
               "type": "joystick",
-              "x": 0.7060714285714286,
-              "y": 0.6495652173913044,
-              "scale": 0.12,
-              "color": "#10b981",
-              "icon": "✋",
-              "visibilityCondition": "always",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "followDrag": true,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.25,
-              "tapMaxMs": 220,
-              "holdMinMs": 180,
-              "enableDragCancel": true,
-              "rings": [
-                {
-                  "id": "ring_grab_deadzone",
-                  "name": "Center Deadzone",
-                  "innerRadius": 0,
-                  "outerRadius": 0.25,
-                  "color": "#94a3b8",
-                  "includeBeyondOuter": false
-                },
-                {
-                  "id": "ring_grab_select",
-                  "name": "Selection Range",
-                  "innerRadius": 0.25,
-                  "outerRadius": 1,
-                  "color": "#10b981",
-                  "includeBeyondOuter": true,
-                  "icon": "✋"
-                }
-              ],
-              "showCharacterRing": true,
-              "followDragThreshold": 1
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "throw_style_btn",
-              "name": "Hard Throw Mode",
               "type": "button",
-              "x": 0.08285714285714285,
-              "y": 0.38347826086956527,
-              "scale": 0.078,
-              "color": "#f59e0b",
-              "icon": "💥",
-              "visibilityCondition": "always",
-              "tapMaxMs": 220,
-              "holdMinMs": 220
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "jump_btn",
-              "name": "Jump",
               "type": "switch",
-              "x": 0.8353571428571428,
-              "y": 0.8182608695652174,
-              "scale": 0.085,
-              "color": "#38bdf8",
-              "icon": "🦘",
-              "visibilityCondition": "always",
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "switchAxis": "vertical",
-              "switchTrackLength": 2.2,
-              "switchAppearance": "handleOnlyUntilDragged",
-              "switchSlideMode": "directional",
-              "switchSnapInPlace": true
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "melee_btn",
-              "name": "Melee",
               "type": "button",
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": false,
+              "inheritScale": true,
               "x": 0.8857142857142858,
-              "y": 0.5852173913043479,
-              "scale": 0.08,
-              "color": "#a855f7",
-              "icon": "🥊",
-              "visibilityCondition": "hasMelee",
-              "tapMaxMs": 220,
-              "holdMinMs": 220
+              "y": 0.5852173913043479
             },
             {
               "id": "lock_toggle_btn",
-              "name": "Lock Toggle",
               "type": "button",
-              "x": 0.945,
-              "y": 0.285,
-              "scale": 0.07,
-              "color": "#ef4444",
-              "icon": "🔒",
-              "visibilityCondition": "always",
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "lockTargetGroup": "aim"
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "accel_switch",
@@ -16961,15 +16476,11 @@
               "doubleTapDirectionToSprint": false
             },
             {
-              "type": "jump",
               "id": "block-touch-jump",
+              "type": "jump",
               "name": "Jump",
               "enabled": true,
-              "jump": {
-                "code": "Touch:jump_btn:press",
-                "requireCleanPress": false
-              },
-              "requireCleanPress": false
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "melee",
@@ -16984,91 +16495,32 @@
               "holdToRepeat": true
             },
             {
-              "type": "laser",
               "id": "block-touch-laser",
+              "type": "laser",
               "name": "Laser Beam",
               "enabled": true,
-              "aimTrigger": {
-                "code": "Touch:laser_stick:touch",
-                "requireCleanPress": false
-              },
-              "fireTrigger": {
-                "code": "Touch:laser_stick:ringOrCenterHold:ring_laser_fire",
-                "autoFireWhenAiming": false,
-                "requireCleanPress": false
-              },
-              "aimMode": "rawDirection",
-              "touchAimVectorCode": "Touch:laser_stick:ringVec:ring_laser_aim"
+              "inheritFromPrefabId": "prefab_player"
             },
             {
-              "type": "throw",
               "id": "block-touch-throw",
+              "type": "throw",
               "name": "Throwing & Ballistics",
               "enabled": true,
-              "mode": "holdAndRelease",
-              "defaultThrowStyle": "power",
-              "powerThrowMode": "maxForce",
-              "throwStyleToggleTrigger": {
-                "code": "Touch:throw_style_btn:press",
-                "requireCleanPress": true
-              },
-              "chargeTrigger": {
-                "code": "Touch:throw_stick:holdOrDrag",
-                "requireCleanPress": false
-              },
-              "cancelTrigger": {
-                "code": "Touch:throw_stick:dragCancel",
-                "requireCleanPress": false
-              },
-              "enableProximityCancel": false,
-              "touchAimVectorCode": "Touch:throw_stick:ringVec:ring_throw_aim"
+              "inheritFromPrefabId": "prefab_player"
             },
             {
-              "type": "itemInteraction",
               "id": "block-touch-items",
+              "type": "itemInteraction",
               "name": "Item Interaction",
               "enabled": true,
-              "pickup": {
-                "code": null,
-                "requireCleanPress": true
-              },
-              "drop": {
-                "code": "Touch:throw_stick:tap",
-                "requireCleanPress": true
-              },
-              "swap": {
-                "code": "Touch:grab_stick:tapOrHoldOrDragRelease",
-                "requireCleanPress": true
-              },
-              "fireWeapon": {
-                "code": "Touch:gun_stick:ringOrCenterHold:ring_gun_fire",
-                "requireCleanPress": false
-              },
-              "consume": {
-                "code": "Touch:food_stick:tapOrHoldOrDragRelease",
-                "requireCleanPress": false,
-                "mode": "toggle"
-              },
-              "consumeMode": "toggle",
-              "consumeHoldContinue": true,
-              "consumeHoldThresholdMs": 220,
-              "consumeChainPickupOnHold": true,
-              "consumeToggleStopWhenFull": true,
-              "swapRequiresHolding": false,
-              "triggerPickupWhenEmptyHanded": true,
-              "pickupAndConsumeWhenEmpty": true,
-              "pickupAndConsumeSwapNonFood": true,
-              "touchGunAimVectorCode": "Touch:gun_stick:ringVec:ring_gun_aim",
-              "touchGrabAimVectorCode": "Touch:grab_stick:ringVec:ring_grab_select",
-              "touchConsumeAimVectorCode": "Touch:food_stick:ringVec:ring_food_select"
+              "inheritFromPrefabId": "prefab_player"
             },
             {
-              "type": "facing",
               "id": "block-touch-facing",
+              "type": "facing",
               "name": "Heading / Facing",
               "enabled": true,
-              "mode": "fromMovement",
-              "touchAimVectorCode": null
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "locomotionStance",
@@ -22969,164 +22421,25 @@
             ],
             "blocks": [
               {
-                "type": "walkSprint",
                 "id": "block-walk-gp",
+                "type": "walkSprint",
                 "name": "Walk & Sprint",
                 "enabled": true,
-                "mode": "analogStick",
-                "moveKeys": {
-                  "upKey": "GamepadDpadUp",
-                  "downKey": "GamepadDpadDown",
-                  "leftKey": "GamepadDpadLeft",
-                  "rightKey": "GamepadDpadRight",
-                  "requireCleanPress": false
-                },
-                "sprint": {
-                  "code": "GamepadLB",
-                  "mode": "toggle",
-                  "requireCleanPress": true
-                },
-                "forwardTrigger": {
-                  "code": "GamepadLT"
-                },
-                "cursorSteerTrigger": {
-                  "code": null
-                },
-                "cursorSteerMode": "never",
-                "reverseKey": "KeyS",
-                "strafeLeftKey": "KeyA",
-                "strafeRightKey": "KeyD",
-                "rawDirectionWhileWalking": false,
-                "stickCursorInFront": false,
-                "cursorMaxDistance": 4,
-                "lockCursorDistanceToMax": true
+                "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "cursor",
                 "id": "block-cursor-gp",
+                "type": "cursor",
                 "name": "Game Cursor",
                 "enabled": true,
-                "stick": "rightStick",
-                "controlMode": "freeCursor",
-                "activationMode": "always",
-                "activationTrigger": {
-                  "code": null,
-                  "requireCleanPress": false
-                },
-                "recenterTrigger": {
-                  "code": null,
-                  "requireCleanPress": true
-                },
-                "cursorSpeed": 17,
-                "maxDistance": 0,
-                "lockDistanceToMax": false,
-                "followCharacter": true,
-                "speedBoostEnabled": true,
-                "speedBoostThreshold": 0.8,
-                "speedBoostMultiplier": 2,
-                "showBoostCircle": true,
-                "defaultAimMode": "rawVector",
-                "modeToggleTrigger": {
-                  "code": "GamepadRS",
-                  "requireCleanPress": true
-                },
-                "cursorPresets": [
-                  {
-                    "id": "cursor_default",
-                    "name": "Default Stick Cursor",
-                    "controlMode": "freeCursor",
-                    "maxDistance": 0,
-                    "followCharacter": true,
-                    "speedBoostEnabled": true,
-                    "speedBoostThreshold": 0.8,
-                    "speedBoostMultiplier": 2,
-                    "minCursorSpeed": 0,
-                    "showBoostCircle": true,
-                    "anchorMode": "player"
-                  },
-                  {
-                    "id": "cursor_precision",
-                    "name": "Precision Aim (Slow)",
-                    "controlMode": "freeCursor",
-                    "cursorSpeed": 25,
-                    "maxDistance": 0,
-                    "followCharacter": true,
-                    "speedBoostEnabled": false,
-                    "speedBoostThreshold": 0,
-                    "speedBoostMultiplier": 0.6,
-                    "minCursorSpeed": 10,
-                    "showBoostCircle": false,
-                    "anchorMode": "player"
-                  },
-                  {
-                    "id": "cursor_global_drag",
-                    "name": "Global Position (Drag)",
-                    "controlMode": "freeCursor",
-                    "cursorSpeed": 25,
-                    "maxDistance": 0,
-                    "anchorMode": "world",
-                    "followCharacter": false,
-                    "speedBoostEnabled": false,
-                    "speedBoostThreshold": 0,
-                    "speedBoostMultiplier": 0.6,
-                    "minCursorSpeed": 10,
-                    "showBoostCircle": false,
-                    "dynamicWorldDrag": true
-                  }
-                ],
-                "rawVectorPresets": [
-                  {
-                    "id": "raw_full_view",
-                    "name": "Full Screen Warped",
-                    "mappingMode": "warpedViewport",
-                    "clampMaxDistance": false,
-                    "maxDistance": 0,
-                    "minDistance": 0,
-                    "responseCurve": 1
-                  },
-                  {
-                    "id": "raw_clamped_close",
-                    "name": "Clamped Range (6u)",
-                    "mappingMode": "warpedViewport",
-                    "clampMaxDistance": true,
-                    "maxDistance": 4,
-                    "minDistance": 0,
-                    "responseCurve": 1
-                  },
-                  {
-                    "id": "raw_grab_reach",
-                    "name": "Grab Reach (Dynamic)",
-                    "mappingMode": "circle",
-                    "clampMaxDistance": true,
-                    "maxDistance": 6,
-                    "maxDistanceSource": "grabReach",
-                    "maxDistanceMultiplier": 1,
-                    "minDistance": 0,
-                    "responseCurve": 1
-                  }
-                ],
-                "requireStickRecenterOnCursorSwitch": true,
-                "stickRecenterThreshold": 0.15,
-                "anchorMode": "player"
+                "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "jump",
                 "id": "block-jump-gp",
+                "type": "jump",
                 "name": "Jump",
                 "enabled": true,
-                "jump": {
-                  "code": "GamepadA",
-                  "requireCleanPress": false
-                },
-                "requireCleanPress": false,
-                "descendTrigger": {
-                  "code": null,
-                  "requireCleanPress": false
-                },
-                "flightToggleTrigger": {
-                  "code": null,
-                  "requireCleanPress": true
-                }
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "itemInteraction",
@@ -23136,54 +22449,11 @@
                 "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "throw",
                 "id": "block-throw-gp",
+                "type": "throw",
                 "name": "Throwing & Ballistics",
                 "enabled": true,
-                "mode": "holdAndRelease",
-                "chargeTrigger": {
-                  "code": "GamepadRT",
-                  "requireCleanPress": true
-                },
-                "aimTrigger": {
-                  "code": "GamepadLT",
-                  "requireCleanPress": false
-                },
-                "fireTrigger": {
-                  "code": "GamepadRT",
-                  "requireCleanPress": true
-                },
-                "quickTrigger": {
-                  "code": "GamepadRT",
-                  "requireCleanPress": true
-                },
-                "cancelTrigger": {
-                  "code": "GamepadX",
-                  "requireCleanPress": true
-                },
-                "triggerMargin": 0.15,
-                "arcModulation": {
-                  "source": "none",
-                  "autoCursorLock": false,
-                  "sensitivity": 0.005
-                },
-                "enableProximityCancel": true,
-                "cancelRadius": 1.5,
-                "throwOverrideTrigger": {
-                  "code": "GamepadB",
-                  "requireCleanPress": false
-                },
-                "aimInputModeOverride": "cursor",
-                "cursorPresetId": "cursor_precision",
-                "rawVectorPresetId": "raw_full_view",
-                "rawVectorReleaseTrigger": "throwButton",
-                "latchThrowOverride": true,
-                "throwStyleToggleTrigger": {
-                  "code": "GamepadDpadLeft"
-                },
-                "powerThrowMode": "chargeToMax",
-                "powerThrowChargeSpeed": 150,
-                "defaultThrowStyle": "power"
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "melee",
@@ -23198,11 +22468,11 @@
                 "holdToRepeat": false
               },
               {
-                "type": "facing",
                 "id": "block-facing-gp",
+                "type": "facing",
                 "name": "Aim / Heading Facing",
                 "enabled": true,
-                "mode": "fromMovement"
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "vomit",
@@ -23275,80 +22545,17 @@
             "widgets": [
               {
                 "id": "move_stick",
-                "name": "Move Stick",
                 "type": "joystick",
-                "x": 0.13,
-                "y": 0.72,
-                "scale": 0.175,
-                "color": "#38bdf8",
-                "icon": "🏃",
-                "visibilityCondition": "always",
-                "appearance": "full",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "activationZone": "leftHalf",
-                "followDrag": true,
-                "followDragThreshold": 1,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.1,
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "enableDragCancel": false,
-                "rings": [
-                  {
-                    "id": "ring_walk",
-                    "name": "Walk Area",
-                    "innerRadius": 0,
-                    "outerRadius": 1,
-                    "color": "#38bdf8",
-                    "includeBeyondOuter": true,
-                    "icon": "🏃"
-                  }
-                ]
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "throw_stick",
-                "name": "Throw",
                 "type": "joystick",
-                "x": 0.7260714285714285,
-                "y": 0.4852173913043478,
-                "scale": 0.12,
-                "color": "#f59e0b",
-                "icon": "⚾",
-                "visibilityCondition": "holdingAnyItem",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "followDrag": true,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.28,
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "enableDragCancel": true,
-                "positionLockTrigger": "external",
-                "positionLockGroup": "aim",
-                "rings": [
-                  {
-                    "id": "ring_cancel",
-                    "name": "Center / Cancel",
-                    "innerRadius": 0,
-                    "outerRadius": 0.28,
-                    "color": "#ef4444",
-                    "includeBeyondOuter": false
-                  },
-                  {
-                    "id": "ring_throw_aim",
-                    "name": "Throw Range",
-                    "innerRadius": 0.28,
-                    "outerRadius": 1,
-                    "color": "#f59e0b",
-                    "includeBeyondOuter": true,
-                    "icon": "⚾"
-                  }
-                ],
-                "showCharacterRing": true,
-                "tapTogglesPositionLock": false,
-                "followDragThreshold": 1
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "barf_stick",
@@ -23401,231 +22608,77 @@
               },
               {
                 "id": "gun_stick",
-                "name": "Gun",
                 "type": "joystick",
-                "x": 0.7789285714285715,
-                "y": 0.3556521739130435,
-                "scale": 0.12,
-                "color": "#fb923c",
-                "icon": "🔫",
-                "visibilityCondition": "holdingGun",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "followDrag": true,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.06,
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "enableDragCancel": false,
-                "tapTogglesPositionLock": false,
-                "positionLockTrigger": "external",
-                "positionLockGroup": "aim",
-                "rings": [
-                  {
-                    "id": "ring_gun_fire",
-                    "name": "Fire Edge",
-                    "innerRadius": 1,
-                    "outerRadius": 1,
-                    "color": "#fb923c",
-                    "includeBeyondOuter": true,
-                    "edgeOnly": true,
-                    "icon": "🔫"
-                  },
-                  {
-                    "id": "ring_gun_aim",
-                    "name": "Aim Area",
-                    "innerRadius": 0,
-                    "outerRadius": 1,
-                    "color": "#f97316",
-                    "includeBeyondOuter": true,
-                    "icon": "🎯"
-                  }
-                ],
-                "showCharacterRing": true,
-                "followDragThreshold": 1
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "food_stick",
-                "name": "Eat / Food",
                 "type": "joystick",
-                "x": 0.7017857142857142,
-                "y": 0.8130434782608696,
-                "scale": 0.12,
-                "color": "#22c55e",
-                "icon": "🍎",
-                "visibilityCondition": "always",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "followDrag": true,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.28,
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "enableDragCancel": true,
-                "rings": [
-                  {
-                    "id": "ring_food_deadzone",
-                    "name": "Center Deadzone",
-                    "innerRadius": 0,
-                    "outerRadius": 0.28,
-                    "color": "#94a3b8",
-                    "includeBeyondOuter": false
-                  },
-                  {
-                    "id": "ring_food_select",
-                    "name": "Selection Range",
-                    "innerRadius": 0.28,
-                    "outerRadius": 1,
-                    "color": "#22c55e",
-                    "includeBeyondOuter": true,
-                    "icon": "🍎"
-                  }
-                ],
-                "showCharacterRing": true,
-                "followDragThreshold": 1
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "grab_stick",
-                "name": "Grab / Swap",
                 "type": "joystick",
-                "x": 0.7060714285714286,
-                "y": 0.6495652173913044,
-                "scale": 0.12,
-                "color": "#10b981",
-                "icon": "✋",
-                "visibilityCondition": "always",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "followDrag": true,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.25,
-                "tapMaxMs": 220,
-                "holdMinMs": 180,
-                "enableDragCancel": true,
-                "rings": [
-                  {
-                    "id": "ring_grab_deadzone",
-                    "name": "Center Deadzone",
-                    "innerRadius": 0,
-                    "outerRadius": 0.25,
-                    "color": "#94a3b8",
-                    "includeBeyondOuter": false
-                  },
-                  {
-                    "id": "ring_grab_select",
-                    "name": "Selection Range",
-                    "innerRadius": 0.25,
-                    "outerRadius": 1,
-                    "color": "#10b981",
-                    "includeBeyondOuter": true,
-                    "icon": "✋"
-                  }
-                ],
-                "showCharacterRing": true,
-                "followDragThreshold": 1
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "throw_style_btn",
-                "name": "Hard Throw Mode",
                 "type": "button",
-                "x": 0.08285714285714285,
-                "y": 0.38347826086956527,
-                "scale": 0.078,
-                "color": "#f59e0b",
-                "icon": "💥",
-                "visibilityCondition": "always",
-                "tapMaxMs": 220,
-                "holdMinMs": 220
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "jump_btn",
-                "name": "Jump",
                 "type": "switch",
-                "x": 0.8353571428571428,
-                "y": 0.8182608695652174,
-                "scale": 0.085,
-                "color": "#38bdf8",
-                "icon": "🦘",
-                "visibilityCondition": "always",
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "switchAxis": "vertical",
-                "switchTrackLength": 2.2,
-                "switchAppearance": "handleOnlyUntilDragged",
-                "switchSlideMode": "directional",
-                "switchSnapInPlace": true
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "sprint_btn",
-                "name": "Sprint Toggle",
                 "type": "button",
-                "x": 0.9321428571428572,
-                "y": 0.8213043478260869,
-                "scale": 0.08,
-                "color": "#f59e0b",
-                "icon": "⚡",
-                "visibilityCondition": "always",
-                "tapMaxMs": 220,
-                "holdMinMs": 220
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "melee_btn",
-                "name": "Melee",
                 "type": "button",
-                "x": 0.8821428571428572,
-                "y": 0.5852173913043478,
-                "scale": 0.08,
-                "color": "#a855f7",
-                "icon": "🥊",
-                "visibilityCondition": "hasMelee",
-                "tapMaxMs": 220,
-                "holdMinMs": 220
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "lock_toggle_btn",
-                "name": "Lock Toggle",
                 "type": "button",
-                "x": 0.945,
-                "y": 0.285,
-                "scale": 0.07,
-                "color": "#ef4444",
-                "icon": "🔒",
-                "visibilityCondition": "always",
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "lockTargetGroup": "aim"
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               }
             ],
             "rules": [],
             "tags": [],
             "blocks": [
               {
-                "type": "walkSprint",
                 "id": "block-touch-walk",
+                "type": "walkSprint",
                 "name": "Walk & Sprint",
                 "enabled": true,
-                "mode": "analogStick",
-                "touchMoveVectorCode": "Touch:move_stick:ringVec:ring_walk",
-                "sprint": {
-                  "code": "Touch:sprint_btn:press",
-                  "mode": "toggle",
-                  "requireCleanPress": true
-                },
-                "doubleTapDirectionToSprint": false
+                "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "jump",
                 "id": "block-touch-jump",
+                "type": "jump",
                 "name": "Jump",
                 "enabled": true,
-                "jump": {
-                  "code": "Touch:jump_btn:press",
-                  "requireCleanPress": false
-                },
-                "requireCleanPress": false
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "slam",
@@ -23638,16 +22691,11 @@
                 }
               },
               {
-                "type": "melee",
                 "id": "block-touch-melee",
+                "type": "melee",
                 "name": "Melee Combat",
                 "enabled": true,
-                "punch": {
-                  "code": "Touch:melee_btn:press",
-                  "requireCleanPress": true
-                },
-                "punchInMovementDirection": true,
-                "holdToRepeat": false
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "vomit",
@@ -23670,74 +22718,25 @@
                 "autoDropAtFullSizeOnDropHold": true
               },
               {
-                "type": "throw",
                 "id": "block-touch-throw",
+                "type": "throw",
                 "name": "Throwing & Ballistics",
                 "enabled": true,
-                "mode": "holdAndRelease",
-                "defaultThrowStyle": "power",
-                "powerThrowMode": "maxForce",
-                "throwStyleToggleTrigger": {
-                  "code": "Touch:throw_style_btn:press",
-                  "requireCleanPress": true
-                },
-                "chargeTrigger": {
-                  "code": "Touch:throw_stick:holdOrDrag",
-                  "requireCleanPress": false
-                },
-                "cancelTrigger": {
-                  "code": "Touch:throw_stick:dragCancel",
-                  "requireCleanPress": false
-                },
-                "enableProximityCancel": false,
-                "touchAimVectorCode": "Touch:throw_stick:ringVec:ring_throw_aim"
+                "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "itemInteraction",
                 "id": "block-touch-items",
+                "type": "itemInteraction",
                 "name": "Item Interaction",
                 "enabled": true,
-                "pickup": {
-                  "code": null,
-                  "requireCleanPress": true
-                },
-                "drop": {
-                  "code": "Touch:throw_stick:tap",
-                  "requireCleanPress": true
-                },
-                "swap": {
-                  "code": "Touch:grab_stick:tapOrHoldOrDragRelease",
-                  "requireCleanPress": true
-                },
-                "fireWeapon": {
-                  "code": "Touch:gun_stick:ringOrCenterHold:ring_gun_fire",
-                  "requireCleanPress": false
-                },
-                "consume": {
-                  "code": "Touch:food_stick:tapOrHoldOrDragRelease",
-                  "requireCleanPress": false,
-                  "mode": "toggle"
-                },
-                "consumeMode": "toggle",
-                "consumeHoldContinue": true,
-                "consumeHoldThresholdMs": 220,
-                "consumeChainPickupOnHold": true,
-                "consumeToggleStopWhenFull": true,
-                "swapRequiresHolding": false,
-                "triggerPickupWhenEmptyHanded": true,
-                "pickupAndConsumeWhenEmpty": true,
-                "pickupAndConsumeSwapNonFood": true,
-                "touchGunAimVectorCode": "Touch:gun_stick:ringVec:ring_gun_aim",
-                "touchGrabAimVectorCode": "Touch:grab_stick:ringVec:ring_grab_select",
-                "touchConsumeAimVectorCode": "Touch:food_stick:ringVec:ring_food_select"
+                "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "facing",
                 "id": "block-touch-facing",
+                "type": "facing",
                 "name": "Heading / Facing",
                 "enabled": true,
-                "mode": "fromMovement",
-                "touchAimVectorCode": null
+                "inheritFromPrefabId": "prefab_player"
               }
             ],
             "mockAspectRatio": "19.5/9",
@@ -26273,164 +25272,25 @@
           ],
           "blocks": [
             {
-              "type": "walkSprint",
               "id": "block-walk-gp",
+              "type": "walkSprint",
               "name": "Walk & Sprint",
               "enabled": true,
-              "mode": "analogStick",
-              "moveKeys": {
-                "upKey": "GamepadDpadUp",
-                "downKey": "GamepadDpadDown",
-                "leftKey": "GamepadDpadLeft",
-                "rightKey": "GamepadDpadRight",
-                "requireCleanPress": false
-              },
-              "sprint": {
-                "code": "GamepadLB",
-                "mode": "toggle",
-                "requireCleanPress": true
-              },
-              "forwardTrigger": {
-                "code": "GamepadLT"
-              },
-              "cursorSteerTrigger": {
-                "code": null
-              },
-              "cursorSteerMode": "never",
-              "reverseKey": "KeyS",
-              "strafeLeftKey": "KeyA",
-              "strafeRightKey": "KeyD",
-              "rawDirectionWhileWalking": false,
-              "stickCursorInFront": false,
-              "cursorMaxDistance": 4,
-              "lockCursorDistanceToMax": true
+              "inheritFromPrefabId": "prefab_player"
             },
             {
-              "type": "cursor",
               "id": "block-cursor-gp",
+              "type": "cursor",
               "name": "Game Cursor",
               "enabled": true,
-              "stick": "rightStick",
-              "controlMode": "freeCursor",
-              "activationMode": "always",
-              "activationTrigger": {
-                "code": null,
-                "requireCleanPress": false
-              },
-              "recenterTrigger": {
-                "code": null,
-                "requireCleanPress": true
-              },
-              "cursorSpeed": 17,
-              "maxDistance": 0,
-              "lockDistanceToMax": false,
-              "followCharacter": true,
-              "speedBoostEnabled": true,
-              "speedBoostThreshold": 0.8,
-              "speedBoostMultiplier": 2,
-              "showBoostCircle": true,
-              "defaultAimMode": "rawVector",
-              "modeToggleTrigger": {
-                "code": "GamepadRS",
-                "requireCleanPress": true
-              },
-              "cursorPresets": [
-                {
-                  "id": "cursor_default",
-                  "name": "Default Stick Cursor",
-                  "controlMode": "freeCursor",
-                  "maxDistance": 0,
-                  "followCharacter": true,
-                  "speedBoostEnabled": true,
-                  "speedBoostThreshold": 0.8,
-                  "speedBoostMultiplier": 2,
-                  "minCursorSpeed": 0,
-                  "showBoostCircle": true,
-                  "anchorMode": "player"
-                },
-                {
-                  "id": "cursor_precision",
-                  "name": "Precision Aim (Slow)",
-                  "controlMode": "freeCursor",
-                  "cursorSpeed": 25,
-                  "maxDistance": 0,
-                  "followCharacter": true,
-                  "speedBoostEnabled": false,
-                  "speedBoostThreshold": 0,
-                  "speedBoostMultiplier": 0.6,
-                  "minCursorSpeed": 10,
-                  "showBoostCircle": false,
-                  "anchorMode": "player"
-                },
-                {
-                  "id": "cursor_global_drag",
-                  "name": "Global Position (Drag)",
-                  "controlMode": "freeCursor",
-                  "cursorSpeed": 25,
-                  "maxDistance": 0,
-                  "anchorMode": "world",
-                  "followCharacter": false,
-                  "speedBoostEnabled": false,
-                  "speedBoostThreshold": 0,
-                  "speedBoostMultiplier": 0.6,
-                  "minCursorSpeed": 10,
-                  "showBoostCircle": false,
-                  "dynamicWorldDrag": true
-                }
-              ],
-              "rawVectorPresets": [
-                {
-                  "id": "raw_full_view",
-                  "name": "Full Screen Warped",
-                  "mappingMode": "warpedViewport",
-                  "clampMaxDistance": false,
-                  "maxDistance": 0,
-                  "minDistance": 0,
-                  "responseCurve": 1
-                },
-                {
-                  "id": "raw_clamped_close",
-                  "name": "Clamped Range (6u)",
-                  "mappingMode": "warpedViewport",
-                  "clampMaxDistance": true,
-                  "maxDistance": 4,
-                  "minDistance": 0,
-                  "responseCurve": 1
-                },
-                {
-                  "id": "raw_grab_reach",
-                  "name": "Grab Reach (Dynamic)",
-                  "mappingMode": "circle",
-                  "clampMaxDistance": true,
-                  "maxDistance": 6,
-                  "maxDistanceSource": "grabReach",
-                  "maxDistanceMultiplier": 1,
-                  "minDistance": 0,
-                  "responseCurve": 1
-                }
-              ],
-              "requireStickRecenterOnCursorSwitch": true,
-              "stickRecenterThreshold": 0.15,
-              "anchorMode": "player"
+              "inheritFromPrefabId": "prefab_player"
             },
             {
-              "type": "jump",
               "id": "block-jump-gp",
+              "type": "jump",
               "name": "Jump",
               "enabled": true,
-              "jump": {
-                "code": "GamepadA",
-                "requireCleanPress": false
-              },
-              "requireCleanPress": false,
-              "descendTrigger": {
-                "code": null,
-                "requireCleanPress": false
-              },
-              "flightToggleTrigger": {
-                "code": null,
-                "requireCleanPress": true
-              }
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "itemInteraction",
@@ -26440,54 +25300,11 @@
               "inheritFromPrefabId": "prefab_player"
             },
             {
-              "type": "throw",
               "id": "block-throw-gp",
+              "type": "throw",
               "name": "Throwing & Ballistics",
               "enabled": true,
-              "mode": "holdAndRelease",
-              "chargeTrigger": {
-                "code": "GamepadRT",
-                "requireCleanPress": true
-              },
-              "aimTrigger": {
-                "code": "GamepadLT",
-                "requireCleanPress": false
-              },
-              "fireTrigger": {
-                "code": "GamepadRT",
-                "requireCleanPress": true
-              },
-              "quickTrigger": {
-                "code": "GamepadRT",
-                "requireCleanPress": true
-              },
-              "cancelTrigger": {
-                "code": "GamepadX",
-                "requireCleanPress": true
-              },
-              "triggerMargin": 0.15,
-              "arcModulation": {
-                "source": "none",
-                "autoCursorLock": false,
-                "sensitivity": 0.005
-              },
-              "enableProximityCancel": true,
-              "cancelRadius": 1.5,
-              "throwOverrideTrigger": {
-                "code": "GamepadB",
-                "requireCleanPress": false
-              },
-              "aimInputModeOverride": "cursor",
-              "cursorPresetId": "cursor_precision",
-              "rawVectorPresetId": "raw_full_view",
-              "rawVectorReleaseTrigger": "throwButton",
-              "latchThrowOverride": true,
-              "throwStyleToggleTrigger": {
-                "code": "GamepadDpadLeft"
-              },
-              "powerThrowMode": "chargeToMax",
-              "powerThrowChargeSpeed": 150,
-              "defaultThrowStyle": "power"
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "melee",
@@ -26502,11 +25319,11 @@
               "holdToRepeat": false
             },
             {
-              "type": "facing",
               "id": "block-facing-gp",
+              "type": "facing",
               "name": "Aim / Heading Facing",
               "enabled": true,
-              "mode": "fromMovement"
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "vomit",
@@ -26579,80 +25396,17 @@
           "widgets": [
             {
               "id": "move_stick",
-              "name": "Move Stick",
               "type": "joystick",
-              "x": 0.13,
-              "y": 0.72,
-              "scale": 0.175,
-              "color": "#38bdf8",
-              "icon": "🏃",
-              "visibilityCondition": "always",
-              "appearance": "full",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "activationZone": "leftHalf",
-              "followDrag": true,
-              "followDragThreshold": 1,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.1,
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "enableDragCancel": false,
-              "rings": [
-                {
-                  "id": "ring_walk",
-                  "name": "Walk Area",
-                  "innerRadius": 0,
-                  "outerRadius": 1,
-                  "color": "#38bdf8",
-                  "includeBeyondOuter": true,
-                  "icon": "🏃"
-                }
-              ]
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "throw_stick",
-              "name": "Throw",
               "type": "joystick",
-              "x": 0.7260714285714285,
-              "y": 0.4852173913043478,
-              "scale": 0.12,
-              "color": "#f59e0b",
-              "icon": "⚾",
-              "visibilityCondition": "holdingAnyItem",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "followDrag": true,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.28,
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "enableDragCancel": true,
-              "positionLockTrigger": "external",
-              "positionLockGroup": "aim",
-              "rings": [
-                {
-                  "id": "ring_cancel",
-                  "name": "Center / Cancel",
-                  "innerRadius": 0,
-                  "outerRadius": 0.28,
-                  "color": "#ef4444",
-                  "includeBeyondOuter": false
-                },
-                {
-                  "id": "ring_throw_aim",
-                  "name": "Throw Range",
-                  "innerRadius": 0.28,
-                  "outerRadius": 1,
-                  "color": "#f59e0b",
-                  "includeBeyondOuter": true,
-                  "icon": "⚾"
-                }
-              ],
-              "showCharacterRing": true,
-              "tapTogglesPositionLock": false,
-              "followDragThreshold": 1
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "barf_stick",
@@ -26705,231 +25459,77 @@
             },
             {
               "id": "gun_stick",
-              "name": "Gun",
               "type": "joystick",
-              "x": 0.7789285714285715,
-              "y": 0.3556521739130435,
-              "scale": 0.12,
-              "color": "#fb923c",
-              "icon": "🔫",
-              "visibilityCondition": "holdingGun",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "followDrag": true,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.06,
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "enableDragCancel": false,
-              "tapTogglesPositionLock": false,
-              "positionLockTrigger": "external",
-              "positionLockGroup": "aim",
-              "rings": [
-                {
-                  "id": "ring_gun_fire",
-                  "name": "Fire Edge",
-                  "innerRadius": 1,
-                  "outerRadius": 1,
-                  "color": "#fb923c",
-                  "includeBeyondOuter": true,
-                  "edgeOnly": true,
-                  "icon": "🔫"
-                },
-                {
-                  "id": "ring_gun_aim",
-                  "name": "Aim Area",
-                  "innerRadius": 0,
-                  "outerRadius": 1,
-                  "color": "#f97316",
-                  "includeBeyondOuter": true,
-                  "icon": "🎯"
-                }
-              ],
-              "showCharacterRing": true,
-              "followDragThreshold": 1
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "food_stick",
-              "name": "Eat / Food",
               "type": "joystick",
-              "x": 0.7017857142857142,
-              "y": 0.8130434782608696,
-              "scale": 0.12,
-              "color": "#22c55e",
-              "icon": "🍎",
-              "visibilityCondition": "always",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "followDrag": true,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.28,
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "enableDragCancel": true,
-              "rings": [
-                {
-                  "id": "ring_food_deadzone",
-                  "name": "Center Deadzone",
-                  "innerRadius": 0,
-                  "outerRadius": 0.28,
-                  "color": "#94a3b8",
-                  "includeBeyondOuter": false
-                },
-                {
-                  "id": "ring_food_select",
-                  "name": "Selection Range",
-                  "innerRadius": 0.28,
-                  "outerRadius": 1,
-                  "color": "#22c55e",
-                  "includeBeyondOuter": true,
-                  "icon": "🍎"
-                }
-              ],
-              "showCharacterRing": true,
-              "followDragThreshold": 1
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "grab_stick",
-              "name": "Grab / Swap",
               "type": "joystick",
-              "x": 0.7060714285714286,
-              "y": 0.6495652173913044,
-              "scale": 0.12,
-              "color": "#10b981",
-              "icon": "✋",
-              "visibilityCondition": "always",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "followDrag": true,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.25,
-              "tapMaxMs": 220,
-              "holdMinMs": 180,
-              "enableDragCancel": true,
-              "rings": [
-                {
-                  "id": "ring_grab_deadzone",
-                  "name": "Center Deadzone",
-                  "innerRadius": 0,
-                  "outerRadius": 0.25,
-                  "color": "#94a3b8",
-                  "includeBeyondOuter": false
-                },
-                {
-                  "id": "ring_grab_select",
-                  "name": "Selection Range",
-                  "innerRadius": 0.25,
-                  "outerRadius": 1,
-                  "color": "#10b981",
-                  "includeBeyondOuter": true,
-                  "icon": "✋"
-                }
-              ],
-              "showCharacterRing": true,
-              "followDragThreshold": 1
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "throw_style_btn",
-              "name": "Hard Throw Mode",
               "type": "button",
-              "x": 0.08285714285714285,
-              "y": 0.38347826086956527,
-              "scale": 0.078,
-              "color": "#f59e0b",
-              "icon": "💥",
-              "visibilityCondition": "always",
-              "tapMaxMs": 220,
-              "holdMinMs": 220
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "jump_btn",
-              "name": "Jump",
               "type": "switch",
-              "x": 0.8353571428571428,
-              "y": 0.8182608695652174,
-              "scale": 0.085,
-              "color": "#38bdf8",
-              "icon": "🦘",
-              "visibilityCondition": "always",
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "switchAxis": "vertical",
-              "switchTrackLength": 2.2,
-              "switchAppearance": "handleOnlyUntilDragged",
-              "switchSlideMode": "directional",
-              "switchSnapInPlace": true
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "sprint_btn",
-              "name": "Sprint Toggle",
               "type": "button",
-              "x": 0.9321428571428572,
-              "y": 0.8213043478260869,
-              "scale": 0.08,
-              "color": "#f59e0b",
-              "icon": "⚡",
-              "visibilityCondition": "always",
-              "tapMaxMs": 220,
-              "holdMinMs": 220
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "melee_btn",
-              "name": "Melee",
               "type": "button",
-              "x": 0.8821428571428572,
-              "y": 0.5852173913043478,
-              "scale": 0.08,
-              "color": "#a855f7",
-              "icon": "🥊",
-              "visibilityCondition": "hasMelee",
-              "tapMaxMs": 220,
-              "holdMinMs": 220
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "lock_toggle_btn",
-              "name": "Lock Toggle",
               "type": "button",
-              "x": 0.945,
-              "y": 0.285,
-              "scale": 0.07,
-              "color": "#ef4444",
-              "icon": "🔒",
-              "visibilityCondition": "always",
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "lockTargetGroup": "aim"
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             }
           ],
           "rules": [],
           "tags": [],
           "blocks": [
             {
-              "type": "walkSprint",
               "id": "block-touch-walk",
+              "type": "walkSprint",
               "name": "Walk & Sprint",
               "enabled": true,
-              "mode": "analogStick",
-              "touchMoveVectorCode": "Touch:move_stick:ringVec:ring_walk",
-              "sprint": {
-                "code": "Touch:sprint_btn:press",
-                "mode": "toggle",
-                "requireCleanPress": true
-              },
-              "doubleTapDirectionToSprint": false
+              "inheritFromPrefabId": "prefab_player"
             },
             {
-              "type": "jump",
               "id": "block-touch-jump",
+              "type": "jump",
               "name": "Jump",
               "enabled": true,
-              "jump": {
-                "code": "Touch:jump_btn:press",
-                "requireCleanPress": false
-              },
-              "requireCleanPress": false
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "slam",
@@ -26942,16 +25542,11 @@
               }
             },
             {
-              "type": "melee",
               "id": "block-touch-melee",
+              "type": "melee",
               "name": "Melee Combat",
               "enabled": true,
-              "punch": {
-                "code": "Touch:melee_btn:press",
-                "requireCleanPress": true
-              },
-              "punchInMovementDirection": true,
-              "holdToRepeat": false
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "vomit",
@@ -26974,74 +25569,25 @@
               "autoDropAtFullSizeOnDropHold": true
             },
             {
-              "type": "throw",
               "id": "block-touch-throw",
+              "type": "throw",
               "name": "Throwing & Ballistics",
               "enabled": true,
-              "mode": "holdAndRelease",
-              "defaultThrowStyle": "power",
-              "powerThrowMode": "maxForce",
-              "throwStyleToggleTrigger": {
-                "code": "Touch:throw_style_btn:press",
-                "requireCleanPress": true
-              },
-              "chargeTrigger": {
-                "code": "Touch:throw_stick:holdOrDrag",
-                "requireCleanPress": false
-              },
-              "cancelTrigger": {
-                "code": "Touch:throw_stick:dragCancel",
-                "requireCleanPress": false
-              },
-              "enableProximityCancel": false,
-              "touchAimVectorCode": "Touch:throw_stick:ringVec:ring_throw_aim"
+              "inheritFromPrefabId": "prefab_player"
             },
             {
-              "type": "itemInteraction",
               "id": "block-touch-items",
+              "type": "itemInteraction",
               "name": "Item Interaction",
               "enabled": true,
-              "pickup": {
-                "code": null,
-                "requireCleanPress": true
-              },
-              "drop": {
-                "code": "Touch:throw_stick:tap",
-                "requireCleanPress": true
-              },
-              "swap": {
-                "code": "Touch:grab_stick:tapOrHoldOrDragRelease",
-                "requireCleanPress": true
-              },
-              "fireWeapon": {
-                "code": "Touch:gun_stick:ringOrCenterHold:ring_gun_fire",
-                "requireCleanPress": false
-              },
-              "consume": {
-                "code": "Touch:food_stick:tapOrHoldOrDragRelease",
-                "requireCleanPress": false,
-                "mode": "toggle"
-              },
-              "consumeMode": "toggle",
-              "consumeHoldContinue": true,
-              "consumeHoldThresholdMs": 220,
-              "consumeChainPickupOnHold": true,
-              "consumeToggleStopWhenFull": true,
-              "swapRequiresHolding": false,
-              "triggerPickupWhenEmptyHanded": true,
-              "pickupAndConsumeWhenEmpty": true,
-              "pickupAndConsumeSwapNonFood": true,
-              "touchGunAimVectorCode": "Touch:gun_stick:ringVec:ring_gun_aim",
-              "touchGrabAimVectorCode": "Touch:grab_stick:ringVec:ring_grab_select",
-              "touchConsumeAimVectorCode": "Touch:food_stick:ringVec:ring_food_select"
+              "inheritFromPrefabId": "prefab_player"
             },
             {
-              "type": "facing",
               "id": "block-touch-facing",
+              "type": "facing",
               "name": "Heading / Facing",
               "enabled": true,
-              "mode": "fromMovement",
-              "touchAimVectorCode": null
+              "inheritFromPrefabId": "prefab_player"
             }
           ],
           "mockAspectRatio": "19.5/9",
@@ -29326,80 +27872,17 @@
             "widgets": [
               {
                 "id": "move_stick",
-                "name": "Move Stick",
                 "type": "joystick",
-                "x": 0.13,
-                "y": 0.72,
-                "scale": 0.175,
-                "color": "#38bdf8",
-                "icon": "🏃",
-                "visibilityCondition": "always",
-                "appearance": "full",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "activationZone": "leftHalf",
-                "followDrag": true,
-                "followDragThreshold": 1,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.1,
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "enableDragCancel": false,
-                "rings": [
-                  {
-                    "id": "ring_walk",
-                    "name": "Walk Area",
-                    "innerRadius": 0,
-                    "outerRadius": 1,
-                    "color": "#38bdf8",
-                    "includeBeyondOuter": true,
-                    "icon": "🏃"
-                  }
-                ]
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "throw_stick",
-                "name": "Throw",
                 "type": "joystick",
-                "x": 0.7260714285714285,
-                "y": 0.4852173913043478,
-                "scale": 0.12,
-                "color": "#f59e0b",
-                "icon": "⚾",
-                "visibilityCondition": "holdingAnyItem",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "followDrag": true,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.28,
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "enableDragCancel": true,
-                "positionLockTrigger": "external",
-                "positionLockGroup": "aim",
-                "rings": [
-                  {
-                    "id": "ring_cancel",
-                    "name": "Center / Cancel",
-                    "innerRadius": 0,
-                    "outerRadius": 0.28,
-                    "color": "#ef4444",
-                    "includeBeyondOuter": false
-                  },
-                  {
-                    "id": "ring_throw_aim",
-                    "name": "Throw Range",
-                    "innerRadius": 0.28,
-                    "outerRadius": 1,
-                    "color": "#f59e0b",
-                    "includeBeyondOuter": true,
-                    "icon": "⚾"
-                  }
-                ],
-                "showCharacterRing": true,
-                "tapTogglesPositionLock": false,
-                "followDragThreshold": 1
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "tk_move_stick",
@@ -29438,144 +27921,31 @@
               },
               {
                 "id": "gun_stick",
-                "name": "Gun",
                 "type": "joystick",
-                "x": 0.7789285714285715,
-                "y": 0.3556521739130435,
-                "scale": 0.12,
-                "color": "#fb923c",
-                "icon": "🔫",
-                "visibilityCondition": "holdingGun",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "followDrag": true,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.06,
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "enableDragCancel": false,
-                "tapTogglesPositionLock": false,
-                "positionLockTrigger": "external",
-                "positionLockGroup": "aim",
-                "rings": [
-                  {
-                    "id": "ring_gun_fire",
-                    "name": "Fire Edge",
-                    "innerRadius": 1,
-                    "outerRadius": 1,
-                    "color": "#fb923c",
-                    "includeBeyondOuter": true,
-                    "edgeOnly": true,
-                    "icon": "🔫"
-                  },
-                  {
-                    "id": "ring_gun_aim",
-                    "name": "Aim Area",
-                    "innerRadius": 0,
-                    "outerRadius": 1,
-                    "color": "#f97316",
-                    "includeBeyondOuter": true,
-                    "icon": "🎯"
-                  }
-                ],
-                "showCharacterRing": true,
-                "followDragThreshold": 1
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "food_stick",
-                "name": "Eat / Food",
                 "type": "joystick",
-                "x": 0.7017857142857142,
-                "y": 0.8130434782608696,
-                "scale": 0.12,
-                "color": "#22c55e",
-                "icon": "🍎",
-                "visibilityCondition": "always",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "followDrag": true,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.28,
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "enableDragCancel": true,
-                "rings": [
-                  {
-                    "id": "ring_food_deadzone",
-                    "name": "Center Deadzone",
-                    "innerRadius": 0,
-                    "outerRadius": 0.28,
-                    "color": "#94a3b8",
-                    "includeBeyondOuter": false
-                  },
-                  {
-                    "id": "ring_food_select",
-                    "name": "Selection Range",
-                    "innerRadius": 0.28,
-                    "outerRadius": 1,
-                    "color": "#22c55e",
-                    "includeBeyondOuter": true,
-                    "icon": "🍎"
-                  }
-                ],
-                "showCharacterRing": true,
-                "followDragThreshold": 1
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "grab_stick",
-                "name": "Grab / Swap",
                 "type": "joystick",
-                "x": 0.7060714285714286,
-                "y": 0.6495652173913044,
-                "scale": 0.12,
-                "color": "#10b981",
-                "icon": "✋",
-                "visibilityCondition": "always",
-                "appearance": "handleOnlyUntilActive",
-                "handleScale": 0.42,
-                "recenterOnTouch": true,
-                "followDrag": true,
-                "snapBackOnRelease": true,
-                "centerDeadzone": 0.25,
-                "tapMaxMs": 220,
-                "holdMinMs": 180,
-                "enableDragCancel": true,
-                "rings": [
-                  {
-                    "id": "ring_grab_deadzone",
-                    "name": "Center Deadzone",
-                    "innerRadius": 0,
-                    "outerRadius": 0.25,
-                    "color": "#94a3b8",
-                    "includeBeyondOuter": false
-                  },
-                  {
-                    "id": "ring_grab_select",
-                    "name": "Selection Range",
-                    "innerRadius": 0.25,
-                    "outerRadius": 1,
-                    "color": "#10b981",
-                    "includeBeyondOuter": true,
-                    "icon": "✋"
-                  }
-                ],
-                "showCharacterRing": true,
-                "followDragThreshold": 1
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "throw_style_btn",
-                "name": "Hard Throw Mode",
                 "type": "button",
-                "x": 0.08285714285714285,
-                "y": 0.38347826086956527,
-                "scale": 0.078,
-                "color": "#f59e0b",
-                "icon": "💥",
-                "visibilityCondition": "always",
-                "tapMaxMs": 220,
-                "holdMinMs": 220
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               },
               {
                 "id": "flight_btn",
@@ -29646,17 +28016,10 @@
               },
               {
                 "id": "lock_toggle_btn",
-                "name": "Lock Toggle",
                 "type": "button",
-                "x": 0.945,
-                "y": 0.285,
-                "scale": 0.07,
-                "color": "#ef4444",
-                "icon": "🔒",
-                "visibilityCondition": "always",
-                "tapMaxMs": 220,
-                "holdMinMs": 220,
-                "lockTargetGroup": "aim"
+                "inheritFromPrefabId": "prefab_player",
+                "inheritPosition": true,
+                "inheritScale": true
               }
             ],
             "rules": [],
@@ -32206,80 +30569,17 @@
           "widgets": [
             {
               "id": "move_stick",
-              "name": "Move Stick",
               "type": "joystick",
-              "x": 0.13,
-              "y": 0.72,
-              "scale": 0.175,
-              "color": "#38bdf8",
-              "icon": "🏃",
-              "visibilityCondition": "always",
-              "appearance": "full",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "activationZone": "leftHalf",
-              "followDrag": true,
-              "followDragThreshold": 1,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.1,
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "enableDragCancel": false,
-              "rings": [
-                {
-                  "id": "ring_walk",
-                  "name": "Walk Area",
-                  "innerRadius": 0,
-                  "outerRadius": 1,
-                  "color": "#38bdf8",
-                  "includeBeyondOuter": true,
-                  "icon": "🏃"
-                }
-              ]
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "throw_stick",
-              "name": "Throw",
               "type": "joystick",
-              "x": 0.7260714285714285,
-              "y": 0.4852173913043478,
-              "scale": 0.12,
-              "color": "#f59e0b",
-              "icon": "⚾",
-              "visibilityCondition": "holdingAnyItem",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "followDrag": true,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.28,
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "enableDragCancel": true,
-              "positionLockTrigger": "external",
-              "positionLockGroup": "aim",
-              "rings": [
-                {
-                  "id": "ring_cancel",
-                  "name": "Center / Cancel",
-                  "innerRadius": 0,
-                  "outerRadius": 0.28,
-                  "color": "#ef4444",
-                  "includeBeyondOuter": false
-                },
-                {
-                  "id": "ring_throw_aim",
-                  "name": "Throw Range",
-                  "innerRadius": 0.28,
-                  "outerRadius": 1,
-                  "color": "#f59e0b",
-                  "includeBeyondOuter": true,
-                  "icon": "⚾"
-                }
-              ],
-              "showCharacterRing": true,
-              "tapTogglesPositionLock": false,
-              "followDragThreshold": 1
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "tk_move_stick",
@@ -32318,144 +30618,31 @@
             },
             {
               "id": "gun_stick",
-              "name": "Gun",
               "type": "joystick",
-              "x": 0.7789285714285715,
-              "y": 0.3556521739130435,
-              "scale": 0.12,
-              "color": "#fb923c",
-              "icon": "🔫",
-              "visibilityCondition": "holdingGun",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "followDrag": true,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.06,
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "enableDragCancel": false,
-              "tapTogglesPositionLock": false,
-              "positionLockTrigger": "external",
-              "positionLockGroup": "aim",
-              "rings": [
-                {
-                  "id": "ring_gun_fire",
-                  "name": "Fire Edge",
-                  "innerRadius": 1,
-                  "outerRadius": 1,
-                  "color": "#fb923c",
-                  "includeBeyondOuter": true,
-                  "edgeOnly": true,
-                  "icon": "🔫"
-                },
-                {
-                  "id": "ring_gun_aim",
-                  "name": "Aim Area",
-                  "innerRadius": 0,
-                  "outerRadius": 1,
-                  "color": "#f97316",
-                  "includeBeyondOuter": true,
-                  "icon": "🎯"
-                }
-              ],
-              "showCharacterRing": true,
-              "followDragThreshold": 1
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "food_stick",
-              "name": "Eat / Food",
               "type": "joystick",
-              "x": 0.7017857142857142,
-              "y": 0.8130434782608696,
-              "scale": 0.12,
-              "color": "#22c55e",
-              "icon": "🍎",
-              "visibilityCondition": "always",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "followDrag": true,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.28,
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "enableDragCancel": true,
-              "rings": [
-                {
-                  "id": "ring_food_deadzone",
-                  "name": "Center Deadzone",
-                  "innerRadius": 0,
-                  "outerRadius": 0.28,
-                  "color": "#94a3b8",
-                  "includeBeyondOuter": false
-                },
-                {
-                  "id": "ring_food_select",
-                  "name": "Selection Range",
-                  "innerRadius": 0.28,
-                  "outerRadius": 1,
-                  "color": "#22c55e",
-                  "includeBeyondOuter": true,
-                  "icon": "🍎"
-                }
-              ],
-              "showCharacterRing": true,
-              "followDragThreshold": 1
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "grab_stick",
-              "name": "Grab / Swap",
               "type": "joystick",
-              "x": 0.7060714285714286,
-              "y": 0.6495652173913044,
-              "scale": 0.12,
-              "color": "#10b981",
-              "icon": "✋",
-              "visibilityCondition": "always",
-              "appearance": "handleOnlyUntilActive",
-              "handleScale": 0.42,
-              "recenterOnTouch": true,
-              "followDrag": true,
-              "snapBackOnRelease": true,
-              "centerDeadzone": 0.25,
-              "tapMaxMs": 220,
-              "holdMinMs": 180,
-              "enableDragCancel": true,
-              "rings": [
-                {
-                  "id": "ring_grab_deadzone",
-                  "name": "Center Deadzone",
-                  "innerRadius": 0,
-                  "outerRadius": 0.25,
-                  "color": "#94a3b8",
-                  "includeBeyondOuter": false
-                },
-                {
-                  "id": "ring_grab_select",
-                  "name": "Selection Range",
-                  "innerRadius": 0.25,
-                  "outerRadius": 1,
-                  "color": "#10b981",
-                  "includeBeyondOuter": true,
-                  "icon": "✋"
-                }
-              ],
-              "showCharacterRing": true,
-              "followDragThreshold": 1
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "throw_style_btn",
-              "name": "Hard Throw Mode",
               "type": "button",
-              "x": 0.08285714285714285,
-              "y": 0.38347826086956527,
-              "scale": 0.078,
-              "color": "#f59e0b",
-              "icon": "💥",
-              "visibilityCondition": "always",
-              "tapMaxMs": 220,
-              "holdMinMs": 220
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             },
             {
               "id": "flight_btn",
@@ -32526,17 +30713,10 @@
             },
             {
               "id": "lock_toggle_btn",
-              "name": "Lock Toggle",
               "type": "button",
-              "x": 0.945,
-              "y": 0.285,
-              "scale": 0.07,
-              "color": "#ef4444",
-              "icon": "🔒",
-              "visibilityCondition": "always",
-              "tapMaxMs": 220,
-              "holdMinMs": 220,
-              "lockTargetGroup": "aim"
+              "inheritFromPrefabId": "prefab_player",
+              "inheritPosition": true,
+              "inheritScale": true
             }
           ],
           "rules": [],

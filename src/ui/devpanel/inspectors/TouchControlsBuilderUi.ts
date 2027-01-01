@@ -5,6 +5,7 @@ import type {
   TouchVisibilityCondition,
   TouchWidgetConfig,
 } from "../../../input/schema/ControlSchemaTypes.js";
+import { TouchWidgetInheritance } from "../../../input/schema/TouchWidgetInheritance.js";
 import {
   createDefaultLaserGoatTouchConfig,
   getCompatibleTriggerOptions,
@@ -57,19 +58,22 @@ const ACTIVATION_ZONE_OPTIONS: Array<{ value: TouchActivationZone; label: string
 
 export interface TouchBuilderCallbacks {
   getSchema: () => ControlSchema | null;
+  getOwnerPrefabId?: () => string | undefined;
   getSelectedWidgetId: () => string | null;
   setSelectedWidgetId: (id: string | null) => void;
   onMutated: (rerender: boolean) => void;
+  onParentMutated?: (rootPrefabId: string, affectedPrefabIds: string[]) => void;
   onResetLaserGoatPreset: () => void;
 }
 
 export class TouchControlsBuilderUi {
   public static renderStickyMockScreenHtml(
     schema: ControlSchema,
-    selectedWidgetId: string | null
+    selectedWidgetId: string | null,
+    ownerPrefabId?: string
   ): string {
     const touch = schema.touch || { widgets: [], rules: [] };
-    const widgets = touch.widgets || [];
+    const widgets = TouchWidgetInheritance.resolveWidgets(touch.widgets || [], ownerPrefabId);
     const ratioKey = touch.mockAspectRatio || "19.5/9";
     const screenAspect = parseMockAspect(ratioKey);
     const gameAspect = 20 / 14;
@@ -91,6 +95,7 @@ export class TouchControlsBuilderUi {
         if (!w || !w.id) return "";
         const kind = normalizeTouchWidgetType(w.type);
         const isSelected = w.id === selectedWidgetId;
+        const isInherited = Boolean(w.inheritFromPrefabId);
         const color = w.color || "#38bdf8";
         const icon = getWidgetIcon(w);
         const name = getWidgetDisplayName(w);
@@ -232,11 +237,11 @@ export class TouchControlsBuilderUi {
               border-radius: 3px;
               background: ${isSelected ? "rgba(56, 189, 248, 0.92)" : "rgba(15, 23, 42, 0.88)"};
               color: ${isSelected ? "#090d16" : "#f8fafc"};
-              border: 1px solid ${isSelected ? "#7dd3fc" : "rgba(148,163,184,0.35)"};
+              border: 1px solid ${isSelected ? "#7dd3fc" : isInherited ? "rgba(167, 139, 250, 0.6)" : "rgba(148,163,184,0.35)"};
               white-space: nowrap;
               pointer-events: none;
               letter-spacing: 0.01em;
-            ">${esc(name)}</div>
+            ">${isInherited ? "🔗 " : ""}${esc(name)}</div>
             ${isSelected ? `
               <div
                 class="touch-mock-scale-handle"
@@ -373,20 +378,29 @@ export class TouchControlsBuilderUi {
 
   public static renderSelectedWidgetEditorHtml(
     schema: ControlSchema,
-    selectedWidgetId: string | null
+    selectedWidgetId: string | null,
+    ownerPrefabId?: string
   ): string {
-    const widgets = schema.touch?.widgets || [];
-    const widget = widgets.find((w) => w.id === selectedWidgetId);
-    if (!widget) {
+    const rawWidgets = schema.touch?.widgets || [];
+    const widgets = TouchWidgetInheritance.resolveWidgets(rawWidgets, ownerPrefabId);
+    const rawWidget = selectedWidgetId ? rawWidgets.find((w) => w.id === selectedWidgetId) : undefined;
+    const widget = selectedWidgetId ? widgets.find((w) => w.id === selectedWidgetId) : undefined;
+    const renderChipLabel = (w: TouchWidgetConfig): string => {
+      const inhPrefix = w.inheritFromPrefabId ? "🔗" : "";
+      const hasDeps = TouchWidgetInheritance.getDependentPrefabs(ownerPrefabId, w.id).length > 0;
+      const depSuffix = hasDeps ? " 📡" : "";
+      return `${inhPrefix}${esc(getWidgetIcon(w))} ${esc(getWidgetDisplayName(w))}${depSuffix}`;
+    };
+    if (!widget || !rawWidget) {
       return `
         <div style="background: rgba(15, 23, 42, 0.72); border: 1px dashed rgba(148, 163, 184, 0.25); border-radius: 6px; padding: 8px 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-          <span style="font-size: 0.72rem; color: #94a3b8;">Click any UI element on the screen above to edit its name, rings, deadzone, drag behavior, and visibility.</span>
+          <span style="font-size: 0.72rem; color: #94a3b8;">Click any UI element on the screen above to edit its name, inheritance, rings, deadzone, drag behavior, and visibility.</span>
           <div style="display: flex; gap: 4px; flex-wrap: wrap;">
             ${widgets
               .map(
                 (w) => `
-                <button type="button" class="btn-touch-select-chip btn-secondary-action" data-widget-id="${esc(w.id)}" style="font-size: 0.64rem; padding: 2px 7px; border-radius: 4px; border: 1px solid rgba(148,163,184,0.28); background: rgba(255,255,255,0.05); color: #e2e8f0;">
-                  ${esc(getWidgetIcon(w))} ${esc(getWidgetDisplayName(w))}
+                <button type="button" class="btn-touch-select-chip btn-secondary-action" data-widget-id="${esc(w.id)}" style="font-size: 0.64rem; padding: 2px 7px; border-radius: 4px; border: 1px solid ${w.inheritFromPrefabId ? "rgba(167,139,250,0.45)" : "rgba(148,163,184,0.28)"}; background: ${w.inheritFromPrefabId ? "rgba(139,92,246,0.10)" : "rgba(255,255,255,0.05)"}; color: #e2e8f0;">
+                  ${renderChipLabel(w)}
                 </button>`
               )
               .join("")}
@@ -394,6 +408,22 @@ export class TouchControlsBuilderUi {
         </div>
       `;
     }
+
+    const status = TouchWidgetInheritance.getInheritanceStatus(rawWidget, ownerPrefabId);
+    const candidates = TouchWidgetInheritance.getInheritanceCandidates(rawWidget.id, ownerPrefabId);
+    const dependents = TouchWidgetInheritance.getDependentPrefabs(ownerPrefabId, rawWidget.id);
+    const posTied = status.isInheriting && !status.parentMissing && status.inheritPosition;
+    const scaleTied = status.isInheriting && !status.parentMissing && status.inheritScale;
+    const posBadge = status.isInheriting && !status.parentMissing
+      ? posTied
+        ? `<span style="color:#c4b5fd;" title="Tied to parent schema — editing updates parent & all linked schemas">🔗</span>`
+        : `<span style="color:#fbbf24;" title="Local override — editing updates only this schema">✏️</span>`
+      : "";
+    const scaleBadge = status.isInheriting && !status.parentMissing
+      ? scaleTied
+        ? `<span style="color:#c4b5fd;" title="Tied to parent schema — editing updates parent & all linked schemas">🔗</span>`
+        : `<span style="color:#fbbf24;" title="Local override — editing updates only this schema">✏️</span>`
+      : "";
 
     const kind = normalizeTouchWidgetType(widget.type);
     const rings = widget.rings || [];
@@ -420,23 +450,79 @@ export class TouchControlsBuilderUi {
     );
 
     return `
-      <div id="touch-widget-editor-card" style="background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;">
+      <div id="touch-widget-editor-card" style="background: rgba(15, 23, 42, 0.9); border: 1px solid ${status.isInheriting ? "rgba(167, 139, 250, 0.45)" : "rgba(56, 189, 248, 0.35)"}; border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;">
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid rgba(148,163,184,0.15); padding-bottom: 6px;">
           <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
             <span style="font-size: 0.74rem; font-weight: 700; color: #38bdf8;">Editing UI Element:</span>
             ${widgets
               .map(
                 (w) => `
-                <button type="button" class="btn-touch-select-chip btn-secondary-action" data-widget-id="${esc(w.id)}" style="font-size: 0.62rem; padding: 1px 6px; border-radius: 4px; border: 1px solid ${w.id === widget.id ? "#38bdf8" : "rgba(148,163,184,0.22)"}; background: ${w.id === widget.id ? "rgba(56,189,248,0.22)" : "rgba(255,255,255,0.04)"}; color: ${w.id === widget.id ? "#e0f2fe" : "#94a3b8"}; font-weight: ${w.id === widget.id ? "700" : "500"};">
-                  ${esc(getWidgetIcon(w))} ${esc(getWidgetDisplayName(w))}
+                <button type="button" class="btn-touch-select-chip btn-secondary-action" data-widget-id="${esc(w.id)}" style="font-size: 0.62rem; padding: 1px 6px; border-radius: 4px; border: 1px solid ${w.id === widget.id ? "#38bdf8" : w.inheritFromPrefabId ? "rgba(167,139,250,0.45)" : "rgba(148,163,184,0.22)"}; background: ${w.id === widget.id ? "rgba(56,189,248,0.22)" : w.inheritFromPrefabId ? "rgba(139,92,246,0.10)" : "rgba(255,255,255,0.04)"}; color: ${w.id === widget.id ? "#e0f2fe" : "#94a3b8"}; font-weight: ${w.id === widget.id ? "700" : "500"};">
+                  ${renderChipLabel(w)}
                 </button>`
               )
               .join("")}
+            ${dependents.length > 0 ? `
+              <span style="font-size: 0.60rem; padding: 1px 6px; background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.35); color: #6ee7b7; border-radius: 4px; font-weight: 600;" title="Changes to this UI element live-update these schemas">
+                📡 Shared by: ${esc(dependents.map((d) => d.prefabName).join(", "))}
+              </span>
+            ` : ""}
           </div>
           <div style="display: flex; gap: 5px;">
             <button type="button" id="btn-touch-widget-duplicate" class="btn-secondary-action" style="font-size: 0.64rem; padding: 2px 7px; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.3); background: rgba(255,255,255,0.06);">⧉ Duplicate</button>
             <button type="button" id="btn-touch-widget-delete" class="btn-secondary-action" style="font-size: 0.64rem; padding: 2px 7px; color: #ef4444; border: 1px solid rgba(239,68,68,0.35); background: rgba(239,68,68,0.12);">🗑️ Delete</button>
           </div>
+        </div>
+
+        <!-- Inheritance Bar -->
+        <div style="display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; background: ${status.isInheriting ? "rgba(139, 92, 246, 0.10)" : "rgba(255, 255, 255, 0.03)"}; border: 1px solid ${status.isInheriting ? "rgba(167, 139, 250, 0.35)" : "rgba(148, 163, 184, 0.14)"}; border-radius: 4px;">
+          <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <span style="font-size: 0.64rem; font-weight: 700; color: ${status.isInheriting ? "#c4b5fd" : "#94a3b8"};">🔗 Inherit from:</span>
+              <select id="touch-w-inherit-source" class="dev-select" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #f8fafc; border: 1px solid ${status.isInheriting ? "rgba(167, 139, 250, 0.5)" : "rgba(148, 163, 184, 0.28)"}; border-radius: 4px;">
+                <option value="" ${!rawWidget.inheritFromPrefabId ? "selected" : ""}>None (Local / Independent)</option>
+                ${candidates.map((c) => {
+                  const isSel = rawWidget.inheritFromPrefabId === c.prefabId;
+                  const canSelect = (c.hasMatchingWidget && !c.wouldCycle) || isSel;
+                  const suffix = !c.hasMatchingWidget
+                    ? ` (no ${rawWidget.id} element)`
+                    : c.wouldCycle
+                      ? " (cycle)"
+                      : "";
+                  return `<option value="${esc(c.prefabId)}" ${isSel ? "selected" : ""} ${canSelect ? "" : "disabled"}>${esc(c.label + suffix)}</option>`;
+                }).join("")}
+              </select>
+            </div>
+            ${status.isInheriting ? `
+              ${status.parentMissing ? `
+                <span style="font-size: 0.62rem; color: #f59e0b; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 4px; padding: 1px 6px; font-weight: 600;">
+                  ⚠️ Source UI element missing — using local fallback
+                </span>
+              ` : `
+                <span style="font-size: 0.62rem; color: #c4b5fd; background: rgba(139, 92, 246, 0.15); border: 1px solid rgba(167, 139, 250, 0.3); border-radius: 4px; padding: 1px 6px; font-weight: 600;">
+                  ✨ Inherited from ${esc(status.parentLabel || "")} — edits to shared properties update parent &amp; all linked schemas
+                </span>
+              `}
+            ` : ""}
+          </div>
+          ${status.isInheriting && !status.parentMissing ? `
+            <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 4px; border-top: 1px dashed rgba(167, 139, 250, 0.25); font-size: 0.64rem; color: #e2e8f0;">
+              <label style="display: inline-flex; align-items: center; gap: 5px; cursor: pointer;" title="When ON, X & Y position are tied to ${esc(status.parentLabel || "parent")}. When OFF, X & Y are overridden locally on this character.">
+                <input id="touch-w-inherit-pos" type="checkbox" ${status.inheritPosition ? "checked" : ""} />
+                <span>📍 Tie Position (X, Y) to Parent</span>
+                <span style="font-size: 0.58rem; padding: 1px 5px; border-radius: 3px; font-weight: 700; ${status.inheritPosition ? "background: rgba(139,92,246,0.22); color: #ddd6fe; border: 1px solid rgba(167,139,250,0.4);" : "background: rgba(245,158,11,0.16); color: #fde68a; border: 1px solid rgba(251,191,36,0.4);"}">
+                  ${status.inheritPosition ? "🔗 Shared" : "✏️ Local Override"}
+                </span>
+              </label>
+              <label style="display: inline-flex; align-items: center; gap: 5px; cursor: pointer;" title="When ON, Scale (size) is tied to ${esc(status.parentLabel || "parent")}. When OFF, Scale is overridden locally on this character.">
+                <input id="touch-w-inherit-scale" type="checkbox" ${status.inheritScale ? "checked" : ""} />
+                <span>📐 Tie Scale (Size) to Parent</span>
+                <span style="font-size: 0.58rem; padding: 1px 5px; border-radius: 3px; font-weight: 700; ${status.inheritScale ? "background: rgba(139,92,246,0.22); color: #ddd6fe; border: 1px solid rgba(167,139,250,0.4);" : "background: rgba(245,158,11,0.16); color: #fde68a; border: 1px solid rgba(251,191,36,0.4);"}">
+                  ${status.inheritScale ? "🔗 Shared" : "✏️ Local Override"}
+                </span>
+              </label>
+            </div>
+          ` : ""}
         </div>
 
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; align-items: end;">
@@ -462,15 +548,15 @@ export class TouchControlsBuilderUi {
             <input id="touch-w-color" type="color" value="${esc(widget.color || "#38bdf8")}" style="width:100%;height:26px;padding:1px;border-radius:4px;border:1px solid rgba(148,163,184,0.3);background:#0f172a;cursor:pointer;" />
           </label>
           <label style="display:flex;flex-direction:column;gap:2px;font-size:0.62rem;color:#94a3b8;font-weight:700;">
-            <span>X (%)</span>
+            <span>X (%) ${posBadge}</span>
             <input id="touch-w-x" type="number" step="0.5" min="0" max="100" class="dev-input" value="${((widget.x ?? 0.5) * 100).toFixed(1)}" style="font-size:0.72rem;padding:3px 6px;" />
           </label>
           <label style="display:flex;flex-direction:column;gap:2px;font-size:0.62rem;color:#94a3b8;font-weight:700;">
-            <span>Y (%)</span>
+            <span>Y (%) ${posBadge}</span>
             <input id="touch-w-y" type="number" step="0.5" min="0" max="100" class="dev-input" value="${((widget.y ?? 0.5) * 100).toFixed(1)}" style="font-size:0.72rem;padding:3px 6px;" />
           </label>
           <label style="display:flex;flex-direction:column;gap:2px;font-size:0.62rem;color:#94a3b8;font-weight:700;">
-            <span>SCALE (%)</span>
+            <span>SCALE (%) ${scaleBadge}</span>
             <input id="touch-w-scale" type="number" step="0.5" min="4" max="32" class="dev-input" value="${((widget.scale ?? 0.14) * 100).toFixed(1)}" style="font-size:0.72rem;padding:3px 6px;" />
           </label>
           <label style="display:flex;flex-direction:column;gap:2px;font-size:0.62rem;color:#94a3b8;font-weight:700;">
@@ -842,6 +928,8 @@ export class TouchControlsBuilderUi {
     const doc = root.ownerDocument || document;
     const win = doc.defaultView || window;
 
+    const getOwnerPrefabId = (): string | undefined => cb.getOwnerPrefabId?.();
+
     const getWidgets = (): TouchWidgetConfig[] => {
       const schema = cb.getSchema();
       if (!schema) return [];
@@ -850,10 +938,32 @@ export class TouchControlsBuilderUi {
       return schema.touch.widgets;
     };
 
-    const getSelected = (): TouchWidgetConfig | undefined => {
+    const getRawSelected = (): TouchWidgetConfig | undefined => {
       const id = cb.getSelectedWidgetId();
       if (!id) return undefined;
       return getWidgets().find((w) => w.id === id);
+    };
+
+    const getEditableWidget = (wid: string): TouchWidgetConfig | undefined => {
+      const raw = getWidgets().find((w) => w.id === wid);
+      if (!raw) return undefined;
+      return TouchWidgetInheritance.createOverrideTrackingProxy(
+        raw,
+        getOwnerPrefabId(),
+        cb.onParentMutated
+      );
+    };
+
+    const getResolvedWidget = (wid: string): TouchWidgetConfig | undefined => {
+      const raw = getWidgets().find((w) => w.id === wid);
+      if (!raw) return undefined;
+      return TouchWidgetInheritance.resolveWidget(raw, getOwnerPrefabId(), false);
+    };
+
+    const getSelected = (): TouchWidgetConfig | undefined => {
+      const id = cb.getSelectedWidgetId();
+      if (!id) return undefined;
+      return getEditableWidget(id);
     };
 
     // Aspect ratio switcher
@@ -1011,8 +1121,9 @@ export class TouchControlsBuilderUi {
 
           const wid = widgetEl.dataset.widgetId;
           if (!wid) return;
-          const widget = getWidgets().find((w) => w.id === wid);
-          if (!widget) return;
+          const resolvedW = getResolvedWidget(wid);
+          const widget = getEditableWidget(wid);
+          if (!widget || !resolvedW) return;
 
           const didChangeSelection = cb.getSelectedWidgetId() !== wid;
           cb.setSelectedWidgetId(wid);
@@ -1020,23 +1131,29 @@ export class TouchControlsBuilderUi {
           const rect = mockScreen.getBoundingClientRect();
           const startX = e.clientX;
           const startY = e.clientY;
-          const origX = widget.x ?? 0.5;
-          const origY = widget.y ?? 0.5;
+          const origX = resolvedW.x ?? 0.5;
+          const origY = resolvedW.y ?? 0.5;
+          let latestX = origX;
+          let latestY = origY;
           let moved = false;
 
           const onMove = (ev: MouseEvent) => {
             const dx = ev.clientX - startX;
             const dy = ev.clientY - startY;
             if (Math.hypot(dx, dy) > 2) moved = true;
-            widget.x = Math.max(0.03, Math.min(0.97, origX + dx / Math.max(1, rect.width)));
-            widget.y = Math.max(0.04, Math.min(0.96, origY + dy / Math.max(1, rect.height)));
-            widgetEl.style.left = `${widget.x * 100}%`;
-            widgetEl.style.top = `${widget.y * 100}%`;
+            latestX = Math.max(0.03, Math.min(0.97, origX + dx / Math.max(1, rect.width)));
+            latestY = Math.max(0.04, Math.min(0.96, origY + dy / Math.max(1, rect.height)));
+            widgetEl.style.left = `${latestX * 100}%`;
+            widgetEl.style.top = `${latestY * 100}%`;
           };
 
           const onUp = () => {
             win.removeEventListener("mousemove", onMove);
             win.removeEventListener("mouseup", onUp);
+            if (moved) {
+              widget.x = latestX;
+              widget.y = latestY;
+            }
             if (moved || didChangeSelection) {
               cb.onMutated(true);
             }
@@ -1055,28 +1172,34 @@ export class TouchControlsBuilderUi {
 
           const wid = handleEl.dataset.widgetId;
           if (!wid) return;
-          const widget = getWidgets().find((w) => w.id === wid);
-          if (!widget) return;
+          const resolvedW = getResolvedWidget(wid);
+          const widget = getEditableWidget(wid);
+          if (!widget || !resolvedW) return;
           const widgetEl = handleEl.closest(".touch-mock-widget") as HTMLElement | null;
 
           const rect = mockScreen.getBoundingClientRect();
-          const centerX = rect.left + (widget.x ?? 0.5) * rect.width;
-          const centerY = rect.top + (widget.y ?? 0.5) * rect.height;
+          const centerX = rect.left + (resolvedW.x ?? 0.5) * rect.width;
+          const centerY = rect.top + (resolvedW.y ?? 0.5) * rect.height;
           const startDist = Math.max(10, Math.hypot(e.clientX - centerX, e.clientY - centerY));
-          const origScale = widget.scale ?? 0.14;
+          const origScale = resolvedW.scale ?? 0.14;
+          let latestScale = origScale;
+          let resized = false;
 
           const onMove = (ev: MouseEvent) => {
             const curDist = Math.max(10, Math.hypot(ev.clientX - centerX, ev.clientY - centerY));
-            const nextScale = Math.max(0.04, Math.min(0.32, origScale * (curDist / startDist)));
-            widget.scale = nextScale;
+            latestScale = Math.max(0.04, Math.min(0.32, origScale * (curDist / startDist)));
+            resized = true;
             if (widgetEl) {
-              widgetEl.style.height = `${nextScale * 2 * 100}%`;
+              widgetEl.style.height = `${latestScale * 2 * 100}%`;
             }
           };
 
           const onUp = () => {
             win.removeEventListener("mousemove", onMove);
             win.removeEventListener("mouseup", onUp);
+            if (resized) {
+              widget.scale = latestScale;
+            }
             cb.onMutated(true);
           };
 
@@ -1087,12 +1210,37 @@ export class TouchControlsBuilderUi {
     }
 
     // Selected widget editor controls
+    const rawSelected = getRawSelected();
     const selected = getSelected();
-    if (!selected) return;
+    if (!selected || !rawSelected) return;
+
+    const inheritSourceSel = root.querySelector("#touch-w-inherit-source") as HTMLSelectElement | null;
+    inheritSourceSel?.addEventListener("change", () => {
+      const ownerPrefabId = getOwnerPrefabId();
+      const parentId = inheritSourceSel.value;
+      if (!parentId) {
+        TouchWidgetInheritance.detachInheritance(rawSelected, ownerPrefabId);
+      } else {
+        TouchWidgetInheritance.attachInheritance(rawSelected, parentId, ownerPrefabId);
+      }
+      cb.onMutated(true);
+    });
+
+    const inheritPosChk = root.querySelector("#touch-w-inherit-pos") as HTMLInputElement | null;
+    inheritPosChk?.addEventListener("change", () => {
+      TouchWidgetInheritance.setInheritPosition(rawSelected, inheritPosChk.checked, getOwnerPrefabId());
+      cb.onMutated(true);
+    });
+
+    const inheritScaleChk = root.querySelector("#touch-w-inherit-scale") as HTMLInputElement | null;
+    inheritScaleChk?.addEventListener("change", () => {
+      TouchWidgetInheritance.setInheritScale(rawSelected, inheritScaleChk.checked, getOwnerPrefabId());
+      cb.onMutated(true);
+    });
 
     root.querySelector("#btn-touch-widget-delete")?.addEventListener("click", () => {
       const widgets = getWidgets();
-      const idx = widgets.findIndex((w) => w.id === selected.id);
+      const idx = widgets.findIndex((w) => w.id === rawSelected.id);
       if (idx >= 0) {
         widgets.splice(idx, 1);
         cb.setSelectedWidgetId(null);
@@ -1102,14 +1250,18 @@ export class TouchControlsBuilderUi {
 
     root.querySelector("#btn-touch-widget-duplicate")?.addEventListener("click", () => {
       const widgets = getWidgets();
-      const copy = JSON.parse(JSON.stringify(selected)) as TouchWidgetConfig;
+      const resolvedCopy = TouchWidgetInheritance.resolveWidget(rawSelected, getOwnerPrefabId(), true);
+      delete resolvedCopy.inheritFromPrefabId;
+      delete resolvedCopy.inheritWidgetId;
+      delete resolvedCopy.inheritPosition;
+      delete resolvedCopy.inheritScale;
       const suffix = Date.now().toString(36).slice(-4);
-      copy.id = `${selected.id}_${suffix}`;
-      copy.name = `${getWidgetDisplayName(selected)} Copy`;
-      copy.x = Math.min(0.95, (selected.x ?? 0.5) + 0.05);
-      copy.y = Math.max(0.05, (selected.y ?? 0.5) - 0.05);
-      widgets.push(copy);
-      cb.setSelectedWidgetId(copy.id);
+      resolvedCopy.id = `${rawSelected.id}_${suffix}`;
+      resolvedCopy.name = `${getWidgetDisplayName(resolvedCopy)} Copy`;
+      resolvedCopy.x = Math.min(0.95, (resolvedCopy.x ?? 0.5) + 0.05);
+      resolvedCopy.y = Math.max(0.05, (resolvedCopy.y ?? 0.5) - 0.05);
+      widgets.push(resolvedCopy);
+      cb.setSelectedWidgetId(resolvedCopy.id);
       cb.onMutated(true);
     });
 

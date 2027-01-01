@@ -44,6 +44,7 @@ import {
   renderLegendItemsHtml,
   subscribeControlSchemaRevision,
 } from "./input/schema/ControlLegendBuilder.js";
+import { TouchWidgetInheritance } from "./input/schema/TouchWidgetInheritance.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./engine/PlayerNamePolicy.js";
 import {
   ControllerQuickMenu,
@@ -739,7 +740,7 @@ async function bootstrap(): Promise<void> {
     const tChar = gameLoop.playerManager.getTouchSessionEntry()?.character ?? null;
     if (!tChar) return;
     const schema = tChar.controlSchema;
-    const widgets = schema?.touch?.widgets || [];
+    const widgets = TouchWidgetInheritance.resolveWidgets(schema?.touch?.widgets || [], tChar.prefabId ?? undefined);
     touchControlsOverlay.renderFrame(widgets, tChar, null);
   };
 

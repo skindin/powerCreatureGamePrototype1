@@ -11,6 +11,7 @@ import { ControlsInspector } from "../ui/devpanel/inspectors/ControlsInspector.j
 import { ControlSchemaArbiter } from "../input/schema/ControlSchemaArbiter.js";
 import { ModularBlockEvaluator } from "../input/schema/ModularBlockEvaluator.js";
 import { ControlBlockInheritance } from "../input/schema/ControlBlockInheritance.js";
+import { TouchWidgetInheritance } from "../input/schema/TouchWidgetInheritance.js";
 import { TouchControlsRuntime } from "../input/touch/TouchControlsRuntime.js";
 import { projectStickToViewportEdge, resolveRawVectorPresetMaxDistance } from "../input/schema/RawVectorAimHelper.js";
 import {
@@ -1843,7 +1844,7 @@ export class PlayerManager {
       const tChar = tEntry.character;
       if (!tChar.isDying && !(tChar as any).isAwaitingRespawn) {
         const tSchema = ControlsInspector.getActiveSchema(tChar);
-        const touchWidgets = tSchema.touch?.widgets || [];
+        const touchWidgets = TouchWidgetInheritance.resolveWidgets(tSchema.touch?.widgets || [], tChar.prefabId ?? undefined);
         const touchBlocks = tSchema.touch?.blocks || [];
         if (tChar.rollMovementModule?.enabled && !RollMovementCapability.hasRollEnergy(tChar, 1 / 60)) {
           const rollBlk = touchBlocks.find(

@@ -12,6 +12,7 @@ import {
   DefaultControlBlocks,
   DefaultGamepadControlBlocks,
 } from "./presets/DefaultControlSchemas.js";
+import { TouchWidgetInheritance } from "./TouchWidgetInheritance.js";
 
 export type BlockDeviceChannel = "keyboardMouse" | "gamepad" | "touch";
 
@@ -459,6 +460,9 @@ export class ControlBlockInheritance {
     collectFromBlocks(schema.keyboardMouse?.blocks, "keyboardMouse");
     collectFromBlocks(schema.gamepad?.blocks, "gamepad");
     collectFromBlocks(schema.touch?.blocks, "touch");
+    for (const pid of TouchWidgetInheritance.collectReferencedParentPrefabIds(schema)) {
+      referenced.add(pid);
+    }
     return [...referenced];
   }
 
@@ -521,6 +525,9 @@ export class ControlBlockInheritance {
           affectedParentIds.add(p.id);
         }
       }
+    }
+    for (const pid of TouchWidgetInheritance.flushAndStripInheritedWidgets(schema, ownerPrefabId)) {
+      affectedParentIds.add(pid);
     }
     return [...affectedParentIds];
   }
