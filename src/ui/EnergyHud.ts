@@ -171,7 +171,6 @@ export class SinglePlayerHud {
 
             <!-- Unified Track: Energy, Multi-Bus Stamina, and Embedded Modifiers -->
             <div class="energy-hud-track-wrapper hud-energy-track-wrapper hud-track-row" title="Energy & Stamina">
-              <div class="hud-low-energy-beacon"></div>
               <div class="hud-bar-icon-wrap" title="Energy">
                 <span class="hud-bar-icon hud-icon-energy">⚡</span>
               </div>
