@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -31,6 +32,10 @@ public partial class Form1 : Form
     private Button btnResetMatch = null!;
     private Button btnSyncNewCode = null!;
     private Button btnAutoSync = null!;
+    private Panel masterVolumePanel = null!;
+    private Button btnMasterMute = null!;
+    private MasterVolumeSlider masterVolumeSlider = null!;
+    private Label lblMasterVolume = null!;
     private Button btnFullscreen = null!;
     private Button btnDevTools = null!;
     private Button btnBrowser = null!;
@@ -52,6 +57,10 @@ public partial class Form1 : Form
     private bool isDataModified = false;
     private int unpushedCommitsCount = 0;
     private bool autoSyncEnabled = false;
+    private int masterVolumePercent = 100;
+    private bool masterMuted = false;
+    private bool volumeSavePending = false;
+    private System.Windows.Forms.Timer? volumeSaveDebounceTimer = null;
     private bool isSyncingCode = false;
     private string lastAutoSyncAttemptCommit = "";
     private string launcherSettingsPath = "";
@@ -200,6 +209,91 @@ public partial class Form1 : Form
         btnAutoSync = CreateHeaderButton("🔁 Auto: OFF", (s, e) => ToggleAutoSync());
         UpdateAutoSyncButtonAppearance();
 
+        masterVolumePanel = new Panel
+        {
+            Size = new Size(140, 28),
+            BackColor = Color.FromArgb(30, 41, 59),
+            Margin = new Padding(2, 0, 2, 0),
+            Padding = new Padding(1)
+        };
+        masterVolumePanel.Paint += (s, e) =>
+        {
+            using var borderPen = new Pen(Color.FromArgb(51, 65, 85), 1);
+            e.Graphics.DrawRectangle(borderPen, 0, 0, masterVolumePanel.Width - 1, masterVolumePanel.Height - 1);
+        };
+
+        btnMasterMute = new Button
+        {
+            Text = "🔊",
+            Font = new Font("Segoe UI Emoji", 8.5f, FontStyle.Regular),
+            ForeColor = Color.FromArgb(226, 232, 240),
+            BackColor = Color.Transparent,
+            FlatStyle = FlatStyle.Flat,
+            Size = new Size(26, 26),
+            Location = new Point(1, 1),
+            Cursor = Cursors.Hand,
+            TabStop = false
+        };
+        btnMasterMute.FlatAppearance.BorderSize = 0;
+        btnMasterMute.FlatAppearance.MouseOverBackColor = Color.FromArgb(51, 65, 85);
+        btnMasterMute.Click += (s, e) =>
+        {
+            masterMuted = !masterMuted;
+            if (!masterMuted && masterVolumePercent == 0)
+            {
+                masterVolumePercent = 50;
+                masterVolumeSlider.Value = 50;
+            }
+            UpdateMasterVolumeUI();
+            ApplyExeMasterVolume();
+            SaveLauncherSettings();
+        };
+
+        masterVolumeSlider = new MasterVolumeSlider
+        {
+            Size = new Size(74, 26),
+            Location = new Point(27, 1),
+            Value = masterVolumePercent,
+            IsMuted = masterMuted
+        };
+        masterVolumeSlider.ValueChanged += (s, e) =>
+        {
+            masterVolumePercent = masterVolumeSlider.Value;
+            if (masterMuted && masterVolumePercent > 0)
+            {
+                masterMuted = false;
+            }
+            UpdateMasterVolumeUI();
+            ApplyExeMasterVolume();
+            ScheduleSaveLauncherSettings();
+        };
+        masterVolumeSlider.ValueCommitted += (s, e) =>
+        {
+            volumeSaveDebounceTimer?.Stop();
+            volumeSavePending = false;
+            SaveLauncherSettings();
+        };
+
+        lblMasterVolume = new Label
+        {
+            Text = "100%",
+            Font = new Font("Segoe UI", 7.5f, FontStyle.Regular),
+            ForeColor = Color.FromArgb(203, 213, 225),
+            BackColor = Color.Transparent,
+            Size = new Size(35, 26),
+            Location = new Point(101, 1),
+            TextAlign = ContentAlignment.MiddleRight
+        };
+
+        masterVolumePanel.Controls.Add(btnMasterMute);
+        masterVolumePanel.Controls.Add(masterVolumeSlider);
+        masterVolumePanel.Controls.Add(lblMasterVolume);
+        UpdateMasterVolumeUI();
+        toolTip.SetToolTip(masterVolumePanel, "EXE Master Volume (auto-saved)");
+        toolTip.SetToolTip(btnMasterMute, "EXE Master Volume (auto-saved) — Click to mute/unmute");
+        toolTip.SetToolTip(masterVolumeSlider, "EXE Master Volume (auto-saved)");
+        toolTip.SetToolTip(lblMasterVolume, "EXE Master Volume (auto-saved)");
+
         btnFullscreen = CreateHeaderButton("⛶ Fullscreen", (s, e) => ToggleFullscreen());
         btnDevTools = CreateHeaderButton("🛠 DevTools", (s, e) => webView?.CoreWebView2?.OpenDevToolsWindow());
         btnBrowser = CreateHeaderButton("🌐 Browser", (s, e) => OpenInBrowser());
@@ -219,6 +313,7 @@ public partial class Form1 : Form
         buttonFlow.Controls.Add(btnResetMatch);
         buttonFlow.Controls.Add(btnSyncNewCode);
         buttonFlow.Controls.Add(btnAutoSync);
+        buttonFlow.Controls.Add(masterVolumePanel);
         buttonFlow.Controls.Add(btnFullscreen);
         buttonFlow.Controls.Add(btnDevTools);
         buttonFlow.Controls.Add(btnBrowser);
@@ -346,6 +441,13 @@ public partial class Form1 : Form
             var env = await CoreWebView2Environment.CreateAsync(null, ephemeralUserDataFolder, options);
             await webView.EnsureCoreWebView2Async(env);
 
+            ApplyExeMasterVolume();
+            webView.CoreWebView2.IsDocumentPlayingAudioChanged += (s, e) =>
+            {
+                ApplyExeMasterVolume();
+                _ = ReapplyExeMasterVolumeDelayedAsync();
+            };
+
             webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
             webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
             webView.CoreWebView2.Settings.IsZoomControlEnabled = false;
@@ -399,6 +501,7 @@ public partial class Form1 : Form
             {
                 loadingPanel.Visible = false;
                 webView.Visible = true;
+                ApplyExeMasterVolume();
                 if (Form.ActiveForm == this)
                 {
                     webView.Focus();
@@ -411,7 +514,14 @@ public partial class Form1 : Form
 
             // Start background Git status polling every 3 seconds
             gitPollTimer = new System.Windows.Forms.Timer { Interval = 3000 };
-            gitPollTimer.Tick += async (s, e) => await CheckGitStatusAsync();
+            gitPollTimer.Tick += async (s, e) =>
+            {
+                if (webView?.CoreWebView2?.IsDocumentPlayingAudio == true)
+                {
+                    ApplyExeMasterVolume();
+                }
+                await CheckGitStatusAsync();
+            };
             gitPollTimer.Start();
             _ = CheckGitStatusAsync(isInitialBoot: true);
 
@@ -797,6 +907,15 @@ public partial class Form1 : Form
 
     private void CleanupServer()
     {
+        if (volumeSavePending)
+        {
+            volumeSavePending = false;
+            SaveLauncherSettings();
+        }
+        volumeSaveDebounceTimer?.Stop();
+        volumeSaveDebounceTimer?.Dispose();
+        volumeSaveDebounceTimer = null;
+
         gitPollTimer?.Stop();
         gitPollTimer?.Dispose();
         gitPollTimer = null;
@@ -842,6 +961,17 @@ public partial class Form1 : Form
                 {
                     autoSyncEnabled = prop.GetBoolean();
                 }
+                if (doc.RootElement.TryGetProperty("masterVolumePercent", out var volProp) &&
+                    volProp.ValueKind == JsonValueKind.Number &&
+                    volProp.TryGetInt32(out int parsedVol))
+                {
+                    masterVolumePercent = Math.Clamp(parsedVol, 0, 100);
+                }
+                if (doc.RootElement.TryGetProperty("masterMuted", out var muteProp) &&
+                    (muteProp.ValueKind == JsonValueKind.True || muteProp.ValueKind == JsonValueKind.False))
+                {
+                    masterMuted = muteProp.GetBoolean();
+                }
             }
         }
         catch { }
@@ -857,8 +987,116 @@ public partial class Form1 : Form
             {
                 Directory.CreateDirectory(dir);
             }
-            string json = $"{{\"autoSyncEnabled\":{(autoSyncEnabled ? "true" : "false")}}}";
+            string json = JsonSerializer.Serialize(new
+            {
+                autoSyncEnabled,
+                masterVolumePercent,
+                masterMuted
+            });
             File.WriteAllText(launcherSettingsPath, json);
+        }
+        catch { }
+    }
+
+    private void ScheduleSaveLauncherSettings()
+    {
+        volumeSavePending = true;
+        if (volumeSaveDebounceTimer == null)
+        {
+            volumeSaveDebounceTimer = new System.Windows.Forms.Timer { Interval = 150 };
+            volumeSaveDebounceTimer.Tick += (s, e) =>
+            {
+                volumeSaveDebounceTimer?.Stop();
+                if (volumeSavePending)
+                {
+                    volumeSavePending = false;
+                    SaveLauncherSettings();
+                }
+            };
+        }
+
+        volumeSaveDebounceTimer.Stop();
+        volumeSaveDebounceTimer.Start();
+    }
+
+    private void UpdateMasterVolumeUI()
+    {
+        if (masterVolumeSlider != null)
+        {
+            masterVolumeSlider.Value = masterVolumePercent;
+            masterVolumeSlider.IsMuted = masterMuted;
+        }
+
+        bool isEffectivelyMuted = masterMuted || masterVolumePercent <= 0;
+        if (btnMasterMute != null)
+        {
+            btnMasterMute.Text = isEffectivelyMuted ? "🔇" : (masterVolumePercent < 50 ? "🔉" : "🔊");
+            btnMasterMute.ForeColor = isEffectivelyMuted
+                ? Color.FromArgb(248, 113, 113)
+                : Color.FromArgb(226, 232, 240);
+        }
+
+        if (lblMasterVolume != null)
+        {
+            lblMasterVolume.Text = masterMuted ? "MUTE" : $"{masterVolumePercent}%";
+            lblMasterVolume.ForeColor = isEffectivelyMuted
+                ? Color.FromArgb(148, 163, 184)
+                : Color.FromArgb(203, 213, 225);
+        }
+    }
+
+    private void ApplyExeMasterVolume()
+    {
+        try
+        {
+            bool effectiveMute = masterMuted || masterVolumePercent <= 0;
+            var targetPids = new HashSet<uint> { (uint)Environment.ProcessId };
+
+            var core = webView?.CoreWebView2;
+            if (core != null)
+            {
+                try
+                {
+                    core.IsMuted = effectiveMute;
+                }
+                catch { }
+
+                try
+                {
+                    targetPids.Add(core.BrowserProcessId);
+                }
+                catch { }
+
+                try
+                {
+                    foreach (var info in core.Environment.GetProcessInfos())
+                    {
+                        targetPids.Add((uint)info.ProcessId);
+                    }
+                }
+                catch { }
+            }
+
+            AppAudioVolumeController.ApplyVolumeToProcesses(targetPids, masterVolumePercent / 100f, effectiveMute);
+        }
+        catch { }
+    }
+
+    private async Task ReapplyExeMasterVolumeDelayedAsync()
+    {
+        try
+        {
+            await Task.Delay(250);
+            if (!IsDisposed && IsHandleCreated)
+            {
+                BeginInvoke(() => ApplyExeMasterVolume());
+            }
+
+            await Task.Delay(750);
+            if (!IsDisposed && IsHandleCreated)
+            {
+                BeginInvoke(() => ApplyExeMasterVolume());
+            }
         }
         catch { }
     }
