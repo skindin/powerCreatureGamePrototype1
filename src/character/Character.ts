@@ -320,6 +320,12 @@ export class Character extends GameObject {
   public telepunchModule: TelepunchModule | null = null;
   public isTelepunchRequested: boolean = false;
   public telepunchAimDir: { x: number; y: number } | null = null;
+  public telepunchAimPreview: {
+    active: boolean;
+    dirX: number;
+    dirY: number;
+    inCancelZone: boolean;
+  } | null = null;
   public telepunchBulletManager?: BulletManager | null = null;
   public onTelepunchExecuted?: (wave: ActiveTelepunchWave) => void;
 
@@ -963,6 +969,7 @@ export class Character extends GameObject {
     this.showRollTrajectory = false;
     this.isTelepunchRequested = false;
     this.telepunchAimDir = null;
+    this.telepunchAimPreview = null;
     if (this.telepunchModule) {
       this.telepunchModule.activeWaves = [];
     }
@@ -1615,6 +1622,7 @@ export class Character extends GameObject {
       this.flightModule.isDashBallistic = false;
     }
     this.activeDashPreview = null;
+    this.telepunchAimPreview = null;
     this.rollTriggerGauge = null;
     this.rollSteerDirection = null;
     this.rollStickDirection = null;

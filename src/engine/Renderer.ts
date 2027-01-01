@@ -1404,6 +1404,15 @@ export class Renderer {
           this.drawRollTrajectory(char, ppu, arena, visibleCharacters, objects);
         }
         if (
+          char.telepunchAimPreview?.active &&
+          char.telepunchModule?.enabled &&
+          !char.telepunchModule.isBlockedByHeldItem(char) &&
+          !char.isDying &&
+          !(char as any).isAwaitingCharacterSelect
+        ) {
+          this.drawTelepunchAimPreview(char, ppu, arena, visibleCharacters);
+        }
+        if (
           !isRemoteForThisView(char) &&
           !char.isDying &&
           !(char as any).isAwaitingCharacterSelect &&
@@ -2726,6 +2735,188 @@ export class Renderer {
     ctx.arc(charSx, charSy, auraR, 0, Math.PI * 2);
     ctx.strokeStyle = `rgba(216, 180, 254, ${(0.55 + pulse * 0.35).toFixed(2)})`;
     ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * Renders a character-anchored directional aim preview while dragging the touch Telepunch joystick:
+   * shows the exact fan coverage (startOffset, maxRange, arcAngleDeg), animated outward wave pulse,
+   * central direction arrow, and a dashed red cancel ring when dragged back into the cancel zone.
+   */
+  public drawTelepunchAimPreview(
+    char: Character,
+    ppu: number,
+    arena: Arena,
+    visibleCharacters: Character[]
+  ): void {
+    const preview = char.telepunchAimPreview;
+    const mod = char.telepunchModule;
+    if (!preview || !preview.active || !mod || !mod.enabled) return;
+
+    const ctx = this.ctx;
+    const useHover = this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both";
+    const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
+    const useBigger = this.viewSettings.verticalVisuals === "bigger" || this.viewSettings.verticalVisuals === "both";
+
+    const effPos = this.getEffectiveObjectPosition(char, arena, visibleCharacters);
+    const vx = char.visualOffset ? char.visualOffset.x : 0;
+    const vy = char.visualOffset ? char.visualOffset.y : 0;
+    const cx = (effPos.x - vx) * ppu;
+    const cy = (effPos.y - vy - effPos.z * hoverScale) * ppu;
+    const altitudeScale = useBigger ? Renderer.getAltitudeScale(effPos.z, arena.wallHeight) : 1.0;
+    const charR = (char.hasCollider ? char.colliderRadius : (char.colliderModule?.radius ?? 0.36)) * ppu * altitudeScale;
+
+    ctx.save();
+
+    if (preview.inCancelZone) {
+      const cancelR = charR + 5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, cancelR, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.55)";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, cancelR, 0, Math.PI * 2);
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = "#ef4444";
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    const dirMag = Math.hypot(preview.dirX, preview.dirY);
+    const dirX = dirMag > 0.001 ? preview.dirX / dirMag : Math.cos(char.facingAngle ?? 0);
+    const dirY = dirMag > 0.001 ? preview.dirY / dirMag : Math.sin(char.facingAngle ?? 0);
+    const baseAngle = Math.atan2(dirY, dirX);
+
+    const reg = char.properties;
+    const startOffset = mod.getStartOffset(reg);
+    const maxRange = Math.max(startOffset + 0.35, mod.getMaxRange(reg));
+    const maxTravelDist = Math.max(0.35, maxRange - startOffset);
+    const arcHalfRad = (mod.getArcAngleDeg(reg) * 0.5) * (Math.PI / 180);
+
+    const nowMs = performance.now();
+    const nowSec = nowMs * 0.001;
+    const isOnCooldown = !mod.canFireNow(nowMs, reg);
+    const isExhausted = Boolean(mod.consumesEnergy && char.energyPool?.enabled && char.energyPool.isExhausted);
+    const readyAlpha = (isOnCooldown || isExhausted) ? 0.42 : 1.0;
+
+    const ox = cx + dirX * startOffset * ppu;
+    const oy = cy + dirY * startOffset * ppu;
+    const rMax = maxTravelDist * ppu;
+    const startAng = baseAngle - arcHalfRad;
+    const endAng = baseAngle + arcHalfRad;
+
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // 1. Directional fan wedge fill centered at focal origin (ox, oy)
+    const grad = ctx.createRadialGradient(ox, oy, Math.max(2, rMax * 0.05), ox, oy, Math.max(4, rMax));
+    grad.addColorStop(0, "rgba(168, 85, 247, 0.22)");
+    grad.addColorStop(0.65, "rgba(192, 132, 252, 0.11)");
+    grad.addColorStop(1, "rgba(192, 132, 252, 0.03)");
+    ctx.globalAlpha = readyAlpha;
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.arc(ox, oy, rMax, startAng, endAng);
+    ctx.closePath();
+    ctx.fill();
+
+    // 2. Side edge rays and dashed outer reach arc showing exact wave coverage
+    ctx.strokeStyle = "rgba(192, 132, 252, 0.45)";
+    ctx.lineWidth = Math.max(1.2, 1.5 * (ppu / 32));
+    ctx.setLineDash([4, 5]);
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.lineTo(ox + Math.cos(startAng) * rMax, oy + Math.sin(startAng) * rMax);
+    ctx.moveTo(ox, oy);
+    ctx.lineTo(ox + Math.cos(endAng) * rMax, oy + Math.sin(endAng) * rMax);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(216, 180, 254, 0.65)";
+    ctx.lineWidth = Math.max(1.4, 1.8 * (ppu / 32));
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.arc(ox, oy, rMax, startAng, endAng);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 3. Subtle animated outward pulse arc communicating wave propagation direction
+    const u = (nowSec * 1.45) % 1;
+    const pulseR = rMax * (0.12 + 0.86 * u);
+    const pulseAlpha = Math.sin(u * Math.PI) * 0.62 * readyAlpha;
+    if (pulseAlpha > 0.02 && pulseR > 3) {
+      ctx.globalAlpha = pulseAlpha;
+      ctx.strokeStyle = "#e9d5ff";
+      ctx.lineWidth = Math.max(1.5, 2.2 * (ppu / 32));
+      ctx.beginPath();
+      ctx.arc(ox, oy, pulseR, startAng, endAng);
+      ctx.stroke();
+    }
+
+    // 4. Short bright highlight arc on the aiming rim of the character
+    ctx.globalAlpha = readyAlpha * 0.9;
+    ctx.strokeStyle = "#e9d5ff";
+    ctx.lineWidth = Math.max(2.2, 2.8 * (ppu / 32));
+    ctx.beginPath();
+    ctx.arc(cx, cy, charR + 4, baseAngle - 0.65, baseAngle + 0.65);
+    ctx.stroke();
+
+    // 5. Crisp central aim line + chevron arrowhead + focal ignition dot
+    const lineStartX = cx + dirX * (charR + 2);
+    const lineStartY = cy + dirY * (charR + 2);
+    const tipDist = Math.max(10, rMax * 0.72);
+    const tipX = ox + dirX * tipDist;
+    const tipY = oy + dirY * tipDist;
+
+    ctx.globalAlpha = readyAlpha * 0.55;
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.75)";
+    ctx.lineWidth = Math.max(3.6, 4.4 * (ppu / 32));
+    ctx.beginPath();
+    ctx.moveTo(lineStartX, lineStartY);
+    ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+
+    ctx.globalAlpha = readyAlpha * 0.95;
+    ctx.strokeStyle = "#e9d5ff";
+    ctx.lineWidth = Math.max(2.0, 2.4 * (ppu / 32));
+    ctx.beginPath();
+    ctx.moveTo(lineStartX, lineStartY);
+    ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+
+    const headLen = Math.max(8, Math.min(14, 10 * (ppu / 32)));
+    const headSpread = 0.55;
+    ctx.fillStyle = "#e9d5ff";
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.65)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(tipX + dirX * (headLen * 0.35), tipY + dirY * (headLen * 0.35));
+    ctx.lineTo(
+      tipX - Math.cos(baseAngle - headSpread) * headLen,
+      tipY - Math.sin(baseAngle - headSpread) * headLen
+    );
+    ctx.lineTo(
+      tipX - Math.cos(baseAngle + headSpread) * headLen,
+      tipY - Math.sin(baseAngle + headSpread) * headLen
+    );
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Small focal origin dot at (ox, oy)
+    ctx.beginPath();
+    ctx.arc(ox, oy, Math.max(2.5, 3.2 * (ppu / 32)), 0, Math.PI * 2);
+    ctx.fillStyle = "#c084fc";
+    ctx.fill();
+    ctx.strokeStyle = "#e9d5ff";
+    ctx.lineWidth = 1.1;
     ctx.stroke();
 
     ctx.restore();

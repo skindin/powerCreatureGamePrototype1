@@ -1951,12 +1951,14 @@ export class PlayerManager {
         map.set(tEntry.id, packet);
       } else {
         (tChar as any)._touchCharacterRings = null;
+        tChar.telepunchAimPreview = null;
         (tChar as any)._touchSwitchIndicators = null;
         (tChar as any)._touchSuppressGrabHighlight = false;
         (tChar as any)._touchTkCursorPos = null;
       }
     } else if (tEntry) {
       (tEntry.character as any)._touchCharacterRings = null;
+      tEntry.character.telepunchAimPreview = null;
       (tEntry.character as any)._touchSwitchIndicators = null;
       (tEntry.character as any)._touchSuppressGrabHighlight = false;
       (tEntry.character as any)._touchTkCursorPos = null;

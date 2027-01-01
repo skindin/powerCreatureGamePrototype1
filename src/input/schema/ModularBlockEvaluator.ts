@@ -9330,6 +9330,8 @@ export class ModularBlockEvaluator {
       laserAimY = (char.position.y - (char.position.z ?? 0) * laserHoverScale) + laserAimDirY * 5.0;
     }
 
+    char.telepunchAimPreview = null;
+
     // Touch grab/swap & food/eat selection cursors + throw aim override for packet + preview consistency
     if (execCtx.touchStates) {
       const touchItemBlk = blocks.find((blk) => blk && blk.enabled && blk.type === "itemInteraction") as ItemInteractionControlBlock | undefined;
@@ -9468,6 +9470,44 @@ export class ModularBlockEvaluator {
           telepunchAimDirX = tv.x / tm;
           telepunchAimDirY = tv.y / tm;
           char.facingAngle = Math.atan2(telepunchAimDirY, telepunchAimDirX);
+        }
+      }
+      if (
+        touchTelepunchBlk &&
+        char.telepunchModule?.enabled &&
+        !char.telepunchModule.isBlockedByHeldItem(char)
+      ) {
+        const tpWid =
+          getTouchWidgetId(touchTelepunchBlk.touchAimVectorCode) ||
+          getTouchWidgetId(touchTelepunchBlk.trigger?.code);
+        if (tpWid && execCtx.touchStates.isWidgetTouching(tpWid)) {
+          const hasDraggedOut = execCtx.touchStates.hasWidgetDraggedOut(tpWid);
+          const inCancelZone = execCtx.touchStates.isWidgetInCancelZone(tpWid);
+          const aimVec = touchTelepunchBlk.touchAimVectorCode
+            ? getTouchVector(touchTelepunchBlk.touchAimVectorCode)
+            : getTouchVector(`Touch:${tpWid}:rawVector`);
+          const rawVec = getTouchVector(`Touch:${tpWid}:rawVector`);
+          const aimMag = Math.hypot(aimVec.x, aimVec.y);
+          const rawMag = Math.hypot(rawVec.x, rawVec.y);
+          if (hasDraggedOut || aimMag > 0.01) {
+            if (inCancelZone) {
+              char.telepunchAimPreview = {
+                active: true,
+                dirX: Math.cos(char.facingAngle ?? 0),
+                dirY: Math.sin(char.facingAngle ?? 0),
+                inCancelZone: true,
+              };
+            } else if (aimMag > 0.01 || rawMag > 0.04) {
+              const vx = aimMag > 0.01 ? aimVec.x / aimMag : rawVec.x / rawMag;
+              const vy = aimMag > 0.01 ? aimVec.y / aimMag : rawVec.y / rawMag;
+              char.telepunchAimPreview = {
+                active: true,
+                dirX: vx,
+                dirY: vy,
+                inCancelZone: false,
+              };
+            }
+          }
         }
       }
       // Ensure touch melee/telepunch respect optional touchAimVectorCode
