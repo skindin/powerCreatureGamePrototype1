@@ -1,6 +1,6 @@
 {
-  "version": 353,
-  "lastSaved": "2027-01-01T11:55:40.096Z",
+  "version": 354,
+  "lastSaved": "2027-01-01T11:56:49.594Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -13598,8 +13598,8 @@
                 "inheritPosition": false,
                 "inheritScale": true,
                 "type": "button",
-                "x": 0.8642857142857143,
-                "y": 0.5547826086956522
+                "x": 0.8357142857142857,
+                "y": 0.5634782608695652
               },
               {
                 "id": "lock_toggle_btn",
@@ -16355,8 +16355,8 @@
               "inheritPosition": false,
               "inheritScale": true,
               "type": "button",
-              "x": 0.8642857142857143,
-              "y": 0.5547826086956522
+              "x": 0.8357142857142857,
+              "y": 0.5634782608695652
             },
             {
               "id": "lock_toggle_btn",
