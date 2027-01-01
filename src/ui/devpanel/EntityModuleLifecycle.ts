@@ -1141,6 +1141,8 @@ export class EntityModuleLifecycle {
             }
             destChar.energyPool.regenStaminaWhileUsingEnergy = srcChar.energyPool.regenStaminaWhileUsingEnergy;
             destChar.energyPool.recoveryThresholdRatio = srcChar.energyPool.recoveryThresholdRatio;
+            destChar.energyPool.lowEnergyWarningEnabled = srcChar.energyPool.lowEnergyWarningEnabled;
+            destChar.energyPool.lowEnergyWarningPercent = srcChar.energyPool.lowEnergyWarningPercent;
             destChar.energyPool.infiniteEnergy = srcChar.energyPool.infiniteEnergy;
             destChar.energyPool.debugAutoRefillOnEmpty = srcChar.energyPool.debugAutoRefillOnEmpty;
           } else {

@@ -436,6 +436,8 @@ export class PlayerDeltaBuilder {
       "Stamina Regen Rate (W)": "energyPool.staminaRegenRate",
       regenStaminaWhileUsingEnergy: "energyPool.regenStaminaWhileUsingEnergy",
       recoveryThresholdRatio: "energyPool.recoveryThresholdRatio",
+      lowEnergyWarningEnabled: "energyPool.lowEnergyWarningEnabled",
+      lowEnergyWarningPercent: "energyPool.lowEnergyWarningPercent",
       currentEnergy: "energyPool.currentEnergy",
       "Current Energy (J)": "energyPool.currentEnergy",
       energyPoolCapacity: "energyPool.energyPoolCapacity",

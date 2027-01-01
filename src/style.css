@@ -6294,6 +6294,71 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   }
 }
 
+/* Low Energy Warning Flash (strictly on the Energy HUD bar — no center-screen popup) */
+.hud-low-energy-overlay {
+  position: absolute;
+  top: 7px;
+  left: 0;
+  width: 100%;
+  height: 21px;
+  border-radius: 0 0 2px 2px;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 12;
+  transition: opacity 0.15s ease;
+}
+
+.hud-energy-track-wrapper.hud-low-energy-warning .hud-low-energy-overlay {
+  opacity: 1;
+  animation: hud-low-energy-lane-pulse 0.5s ease-in-out infinite alternate;
+}
+
+.hud-energy-track-wrapper.hud-low-energy-warning .energy-hud-track-reservoir {
+  animation: hud-low-energy-track-pulse 0.5s ease-in-out infinite alternate;
+}
+
+.hud-energy-track-wrapper.hud-low-energy-warning .hud-icon-energy {
+  animation: hud-low-energy-icon-pulse 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes hud-low-energy-lane-pulse {
+  0% {
+    background: rgba(239, 68, 68, 0.58);
+    box-shadow: inset 0 0 10px rgba(254, 202, 202, 0.85);
+  }
+
+  100% {
+    background: rgba(239, 68, 68, 0.10);
+    box-shadow: inset 0 0 2px rgba(254, 202, 202, 0.15);
+  }
+}
+
+@keyframes hud-low-energy-track-pulse {
+  0% {
+    border-color: #ef4444;
+    box-shadow: 0 0 16px rgba(239, 68, 68, 0.95), 0 0 6px rgba(251, 191, 36, 0.75);
+  }
+
+  100% {
+    border-color: #f59e0b;
+    box-shadow: 0 0 4px rgba(239, 68, 68, 0.3);
+  }
+}
+
+@keyframes hud-low-energy-icon-pulse {
+  0% {
+    color: #fbbf24;
+    transform: scale(1.0);
+    text-shadow: none;
+  }
+
+  100% {
+    color: #f87171;
+    transform: scale(1.22);
+    text-shadow: 0 0 10px rgba(239, 68, 68, 0.95);
+  }
+}
+
 
 /* ==========================================================================
    Per-Viewport Graphical Control Map Overlay (Tab / Gamepad View Button)

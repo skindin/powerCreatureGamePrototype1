@@ -1130,6 +1130,8 @@ export class EntityModuleCardsHtml {
       const maxStamina = ep.getMaxStamina(char.properties);
       const staminaPct = maxStamina > 0 ? Math.min(100, Math.max(0, (curStamina / maxStamina) * 100)) : 0;
       const curWatts = ep.getCurrentWattage(char.properties);
+      const lowWarnPct = Number((ep.lowEnergyWarningPercent ?? 10).toFixed(1));
+      const lowWarnJoules = Math.round((lowWarnPct / 100) * maxEnergy);
 
       cardHtmlById.set("energyPool", `
         <div class="module-card ${!energyPoolEnabled ? "module-disabled" : ""}" data-module-id="energyPool">
@@ -1183,6 +1185,21 @@ export class EntityModuleCardsHtml {
               <span id="label-energy-recovery-thresh" style="font-family: monospace; font-weight: 600; color: #38bdf8;">${(ep.recoveryThresholdRatio * 100).toFixed(0)}%</span>
             </div>
             <input type="range" id="slider-energy-recovery-thresh" min="0.05" max="0.80" step="0.05" value="${ep.recoveryThresholdRatio}" style="width: 100%;">
+          </div>
+
+          <div class="toggle-row" style="margin-top: 6px; margin-bottom: 4px;">
+            <span style="font-size: 0.8rem; color: #cbd5e1;">Low Energy Warning Flash</span>
+            <input type="checkbox" id="check-energy-low-warning" ${ep.lowEnergyWarningEnabled ? "checked" : ""}>
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 2px; margin-bottom: 6px;">
+            <span style="font-size: 0.78rem; color: #cbd5e1;">
+              Low Energy Threshold
+              <span id="label-energy-low-warning-joules" style="font-size: 0.72rem; color: #94a3b8; font-family: monospace;">(${lowWarnJoules} J)</span>
+            </span>
+            <div style="display: flex; align-items: center; gap: 4px;">
+              <input type="number" id="input-energy-low-warning-pct" min="0" max="100" step="1" value="${lowWarnPct}" style="width: 62px; padding: 2px 6px; background: rgba(15, 23, 42, 0.85); color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 4px; font-family: monospace; font-size: 0.78rem; text-align: right;">
+              <span style="font-size: 0.78rem; color: #94a3b8; font-family: monospace;">%</span>
+            </div>
           </div>
 
           <div class="toggle-row" style="margin-top: 6px; margin-bottom: 2px;">

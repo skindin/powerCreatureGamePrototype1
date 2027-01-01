@@ -350,6 +350,8 @@ export interface SerializedCharacterConfig {
     muscleEfficiency?: number;
     infiniteEnergy?: boolean;
     debugAutoRefillOnEmpty?: boolean;
+    lowEnergyWarningEnabled?: boolean;
+    lowEnergyWarningPercent?: number;
   };
 
   hasWallEdgeAssist?: boolean;
@@ -828,6 +830,8 @@ function serializeCharacterCore(
       muscleEfficiency: char.energyPool.muscleEfficiencyProp?.get(char.properties) ?? 0.25,
       infiniteEnergy: char.energyPool.infiniteEnergy,
       debugAutoRefillOnEmpty: char.energyPool.debugAutoRefillOnEmpty,
+      lowEnergyWarningEnabled: char.energyPool.lowEnergyWarningEnabled,
+      lowEnergyWarningPercent: char.energyPool.lowEnergyWarningPercent,
     };
   } else {
     result.hasEnergyPool = false;
@@ -1381,6 +1385,12 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
           if (config.energyPool.currentEnergy !== undefined && ep.currentEnergyProp) ep.currentEnergyProp.set(config.energyPool.currentEnergy, char.properties);
           if (config.energyPool.infiniteEnergy !== undefined) ep.infiniteEnergy = config.energyPool.infiniteEnergy;
           if (config.energyPool.debugAutoRefillOnEmpty !== undefined) ep.debugAutoRefillOnEmpty = config.energyPool.debugAutoRefillOnEmpty;
+          if (config.energyPool.lowEnergyWarningEnabled !== undefined) {
+            ep.lowEnergyWarningEnabled = Boolean(config.energyPool.lowEnergyWarningEnabled);
+          }
+          if (config.energyPool.lowEnergyWarningPercent !== undefined && Number.isFinite(config.energyPool.lowEnergyWarningPercent)) {
+            ep.lowEnergyWarningPercent = Math.max(0, Math.min(100, config.energyPool.lowEnergyWarningPercent));
+          }
         }
       }
     }

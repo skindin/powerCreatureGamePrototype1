@@ -361,6 +361,8 @@ export class PrefabManager {
         muscleEfficiency: 0.25,
         infiniteEnergy: false,
         debugAutoRefillOnEmpty: false,
+        lowEnergyWarningEnabled: true,
+        lowEnergyWarningPercent: 10,
       },
       hasLaser: true,
       laserModule: {
@@ -513,6 +515,8 @@ export class PrefabManager {
         muscleEfficiency: 0.25,
         infiniteEnergy: false,
         debugAutoRefillOnEmpty: false,
+        lowEnergyWarningEnabled: true,
+        lowEnergyWarningPercent: 10,
       },
       hasRollModule: true,
       rollModule: {
@@ -741,6 +745,8 @@ export class PrefabManager {
         muscleEfficiency: 0.25,
         infiniteEnergy: false,
         debugAutoRefillOnEmpty: false,
+        lowEnergyWarningEnabled: true,
+        lowEnergyWarningPercent: 10,
       },
       hasWalking: true,
       walkingModule: {
@@ -1136,6 +1142,8 @@ export class PrefabManager {
         muscleEfficiency: 0.25,
         infiniteEnergy: false,
         debugAutoRefillOnEmpty: false,
+        lowEnergyWarningEnabled: true,
+        lowEnergyWarningPercent: 25,
       },
       hasFlight: true,
       flightModule: {

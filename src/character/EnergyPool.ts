@@ -96,6 +96,11 @@ export class EnergyPool {
   public recoveryThresholdRatio: number = 0.20;
   public isExhausted: boolean = false;
 
+  /** When enabled, flashes the Energy HUD bar when current energy drops to or below lowEnergyWarningPercent% of maxEnergy. */
+  public lowEnergyWarningEnabled: boolean = true;
+  /** Minimum energy threshold percentage (0..100) that triggers the low-energy warning flash. */
+  public lowEnergyWarningPercent: number = 10;
+
   // Muscle mechanical-to-metabolic efficiency ratio (default 0.25 = 25% efficiency)
   public muscleEfficiencyProp: DynamicProperty;
 
@@ -143,6 +148,8 @@ export class EnergyPool {
     staminaRegenRate?: number;
     regenStaminaWhileUsingEnergy?: boolean;
     recoveryThresholdRatio?: number;
+    lowEnergyWarningEnabled?: boolean;
+    lowEnergyWarningPercent?: number;
     muscleEfficiency?: number;
     infiniteEnergy?: boolean;
     debugAutoRefillOnEmpty?: boolean;
@@ -182,6 +189,14 @@ export class EnergyPool {
 
     if (options?.recoveryThresholdRatio !== undefined) {
       this.recoveryThresholdRatio = options.recoveryThresholdRatio;
+    }
+
+    if (options?.lowEnergyWarningEnabled !== undefined) {
+      this.lowEnergyWarningEnabled = Boolean(options.lowEnergyWarningEnabled);
+    }
+
+    if (options?.lowEnergyWarningPercent !== undefined && Number.isFinite(options.lowEnergyWarningPercent)) {
+      this.lowEnergyWarningPercent = Math.max(0, Math.min(100, options.lowEnergyWarningPercent));
     }
 
     this.muscleEfficiencyProp = new DynamicProperty(options?.muscleEfficiency ?? 0.25);
@@ -266,6 +281,16 @@ export class EnergyPool {
   public getCurrentWattage(registry?: ObjectPropertiesRegistry): number {
     const val = this.currentWattageProp.get(registry);
     return Math.max(val, this.recentPeakWattage);
+  }
+
+  public isLowEnergyWarningActive(registry?: ObjectPropertiesRegistry): boolean {
+    if (!this.enabled || !this.lowEnergyWarningEnabled || this.infiniteEnergy) return false;
+    const maxE = this.getMaxEnergy(registry);
+    if (maxE <= 0) return false;
+    const thresholdPct = Math.max(0, Math.min(100, this.lowEnergyWarningPercent));
+    if (thresholdPct <= 0) return false;
+    const curE = this.getCurrentEnergy(registry);
+    return (curE / maxE) * 100 <= thresholdPct + 0.0001;
   }
 
   // --- Demand and Allocation Telemetry ---

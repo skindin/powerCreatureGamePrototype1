@@ -4189,7 +4189,9 @@
       "currentEnergy": 22000,
       "muscleEfficiency": 0.25,
       "infiniteEnergy": false,
-      "debugAutoRefillOnEmpty": false
+      "debugAutoRefillOnEmpty": false,
+      "lowEnergyWarningEnabled": true,
+      "lowEnergyWarningPercent": 10
     },
     "hasWallEdgeAssist": true,
     "wallEdgeAssistModule": {
@@ -8407,7 +8409,9 @@
           "currentEnergy": 22000,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
-          "debugAutoRefillOnEmpty": false
+          "debugAutoRefillOnEmpty": false,
+          "lowEnergyWarningEnabled": true,
+          "lowEnergyWarningPercent": 10
         },
         "hasWallEdgeAssist": true,
         "wallEdgeAssistModule": {
@@ -14139,7 +14143,9 @@
           "currentEnergy": 24000,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
-          "debugAutoRefillOnEmpty": false
+          "debugAutoRefillOnEmpty": false,
+          "lowEnergyWarningEnabled": true,
+          "lowEnergyWarningPercent": 10
         },
         "hasWallEdgeAssist": true,
         "wallEdgeAssistModule": {
@@ -17626,7 +17632,9 @@
           "currentEnergy": 10000,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
-          "debugAutoRefillOnEmpty": false
+          "debugAutoRefillOnEmpty": false,
+          "lowEnergyWarningEnabled": true,
+          "lowEnergyWarningPercent": 10
         },
         "hasWallEdgeAssist": true,
         "wallEdgeAssistModule": {
@@ -19483,7 +19491,9 @@
           "currentEnergy": 10000,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
-          "debugAutoRefillOnEmpty": false
+          "debugAutoRefillOnEmpty": false,
+          "lowEnergyWarningEnabled": true,
+          "lowEnergyWarningPercent": 10
         },
         "hasWallEdgeAssist": true,
         "wallEdgeAssistModule": {
@@ -23107,7 +23117,9 @@
           "currentEnergy": 24000.000000000007,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
-          "debugAutoRefillOnEmpty": false
+          "debugAutoRefillOnEmpty": false,
+          "lowEnergyWarningEnabled": true,
+          "lowEnergyWarningPercent": 10
         },
         "hasWallEdgeAssist": true,
         "wallEdgeAssistModule": {
@@ -28447,7 +28459,9 @@
           "currentEnergy": 48000,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
-          "debugAutoRefillOnEmpty": false
+          "debugAutoRefillOnEmpty": false,
+          "lowEnergyWarningEnabled": true,
+          "lowEnergyWarningPercent": 25
         },
         "hasWallEdgeAssist": true,
         "wallEdgeAssistModule": {
@@ -33796,7 +33810,9 @@
           "currentEnergy": 22000,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
-          "debugAutoRefillOnEmpty": false
+          "debugAutoRefillOnEmpty": false,
+          "lowEnergyWarningEnabled": true,
+          "lowEnergyWarningPercent": 10
         },
         "hasWallEdgeAssist": true,
         "wallEdgeAssistModule": {

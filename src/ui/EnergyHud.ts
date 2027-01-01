@@ -72,6 +72,8 @@ export class SinglePlayerHud {
   private lowerStaminaFillEl: HTMLElement | null = null;
   private flashStaminaEl: HTMLElement | null = null;
   private flashEnergyEl: HTMLElement | null = null;
+  private energyTrackWrapperEl: HTMLElement | null = null;
+  private lowEnergyOverlayEl: HTMLElement | null = null;
   private staminaCapTickEl: HTMLElement | null = null;
   private exhaustionTickEl: HTMLElement | null = null;
   private tkMinEnergyTickEl: HTMLElement | null = null;
@@ -169,7 +171,7 @@ export class SinglePlayerHud {
             </div>
 
             <!-- Unified Track: Energy, Multi-Bus Stamina, and Embedded Modifiers -->
-            <div class="energy-hud-track-wrapper hud-track-row" title="Energy & Stamina">
+            <div class="energy-hud-track-wrapper hud-energy-track-wrapper hud-track-row" title="Energy & Stamina">
               <div class="hud-bar-icon-wrap" title="Energy">
                 <span class="hud-bar-icon hud-icon-energy">⚡</span>
               </div>
@@ -177,6 +179,7 @@ export class SinglePlayerHud {
                 <!-- Flash Overlays for Denied Actions (Stamina top 6px, Energy bottom 21px) -->
                 <div class="hud-flash-overlay hud-flash-stamina"></div>
                 <div class="hud-flash-overlay hud-flash-energy"></div>
+                <div class="hud-low-energy-overlay"></div>
 
                 <!-- Row 1: Main Bus Stamina (Emerald, Joules) -->
                 <div class="hud-bar-layer hud-bar-lower-stamina" title="Main Stamina (J)"></div>
@@ -228,6 +231,8 @@ export class SinglePlayerHud {
     this.lowerStaminaFillEl = this.rootEl.querySelector(".hud-bar-lower-stamina");
     this.flashStaminaEl = this.rootEl.querySelector(".hud-flash-stamina");
     this.flashEnergyEl = this.rootEl.querySelector(".hud-flash-energy");
+    this.energyTrackWrapperEl = this.rootEl.querySelector(".hud-energy-track-wrapper");
+    this.lowEnergyOverlayEl = this.rootEl.querySelector(".hud-low-energy-overlay");
     this.staminaCapTickEl = this.rootEl.querySelector(".hud-cap-stamina");
     this.exhaustionTickEl = this.rootEl.querySelector(".hud-cap-exhaustion");
     this.tkMinEnergyTickEl = this.rootEl.querySelector(".hud-cap-tk-min");
@@ -246,6 +251,7 @@ export class SinglePlayerHud {
     this.visualHpPct = -1;
     this.visualEnergyPct = -1;
     this.visualMainStaminaPct = -1;
+    this.energyTrackWrapperEl?.classList.remove("hud-low-energy-warning");
     if (this.lastHealthBlockOrderKey !== "" && this.healthBlocksContainerEl) {
       this.healthBlocksContainerEl.textContent = "";
     }
@@ -354,6 +360,14 @@ export class SinglePlayerHud {
     const isAlertActive = Boolean(alert && alert.expiresAt > now && !isStaleExhaustionAlert);
     const flashStamina = isAlertActive && (alert?.limitingResource === "stamina" || alert?.limitingResource === "both");
     const flashEnergy = isAlertActive && (alert?.limitingResource === "energy" || alert?.limitingResource === "both");
+    const isLowEnergyWarning = Boolean(pool?.isLowEnergyWarningActive(props));
+
+    if (this.energyTrackWrapperEl) {
+      const hasLowWarn = this.energyTrackWrapperEl.classList.contains("hud-low-energy-warning");
+      if (isLowEnergyWarning !== hasLowWarn) {
+        this.energyTrackWrapperEl.classList.toggle("hud-low-energy-warning", isLowEnergyWarning);
+      }
+    }
 
     if (this.flashStaminaEl) {
       const has = this.flashStaminaEl.classList.contains("hud-flash-active");
@@ -978,6 +992,7 @@ export class SinglePlayerHud {
     const isStaleExhaustionAlert = Boolean(!isExhausted && alert?.reason?.toLowerCase().includes("exhausted"));
     const isAlertActive = Boolean(alert && alert.expiresAt > now && !isStaleExhaustionAlert);
     const flashEnergy = isAlertActive && (alert?.limitingResource === "energy" || alert?.limitingResource === "both");
+    const isLowEnergyWarning = Boolean(_char.energyPool?.isLowEnergyWarningActive(_char.properties));
 
     // Base energy fill and white baseline line track visualEnergyPct smoothly
     if (this.energyFillEl) {
@@ -986,6 +1001,10 @@ export class SinglePlayerHud {
         SinglePlayerHud.setStyle(this.energyFillEl, "borderRight", "1.5px solid #ffffff");
         SinglePlayerHud.setStyle(this.energyFillEl, "background", "linear-gradient(90deg, #b91c1c, #ef4444, #f87171)");
         SinglePlayerHud.setStyle(this.energyFillEl, "boxShadow", "0 0 12px rgba(239, 68, 68, 0.9)");
+      } else if (isLowEnergyWarning) {
+        SinglePlayerHud.setStyle(this.energyFillEl, "borderRight", "1.5px solid #fecaca");
+        SinglePlayerHud.setStyle(this.energyFillEl, "background", "linear-gradient(90deg, #b91c1c, #ef4444, #f97316)");
+        SinglePlayerHud.setStyle(this.energyFillEl, "boxShadow", "0 0 12px rgba(239, 68, 68, 0.85)");
       } else {
         SinglePlayerHud.setStyle(this.energyFillEl, "borderRight", "1.5px solid #fde68a");
         SinglePlayerHud.setStyle(this.energyFillEl, "background", "linear-gradient(90deg, #b45309, #d97706, #fbbf24)");

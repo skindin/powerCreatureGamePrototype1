@@ -104,6 +104,30 @@ export class EnergyPoolInspector {
       }
     });
 
+    const checkLowWarning = container.querySelector("#check-energy-low-warning") as HTMLInputElement | null;
+    checkLowWarning?.addEventListener("change", () => {
+      ep.lowEnergyWarningEnabled = checkLowWarning.checked;
+    });
+
+    const inputLowWarningPct = container.querySelector("#input-energy-low-warning-pct") as HTMLInputElement | null;
+    const labelLowWarningJoules = container.querySelector("#label-energy-low-warning-joules") as HTMLElement | null;
+    const applyLowWarningPct = (clampInput: boolean) => {
+      if (!inputLowWarningPct) return;
+      const parsed = parseFloat(inputLowWarningPct.value);
+      if (!Number.isFinite(parsed)) return;
+      const clamped = Math.max(0, Math.min(100, parsed));
+      ep.lowEnergyWarningPercent = clamped;
+      if (clampInput && parsed !== clamped) {
+        inputLowWarningPct.value = String(clamped);
+      }
+      if (labelLowWarningJoules) {
+        const maxE = ep.getMaxEnergy(char.properties);
+        labelLowWarningJoules.textContent = `(${Math.round((clamped / 100) * maxE)} J)`;
+      }
+    };
+    inputLowWarningPct?.addEventListener("input", () => applyLowWarningPct(false));
+    inputLowWarningPct?.addEventListener("change", () => applyLowWarningPct(true));
+
     const checkInfinite = container.querySelector("#check-energy-infinite") as HTMLInputElement;
     checkInfinite?.addEventListener("change", () => {
       ep.infiniteEnergy = checkInfinite.checked;
