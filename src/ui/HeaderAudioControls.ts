@@ -75,7 +75,7 @@ export class HeaderAudioControls {
 
       if (muteIcon) muteIcon.textContent = muted ? "🔇" : "🔊";
       muteBtn.classList.toggle("is-muted", muted);
-      muteBtn.title = muted ? "Unmute Audio" : "Mute Audio";
+      muteBtn.title = muted ? "Unmute Music" : "Mute Music (Build Notifications Stay On)";
       muteBtn.setAttribute("aria-pressed", String(muted));
 
       if (volIcon) volIcon.textContent = icon;

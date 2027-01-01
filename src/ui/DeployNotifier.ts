@@ -202,6 +202,9 @@ export class DeployNotifier {
       const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioContextClass) return;
       const ctx = new AudioContextClass();
+      if (ctx.state === "suspended") {
+        void ctx.resume().catch(() => {});
+      }
       const now = ctx.currentTime;
 
       // Soft ascending gear tone: F4 (349.23Hz) -> A4 (440.0Hz)
@@ -216,6 +219,9 @@ export class DeployNotifier {
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.35);
+      window.setTimeout(() => {
+        void ctx.close().catch(() => {});
+      }, 750);
     } catch {
       // Audio context restricted before user interaction; ignore safely
     }
@@ -226,6 +232,9 @@ export class DeployNotifier {
       const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioContextClass) return;
       const ctx = new AudioContextClass();
+      if (ctx.state === "suspended") {
+        void ctx.resume().catch(() => {});
+      }
       const now = ctx.currentTime;
 
       // Warning alert tone: Eb5 (622.25Hz) -> C5 (523.25Hz)
@@ -240,6 +249,9 @@ export class DeployNotifier {
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.45);
+      window.setTimeout(() => {
+        void ctx.close().catch(() => {});
+      }, 750);
     } catch {
       // Audio context restricted before user interaction; ignore safely
     }
@@ -250,6 +262,9 @@ export class DeployNotifier {
       const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioContextClass) return;
       const ctx = new AudioContextClass();
+      if (ctx.state === "suspended") {
+        void ctx.resume().catch(() => {});
+      }
       const now = ctx.currentTime;
 
       // Note 1: E5 (659.25Hz)
@@ -275,6 +290,9 @@ export class DeployNotifier {
       gain2.connect(ctx.destination);
       osc2.start(now + 0.12);
       osc2.stop(now + 0.5);
+      window.setTimeout(() => {
+        void ctx.close().catch(() => {});
+      }, 750);
     } catch {
       // Audio context restricted before user interaction; ignore safely
     }

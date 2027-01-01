@@ -295,7 +295,7 @@ public partial class Form1 : Form
         masterVolumePanel.Controls.Add(lblMasterVolume);
         UpdateMasterVolumeUI();
         toolTip.SetToolTip(masterVolumePanel, "EXE Master Volume (auto-saved)");
-        toolTip.SetToolTip(btnMasterMute, "EXE Master Volume (auto-saved) — Click to mute/unmute");
+        toolTip.SetToolTip(btnMasterMute, "Mute / Unmute Game Music (build status notifications stay audible)");
         toolTip.SetToolTip(masterVolumeSlider, "EXE Master Volume (auto-saved)");
         toolTip.SetToolTip(lblMasterVolume, "EXE Master Volume (auto-saved)");
 
@@ -1054,7 +1054,7 @@ public partial class Form1 : Form
     {
         try
         {
-            bool effectiveMute = masterMuted || masterVolumePercent <= 0;
+            bool muteGameMusic = masterMuted || masterVolumePercent <= 0;
             var targetPids = new HashSet<uint> { (uint)Environment.ProcessId };
 
             var core = webView?.CoreWebView2;
@@ -1062,7 +1062,20 @@ public partial class Form1 : Form
             {
                 try
                 {
-                    core.IsMuted = effectiveMute;
+                    // Always keep WebView2 and OS session unmuted so build status notification chimes stay audible
+                    core.IsMuted = false;
+                }
+                catch { }
+
+                string jsFlag = muteGameMusic ? "true" : "false";
+                try
+                {
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "exeMusicMute", muted = muteGameMusic }));
+                }
+                catch { }
+                try
+                {
+                    _ = core.ExecuteScriptAsync($"window.__pcgExeMusicMuted = {jsFlag}; if (typeof window.__pcgSetExeMusicMuted === 'function') window.__pcgSetExeMusicMuted({jsFlag});");
                 }
                 catch { }
 
@@ -1082,7 +1095,8 @@ public partial class Form1 : Form
                 catch { }
             }
 
-            AppAudioVolumeController.ApplyVolumeToProcesses(targetPids, masterVolumePercent / 100f, effectiveMute);
+            float wasapiLevel = masterVolumePercent > 0 ? (masterVolumePercent / 100f) : 1.0f;
+            AppAudioVolumeController.ApplyVolumeToProcesses(targetPids, wasapiLevel, false);
         }
         catch { }
     }

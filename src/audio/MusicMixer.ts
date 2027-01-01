@@ -123,6 +123,7 @@ export class MusicMixer {
   private backgroundResumeTrackId: string | null = null;
   private masterVolume: number = 0.75;
   private masterMuted: boolean = false;
+  private externalMuted: boolean = false;
 
   // Sequential playlist state
   private playlistLoop: boolean = true;
@@ -142,9 +143,35 @@ export class MusicMixer {
   private constructor() {
     if (!isBrowserEnv()) return;
     this.loadMasterState();
+    this.bindExternalMuteBridge();
     this.bindGestureUnlock();
     this.bindLifecyclePause();
     void this.restorePersistedTracks();
+  }
+
+  private bindExternalMuteBridge(): void {
+    if (!isBrowserEnv()) return;
+    const win = window as any;
+    this.externalMuted = Boolean(win.__pcgExeMusicMuted);
+    win.__pcgSetExeMusicMuted = (muted: boolean) => {
+      this.setExternalMuted(muted);
+    };
+    const webview = win.chrome?.webview;
+    if (webview && typeof webview.addEventListener === "function") {
+      webview.addEventListener("message", (event: { data?: unknown }) => {
+        try {
+          const payload =
+            typeof event?.data === "string"
+              ? JSON.parse(event.data)
+              : event?.data;
+          if (payload && typeof payload === "object" && (payload as any).type === "exeMusicMute") {
+            this.setExternalMuted(Boolean((payload as any).muted));
+          }
+        } catch {
+          // Ignore malformed host messages
+        }
+      });
+    }
   }
 
   public static getInstance(): MusicMixer {
@@ -194,7 +221,7 @@ export class MusicMixer {
       try {
         this.ctx = new AudioCtxCtor();
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.value = this.masterMuted ? 0 : this.masterVolume;
+        this.masterGain.gain.value = (this.masterMuted || this.externalMuted) ? 0 : this.masterVolume;
         this.masterGain.connect(this.ctx.destination);
       } catch {
         this.ctx = null;
@@ -319,7 +346,7 @@ export class MusicMixer {
 
   private applyMasterGain(): void {
     if (!this.ctx || !this.masterGain) return;
-    const target = this.masterMuted ? 0 : this.masterVolume;
+    const target = (this.masterMuted || this.externalMuted) ? 0 : this.masterVolume;
     try {
       this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.015);
     } catch {
@@ -501,6 +528,18 @@ export class MusicMixer {
 
   public isMuted(): boolean {
     return this.masterMuted;
+  }
+
+  public isExternallyMuted(): boolean {
+    return this.externalMuted;
+  }
+
+  public setExternalMuted(muted: boolean): void {
+    const next = Boolean(muted);
+    if (next === this.externalMuted) return;
+    this.externalMuted = next;
+    this.applyMasterGain();
+    this.notify("master");
   }
 
   public setMasterVolume(vol: number, unmuteIfPositive: boolean = true): void {
