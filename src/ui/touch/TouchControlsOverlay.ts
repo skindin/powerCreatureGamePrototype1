@@ -10,6 +10,7 @@ import {
   getNormalizedRingBounds,
   getWidgetIcon,
   normalizeTouchWidgetType,
+  parseTouchSignalCode,
 } from "../../input/touch/TouchSignalCatalog.js";
 
 interface WidgetDomNodes {
@@ -716,6 +717,9 @@ export class TouchControlsOverlay {
     this.runtime.setVisibleWidgetIds(visibleIds);
     const lockDragInfo = this.runtime.getActiveLockDragInfo();
 
+    // Hoist repeated schema block lookups outside the per-widget loop
+    const touchBlocks = char?.controlSchema?.touch?.blocks;
+
     const tkMoveWidget = this.lastWidgets.find(
       (w) => w && w.id === "tk_move_stick" && w.positionLockTrigger === "always"
     );
@@ -729,7 +733,41 @@ export class TouchControlsOverlay {
         const maxHold = Math.max(0.5, reach * 0.92);
         const nx = (char.telekineticTarget.position.x - char.position.x) / maxHold;
         const ny = (char.telekineticTarget.position.y - char.position.y) / maxHold;
-        this.runtime.seedAlwaysLockOffset(tkMoveWidget.id, nx, ny, justResumedControl);
+        const targetMag = Math.hypot(nx, ny);
+        const touchTkBlk = touchBlocks?.find(
+          (b) => b && b.enabled && b.type === "telekinesis"
+        ) as { touchAimVectorCode?: string | null } | undefined;
+        const parsedTkAim = parseTouchSignalCode(touchTkBlk?.touchAimVectorCode);
+        let seedX = nx;
+        let seedY = ny;
+        if (parsedTkAim && parsedTkAim.widgetId === tkMoveWidget.id) {
+          if (parsedTkAim.kind === "ringVec" && parsedTkAim.ringId) {
+            const matchedRing = tkMoveWidget.rings?.find((r) => r && r.id === parsedTkAim.ringId);
+            if (matchedRing) {
+              const { inner, outer } = getNormalizedRingBounds(matchedRing);
+              if (targetMag <= 0.001) {
+                seedX = 0;
+                seedY = 0;
+              } else {
+                const seedMag = inner + Math.min(1, targetMag) * (outer - inner);
+                seedX = (nx / targetMag) * seedMag;
+                seedY = (ny / targetMag) * seedMag;
+              }
+            }
+          } else if (parsedTkAim.kind === "vector") {
+            const inner = Math.max(0, Math.min(0.92, tkMoveWidget.centerDeadzone ?? 0.28));
+            const outer = 1.0;
+            if (targetMag <= 0.001) {
+              seedX = 0;
+              seedY = 0;
+            } else {
+              const seedMag = inner + Math.min(1, targetMag) * (outer - inner);
+              seedX = (nx / targetMag) * seedMag;
+              seedY = (ny / targetMag) * seedMag;
+            }
+          }
+        }
+        this.runtime.seedAlwaysLockOffset(tkMoveWidget.id, seedX, seedY, justResumedControl, tkMoveWidget);
       }
       this.lastTkMovementSuppressed = isTkSuppressedNow;
     } else {
@@ -737,8 +775,6 @@ export class TouchControlsOverlay {
       this.lastTkMovementSuppressed = false;
     }
 
-    // Hoist repeated schema block lookups outside the per-widget loop
-    const touchBlocks = char?.controlSchema?.touch?.blocks;
     const touchWalkBlk = touchBlocks?.find(
       (b) => b && b.enabled && (b.type === "walkSprint" || (b.type as string) === "locomotion")
     ) as { touchMoveVectorCode?: string | null; doubleTapDirectionToSprint?: boolean; sprint?: { code?: string | null; mode?: string } } | undefined;

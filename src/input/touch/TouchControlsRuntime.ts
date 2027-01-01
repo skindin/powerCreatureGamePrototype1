@@ -311,15 +311,56 @@ export class TouchControlsRuntime {
     return Boolean(this.states.get(widgetId)?.altModeActive);
   }
 
+  private evaluateRingsForState(
+    widget: TouchWidgetConfig | undefined,
+    st: LiveTouchWidgetState,
+    dirX: number,
+    dirY: number,
+    rawMag: number,
+    preFollowMag: number
+  ): void {
+    st.activeRingIds.clear();
+    st.ringVectors.clear();
+    for (const r of widget?.rings || []) {
+      if (!r || !r.id) continue;
+      const { inner, outer, includeBeyondOuter, edgeOnly } = getNormalizedRingBounds(r);
+      const inRing = edgeOnly
+        ? (rawMag >= 0.985 || preFollowMag >= 0.985)
+        : (rawMag >= inner && (includeBeyondOuter ? true : rawMag <= outer));
+      if (inRing) {
+        st.activeRingIds.add(r.id);
+        if (edgeOnly) {
+          st.ringVectors.set(
+            r.id,
+            rawMag > 0.001 ? { x: dirX, y: dirY } : { x: 0, y: 0 }
+          );
+        } else if (rawMag > 0.001) {
+          const span = Math.max(0.001, outer - inner);
+          const scaledMag = Math.max(0, Math.min(1, (rawMag - inner) / span));
+          st.ringVectors.set(r.id, {
+            x: dirX * scaledMag,
+            y: dirY * scaledMag,
+          });
+        } else {
+          st.ringVectors.set(r.id, { x: 0, y: 0 });
+        }
+      }
+    }
+  }
+
   public seedAlwaysLockOffset(
     widgetId: string,
     normX: number,
     normY: number,
-    preserveHoldBeforeDrag = false
+    preserveHoldBeforeDrag = false,
+    widget?: TouchWidgetConfig
   ): void {
+    const w = widget ?? this.lastWidgetsById.get(widgetId);
+    if (widget) {
+      this.lastWidgetsById.set(widget.id, widget);
+    }
     let st = this.states.get(widgetId);
     if (!st) {
-      const w = this.lastWidgetsById.get(widgetId);
       if (!w) return;
       st = this.getOrCreateState(w);
     }
@@ -329,10 +370,13 @@ export class TouchControlsRuntime {
     const cx = normX * scale;
     const cy = normY * scale;
     const mag = Math.min(1, len);
+    const cz = w ? Math.max(0, Math.min(0.92, w.centerDeadzone ?? 0.28)) : 0;
+    const dirX = len > 0.001 && mag > 0 ? cx / mag : 0;
+    const dirY = len > 0.001 && mag > 0 ? cy / mag : 0;
     st.lockedActive = true;
     st.lockedOffsetNormX = cx;
     st.lockedOffsetNormY = cy;
-    st.lockedHasDraggedOut = mag > 0.04;
+    st.lockedHasDraggedOut = mag > Math.max(0.04, cz);
     st.lockedIsCenterHold = false;
     st.lockedPreFollowMag = mag;
     if (!preserveHoldBeforeDrag) {
@@ -340,9 +384,17 @@ export class TouchControlsRuntime {
       st.lockedHoldBeforeDrag = false;
     }
     st.rawVector = { x: cx, y: cy };
-    st.vector = { x: cx, y: cy };
+    if (mag > cz) {
+      const denom = Math.max(0.01, 1 - cz);
+      const scaled = Math.min(1, (mag - cz) / denom);
+      st.vector = { x: dirX * scaled, y: dirY * scaled };
+    } else {
+      st.vector = { x: 0, y: 0 };
+    }
     st.rawMag = mag;
-    st.hasDraggedOut = mag > 0.04;
+    st.lastPreFollowMag = mag;
+    st.hasDraggedOut = st.lockedHasDraggedOut;
+    this.evaluateRingsForState(w, st, dirX, dirY, mag, mag);
   }
 
   private getPositionLockTrigger(widget?: TouchWidgetConfig | null): TouchPositionLockTrigger {
@@ -858,15 +910,30 @@ export class TouchControlsRuntime {
       const offX = (otherSt.thumbPxX - otherSt.basePxX) / radiusPx;
       const offY = (otherSt.thumbPxY - otherSt.basePxY) / radiusPx;
       const offLen = Math.hypot(offX, offY);
+      const cz = Math.max(0, Math.min(0.92, otherWidget.centerDeadzone ?? 0));
+      const snapToCenter = otherWidget.appearance === "handleOnlyUntilActive" && cz > 0 && offLen <= cz;
       const clampedScale = offLen > 1 ? 1 / offLen : 1;
       otherSt.holdBeforeDragActive = otherSt.lockedHoldBeforeDrag;
       otherSt.lockedActive = true;
       otherSt.lockHoldProgress = otherSt.positionLockEnabled ? 1 : 0;
-      otherSt.lockedOffsetNormX = offX * clampedScale;
-      otherSt.lockedOffsetNormY = offY * clampedScale;
-      otherSt.lockedHasDraggedOut = otherSt.hasDraggedOut;
+      if (snapToCenter) {
+        otherSt.lockedOffsetNormX = 0;
+        otherSt.lockedOffsetNormY = 0;
+        otherSt.lockedHasDraggedOut = false;
+        otherSt.lockedPreFollowMag = 0;
+        otherSt.rawMag = 0;
+        otherSt.rawVector = { x: 0, y: 0 };
+        otherSt.vector = { x: 0, y: 0 };
+        otherSt.lastPreFollowMag = 0;
+        otherSt.hasDraggedOut = false;
+        this.evaluateRingsForState(otherWidget, otherSt, 0, 0, 0, 0);
+      } else {
+        otherSt.lockedOffsetNormX = offX * clampedScale;
+        otherSt.lockedOffsetNormY = offY * clampedScale;
+        otherSt.lockedHasDraggedOut = otherSt.hasDraggedOut;
+        otherSt.lockedPreFollowMag = otherSt.lastPreFollowMag;
+      }
       otherSt.lockedIsCenterHold = otherSt.isCenterHold;
-      otherSt.lockedPreFollowMag = otherSt.lastPreFollowMag;
       otherSt.pointerId = null;
       otherSt.touching = false;
       otherSt.isDragging = false;
@@ -1245,11 +1312,26 @@ export class TouchControlsRuntime {
             st.isDoubleTapHold = false;
             st.lockedActive = true;
             st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
-            st.lockedOffsetNormX = offX * clampedScale;
-            st.lockedOffsetNormY = offY * clampedScale;
-            st.lockedHasDraggedOut = st.hasDraggedOut;
+            const cz = Math.max(0, Math.min(0.92, widget?.centerDeadzone ?? 0));
+            const snapToCenter = widget?.appearance === "handleOnlyUntilActive" && cz > 0 && offLen <= cz;
+            if (snapToCenter) {
+              st.lockedOffsetNormX = 0;
+              st.lockedOffsetNormY = 0;
+              st.lockedHasDraggedOut = false;
+              st.lockedPreFollowMag = 0;
+              st.rawMag = 0;
+              st.rawVector = { x: 0, y: 0 };
+              st.vector = { x: 0, y: 0 };
+              st.lastPreFollowMag = 0;
+              st.hasDraggedOut = false;
+              this.evaluateRingsForState(widget, st, 0, 0, 0, 0);
+            } else {
+              st.lockedOffsetNormX = offX * clampedScale;
+              st.lockedOffsetNormY = offY * clampedScale;
+              st.lockedHasDraggedOut = st.hasDraggedOut;
+              st.lockedPreFollowMag = st.lastPreFollowMag;
+            }
             st.lockedIsCenterHold = st.isCenterHold;
-            st.lockedPreFollowMag = st.lastPreFollowMag;
             st.pointerId = null;
             st.touching = false;
             st.pendingDeltaPxX = 0;
@@ -2199,33 +2281,7 @@ export class TouchControlsRuntime {
     }
 
     // Evaluate all configured rings (overlapping rings allowed, including inner=0 outer=1 alongside [0..cz]!)
-    st.activeRingIds.clear();
-    st.ringVectors.clear();
-    for (const r of widget.rings || []) {
-      if (!r || !r.id) continue;
-      const { inner, outer, includeBeyondOuter, edgeOnly } = getNormalizedRingBounds(r);
-      const inRing = edgeOnly
-        ? (rawMag >= 0.985 || preFollowMag >= 0.985)
-        : (rawMag >= inner && (includeBeyondOuter ? true : rawMag <= outer));
-      if (inRing) {
-        st.activeRingIds.add(r.id);
-        if (edgeOnly) {
-          st.ringVectors.set(
-            r.id,
-            rawMag > 0.001 ? { x: dirX, y: dirY } : { x: 0, y: 0 }
-          );
-        } else if (rawMag > 0.001) {
-          const span = Math.max(0.001, outer - inner);
-          const scaledMag = Math.max(0, Math.min(1, (rawMag - inner) / span));
-          st.ringVectors.set(r.id, {
-            x: dirX * scaledMag,
-            y: dirY * scaledMag,
-          });
-        } else {
-          st.ringVectors.set(r.id, { x: 0, y: 0 });
-        }
-      }
-    }
+    this.evaluateRingsForState(widget, st, dirX, dirY, rawMag, preFollowMag);
   }
 
   public stepFrame(now: number, widgets: TouchWidgetConfig[]): TouchExecutionState {

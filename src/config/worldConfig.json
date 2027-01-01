@@ -27898,7 +27898,7 @@
                 "followDrag": true,
                 "followDragThreshold": 1,
                 "snapBackOnRelease": true,
-                "centerDeadzone": 0,
+                "centerDeadzone": 0.25,
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "enableDragCancel": false,
@@ -27906,9 +27906,17 @@
                 "showCharacterRing": true,
                 "rings": [
                   {
+                    "id": "ring_tk_deadzone",
+                    "name": "Under Character",
+                    "innerRadius": 0,
+                    "outerRadius": 0.25,
+                    "color": "#94a3b8",
+                    "includeBeyondOuter": false
+                  },
+                  {
                     "id": "ring_tk_move",
                     "name": "Object Reach",
-                    "innerRadius": 0,
+                    "innerRadius": 0.25,
                     "outerRadius": 1,
                     "color": "#a855f7",
                     "icon": "🪄",
@@ -28069,7 +28077,7 @@
                 "id": "block-touch-telekinesis",
                 "name": "Telekinesis Object Move",
                 "enabled": true,
-                "touchAimVectorCode": "Touch:tk_move_stick:rawVector",
+                "touchAimVectorCode": "Touch:tk_move_stick:ringVec:ring_tk_move",
                 "elevationMode": "fixedSurfaceOffset",
                 "floatHeight": 1.5,
                 "floatActivationMode": "hold",
@@ -30597,7 +30605,7 @@
               "followDrag": true,
               "followDragThreshold": 1,
               "snapBackOnRelease": true,
-              "centerDeadzone": 0,
+              "centerDeadzone": 0.25,
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "enableDragCancel": false,
@@ -30605,9 +30613,17 @@
               "showCharacterRing": true,
               "rings": [
                 {
+                  "id": "ring_tk_deadzone",
+                  "name": "Under Character",
+                  "innerRadius": 0,
+                  "outerRadius": 0.25,
+                  "color": "#94a3b8",
+                  "includeBeyondOuter": false
+                },
+                {
                   "id": "ring_tk_move",
                   "name": "Object Reach",
-                  "innerRadius": 0,
+                  "innerRadius": 0.25,
                   "outerRadius": 1,
                   "color": "#a855f7",
                   "icon": "🪄",
@@ -30768,7 +30784,7 @@
               "id": "block-touch-telekinesis",
               "name": "Telekinesis Object Move",
               "enabled": true,
-              "touchAimVectorCode": "Touch:tk_move_stick:rawVector",
+              "touchAimVectorCode": "Touch:tk_move_stick:ringVec:ring_tk_move",
               "elevationMode": "fixedSurfaceOffset",
               "floatHeight": 1.5,
               "floatActivationMode": "hold",
