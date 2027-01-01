@@ -62,7 +62,12 @@ public partial class Form1 : Form
     private bool volumeSavePending = false;
     private System.Windows.Forms.Timer? volumeSaveDebounceTimer = null;
     private bool isSyncingCode = false;
+    private bool isCheckingGitStatus = false;
     private string lastAutoSyncAttemptCommit = "";
+    private string lastAutoSyncFailedCommit = "";
+    private int autoSyncFailCount = 0;
+    private DateTime nextAutoSyncRetryUtc = DateTime.MinValue;
+    private const int MaxAutoSyncRetriesPerCommit = 2;
     private string launcherSettingsPath = "";
     private System.Windows.Forms.Timer? gitPollTimer = null;
 
@@ -1127,16 +1132,23 @@ public partial class Form1 : Form
         autoSyncEnabled = !autoSyncEnabled;
         SaveLauncherSettings();
         UpdateAutoSyncButtonAppearance();
-        if (autoSyncEnabled && !isSyncingCode && !string.IsNullOrEmpty(bootCommit) && !string.IsNullOrEmpty(latestCommit) && bootCommit != latestCommit)
+        if (autoSyncEnabled)
         {
-            lastAutoSyncAttemptCommit = latestCommit;
-            _ = HandleSyncNewCodeClickAsync(isAutoTriggered: true);
+            lastAutoSyncFailedCommit = "";
+            autoSyncFailCount = 0;
+            nextAutoSyncRetryUtc = DateTime.MinValue;
+            if (!isSyncingCode && !string.IsNullOrEmpty(bootCommit) && !string.IsNullOrEmpty(latestCommit) && bootCommit != latestCommit)
+            {
+                lastAutoSyncAttemptCommit = latestCommit;
+                _ = HandleSyncNewCodeClickAsync(isAutoTriggered: true);
+            }
         }
     }
 
     private async Task CheckGitStatusAsync(bool isInitialBoot = false)
     {
-        if (currentPort <= 0) return;
+        if (currentPort <= 0 || isCheckingGitStatus) return;
+        isCheckingGitStatus = true;
         try
         {
             var resp = await devClient.GetAsync($"http://127.0.0.1:{currentPort}/api/dev/git-status");
@@ -1218,7 +1230,21 @@ public partial class Form1 : Form
                         btnSyncNewCode.BackColor = Color.FromArgb(15, 30, 50);
                         toolTip.SetToolTip(btnSyncNewCode, $"Antigravity pushed code {latestCommit} (you are on {bootCommit}). Click to compile & test.");
 
-                        if (autoSyncEnabled && !isSyncingCode && latestCommit != lastAutoSyncAttemptCommit)
+                        if (!string.IsNullOrEmpty(lastAutoSyncFailedCommit) && latestCommit != lastAutoSyncFailedCommit)
+                        {
+                            lastAutoSyncFailedCommit = "";
+                            autoSyncFailCount = 0;
+                            nextAutoSyncRetryUtc = DateTime.MinValue;
+                        }
+
+                        bool isNewCommitToTry = latestCommit != lastAutoSyncAttemptCommit;
+                        bool isRetryDue =
+                            latestCommit == lastAutoSyncFailedCommit &&
+                            autoSyncFailCount > 0 &&
+                            autoSyncFailCount <= MaxAutoSyncRetriesPerCommit &&
+                            DateTime.UtcNow >= nextAutoSyncRetryUtc;
+
+                        if (autoSyncEnabled && !isSyncingCode && (isNewCommitToTry || isRetryDue))
                         {
                             lastAutoSyncAttemptCommit = latestCommit;
                             _ = HandleSyncNewCodeClickAsync(isAutoTriggered: true);
@@ -1236,6 +1262,10 @@ public partial class Form1 : Form
             }
         }
         catch { }
+        finally
+        {
+            isCheckingGitStatus = false;
+        }
     }
 
     private async Task HandlePushDataClickAsync()
@@ -1377,6 +1407,12 @@ public partial class Form1 : Form
     private async Task HandleSyncNewCodeClickAsync(bool isAutoTriggered = false)
     {
         if (isSyncingCode) return;
+        if (!isAutoTriggered)
+        {
+            lastAutoSyncFailedCommit = "";
+            autoSyncFailCount = 0;
+            nextAutoSyncRetryUtc = DateTime.MinValue;
+        }
         isSyncingCode = true;
         btnSyncNewCode.Enabled = false;
         btnSyncNewCode.Text = isAutoTriggered ? "⏳ Auto-Syncing..." : "⏳ Syncing...";
@@ -1395,9 +1431,13 @@ public partial class Form1 : Form
                     ? "✅ Auto-synced new code! Reloading..."
                     : (isRebuild ? "✅ Code snapshot rebuilt! Reloading..." : "⚡ Code is up to date! Refreshing...");
                 statusLabel.ForeColor = Color.FromArgb(74, 222, 128);
+                toolTip?.SetToolTip(statusLabel, "");
                 await CheckGitStatusAsync();
                 bootCommit = latestCommit; // update baseline
                 lastAutoSyncAttemptCommit = latestCommit;
+                lastAutoSyncFailedCommit = "";
+                autoSyncFailCount = 0;
+                nextAutoSyncRetryUtc = DateTime.MinValue;
                 btnSyncNewCode.Text = "🚀 Sync New Code";
                 webView?.Reload();
 
@@ -1417,25 +1457,78 @@ public partial class Form1 : Form
             }
             else
             {
-                lastAutoSyncAttemptCommit = "";
+                string fullDetails = content;
+                string summary = "";
+                try
+                {
+                    using var errDoc = JsonDocument.Parse(content);
+                    if (errDoc.RootElement.TryGetProperty("details", out var detProp) && detProp.ValueKind == JsonValueKind.String)
+                    {
+                        fullDetails = detProp.GetString() ?? content;
+                    }
+                    else if (errDoc.RootElement.TryGetProperty("error", out var errProp) && errProp.ValueKind == JsonValueKind.String)
+                    {
+                        fullDetails = errProp.GetString() ?? content;
+                    }
+                }
+                catch { }
+                foreach (var line in fullDetails.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var trimmed = line.Trim();
+                    if (!string.IsNullOrEmpty(trimmed))
+                    {
+                        summary = trimmed.Length > 140 ? trimmed.Substring(0, 140) + "..." : trimmed;
+                        break;
+                    }
+                }
+                toolTip?.SetToolTip(statusLabel, string.IsNullOrEmpty(fullDetails) ? summary : fullDetails);
+
+                lastAutoSyncAttemptCommit = latestCommit;
                 if (!isAutoTriggered)
                 {
-                    MessageBox.Show($"Cannot sync code:\n{content}", "Sync / Build Blocked", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show($"Cannot sync code:\n{fullDetails}", "Sync / Build Blocked", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    statusLabel.Text = "⚠️ Sync blocked (compilation error)";
+                    statusLabel.ForeColor = Color.FromArgb(248, 113, 113);
                 }
-                statusLabel.Text = isAutoTriggered ? "⚠️ Auto-sync waiting (build/tsc busy)" : "⚠️ Sync blocked (compilation error)";
-                statusLabel.ForeColor = Color.FromArgb(248, 113, 113);
+                else if ((int)resp.StatusCode == 409)
+                {
+                    lastAutoSyncFailedCommit = latestCommit;
+                    nextAutoSyncRetryUtc = DateTime.UtcNow.AddSeconds(5);
+                    statusLabel.Text = "🟡 Sync already in progress...";
+                    statusLabel.ForeColor = Color.FromArgb(253, 224, 71);
+                }
+                else
+                {
+                    lastAutoSyncFailedCommit = latestCommit;
+                    autoSyncFailCount++;
+                    int delaySec = autoSyncFailCount == 1 ? 12 : 25;
+                    nextAutoSyncRetryUtc = DateTime.UtcNow.AddSeconds(delaySec);
+                    statusLabel.Text = autoSyncFailCount > MaxAutoSyncRetriesPerCommit
+                        ? "⚠️ Auto-sync paused (compile/build error) — click Sync"
+                        : $"⚠️ Auto-sync blocked (retry in {delaySec}s)";
+                    statusLabel.ForeColor = Color.FromArgb(248, 113, 113);
+                }
             }
         }
         catch (Exception ex)
         {
-            lastAutoSyncAttemptCommit = "";
+            toolTip?.SetToolTip(statusLabel, ex.Message);
+            lastAutoSyncAttemptCommit = latestCommit;
             if (!isAutoTriggered)
             {
                 MessageBox.Show($"Sync error: {ex.Message}", "Sync Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                statusLabel.Text = "⚠️ Sync error";
+                statusLabel.ForeColor = Color.FromArgb(248, 113, 113);
             }
             else
             {
-                statusLabel.Text = "⚠️ Auto-sync error (will retry)";
+                lastAutoSyncFailedCommit = latestCommit;
+                autoSyncFailCount++;
+                int delaySec = autoSyncFailCount == 1 ? 12 : 25;
+                nextAutoSyncRetryUtc = DateTime.UtcNow.AddSeconds(delaySec);
+                statusLabel.Text = autoSyncFailCount > MaxAutoSyncRetriesPerCommit
+                    ? "⚠️ Auto-sync paused (error) — click Sync"
+                    : $"⚠️ Auto-sync error (retry in {delaySec}s)";
                 statusLabel.ForeColor = Color.FromArgb(248, 113, 113);
             }
         }

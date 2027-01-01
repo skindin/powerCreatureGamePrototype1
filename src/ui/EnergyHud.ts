@@ -73,7 +73,6 @@ export class SinglePlayerHud {
   private flashStaminaEl: HTMLElement | null = null;
   private flashEnergyEl: HTMLElement | null = null;
   private energyTrackWrapperEl: HTMLElement | null = null;
-  private lowEnergyOverlayEl: HTMLElement | null = null;
   private staminaCapTickEl: HTMLElement | null = null;
   private exhaustionTickEl: HTMLElement | null = null;
   private tkMinEnergyTickEl: HTMLElement | null = null;
@@ -235,7 +234,6 @@ export class SinglePlayerHud {
     this.flashStaminaEl = this.rootEl.querySelector(".hud-flash-stamina");
     this.flashEnergyEl = this.rootEl.querySelector(".hud-flash-energy");
     this.energyTrackWrapperEl = this.rootEl.querySelector(".hud-energy-track-wrapper");
-    this.lowEnergyOverlayEl = this.rootEl.querySelector(".hud-low-energy-overlay");
     this.staminaCapTickEl = this.rootEl.querySelector(".hud-cap-stamina");
     this.exhaustionTickEl = this.rootEl.querySelector(".hud-cap-exhaustion");
     this.tkMinEnergyTickEl = this.rootEl.querySelector(".hud-cap-tk-min");

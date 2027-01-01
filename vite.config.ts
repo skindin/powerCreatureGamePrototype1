@@ -7,10 +7,11 @@ import localtunnel from 'localtunnel';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { exec, execSync } from 'node:child_process';
+import { exec, execFile, execSync } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 import { getAllFeedback, createFeedback, updateFeedbackStatus } from './server/feedbackStore.js';
 
@@ -264,6 +265,7 @@ function autoTunnelPlugin(): Plugin {
   let cachedGitStatus: any = null;
   let lastGitStatusCheck = 0;
   let inFlightGitCheck: Promise<any> | null = null;
+  let isSyncRebuildInProgress = false;
 
   async function getGitStatusAsync() {
     const now = Date.now();
@@ -1010,59 +1012,78 @@ function autoTunnelPlugin(): Plugin {
             return;
           }
 
-          let currentHead = '';
-          try {
-            currentHead = execSync('git rev-parse --short HEAD', { encoding: 'utf8', timeout: 2000 }).trim();
-          } catch { }
-
-          // Pre-flight type check to prevent compiling broken code mid-agent-edit
-          try {
-            console.log('🔍 [SyncRebuild] Checking TypeScript compilation...');
-            const tscPath = path.resolve(__dirname, 'node_modules/typescript/bin/tsc');
-            execSync(`"${process.execPath}" "${tscPath}" --noEmit`, { encoding: 'utf8', timeout: 20000, stdio: 'pipe' });
-          } catch (tscErr: any) {
-            const details = tscErr.stdout || tscErr.stderr || tscErr.message;
-            console.warn('⚠️ [SyncRebuild] TypeScript errors detected. Aborting rebuild snapshot:', details);
-            res.statusCode = 422;
+          if (isSyncRebuildInProgress) {
+            res.statusCode = 409;
             res.end(JSON.stringify({
               success: false,
-              error: 'TypeScript compile errors detected. An agent may be actively editing code.',
-              details,
+              busy: true,
+              error: 'Sync rebuild already in progress.',
             }));
             return;
           }
 
+          isSyncRebuildInProgress = true;
           try {
-            console.log('🔄 [SyncRebuild] Dropping old snapshot and compiling new client & server snapshot...');
-            await build({ build: { emptyOutDir: false } });
-            await build({ build: { ssr: 'src/server/UniversalRoomManager.ts', outDir: 'server/dist', emptyOutDir: false } });
-
+            let currentHead = '';
             try {
-              const srcCfg = path.resolve(__dirname, 'src/config/worldConfig.json');
-              const dstCfg = path.resolve(__dirname, 'dist/config/worldConfig.json');
-              if (fs.existsSync(srcCfg)) {
-                fs.mkdirSync(path.dirname(dstCfg), { recursive: true });
-                fs.copyFileSync(srcCfg, dstCfg);
-              }
+              currentHead = execSync('git rev-parse --short HEAD', { encoding: 'utf8', timeout: 2000 }).trim();
             } catch { }
 
-            // Reload server simulation with the new code snapshot
-            await loadServerSnapshot(true);
+            // Pre-flight type check to prevent compiling broken code mid-agent-edit
+            try {
+              console.log('🔍 [SyncRebuild] Checking TypeScript compilation...');
+              const tscPath = path.resolve(__dirname, 'node_modules/typescript/bin/tsc');
+              await execFileAsync(process.execPath, [tscPath, '--noEmit'], {
+                encoding: 'utf8',
+                timeout: 60000,
+                maxBuffer: 4 * 1024 * 1024,
+              });
+            } catch (tscErr: any) {
+              const details = tscErr.stdout || tscErr.stderr || tscErr.message;
+              console.warn('⚠️ [SyncRebuild] TypeScript errors detected. Aborting rebuild snapshot:', details);
+              res.statusCode = 422;
+              res.end(JSON.stringify({
+                success: false,
+                error: 'TypeScript compile errors detected.',
+                details,
+              }));
+              return;
+            }
 
-            saveLastSyncInfo({ timestamp: Date.now(), commit: currentHead });
+            try {
+              console.log('🔄 [SyncRebuild] Dropping old snapshot and compiling new client & server snapshot...');
+              await build({ build: { emptyOutDir: false } });
+              await build({ build: { ssr: 'src/server/UniversalRoomManager.ts', outDir: 'server/dist', emptyOutDir: false } });
 
-            console.log(`✅ [SyncRebuild] Successfully updated runtime snapshot to commit ${currentHead || 'local'}!`);
-            res.statusCode = 200;
-            res.end(JSON.stringify({
-              success: true,
-              commitSha: currentHead,
-              timestamp: new Date().toISOString(),
-              message: 'Runtime snapshot rebuilt and synced successfully.',
-            }));
-          } catch (err: any) {
-            console.error('❌ [SyncRebuild] Build error:', err);
-            res.statusCode = 500;
-            res.end(JSON.stringify({ error: 'Build failed: ' + (err?.message || String(err)) }));
+              try {
+                const srcCfg = path.resolve(__dirname, 'src/config/worldConfig.json');
+                const dstCfg = path.resolve(__dirname, 'dist/config/worldConfig.json');
+                if (fs.existsSync(srcCfg)) {
+                  fs.mkdirSync(path.dirname(dstCfg), { recursive: true });
+                  fs.copyFileSync(srcCfg, dstCfg);
+                }
+              } catch { }
+
+              // Reload server simulation with the new code snapshot
+              await loadServerSnapshot(true);
+
+              saveLastSyncInfo({ timestamp: Date.now(), commit: currentHead });
+
+              console.log(`✅ [SyncRebuild] Successfully updated runtime snapshot to commit ${currentHead || 'local'}!`);
+              res.statusCode = 200;
+              res.end(JSON.stringify({
+                success: true,
+                commitSha: currentHead,
+                timestamp: new Date().toISOString(),
+                message: 'Runtime snapshot rebuilt and synced successfully.',
+              }));
+            } catch (err: any) {
+              console.error('❌ [SyncRebuild] Build error:', err);
+              res.statusCode = 500;
+              res.end(JSON.stringify({ error: 'Build failed: ' + (err?.message || String(err)) }));
+            }
+          } finally {
+            isSyncRebuildInProgress = false;
           }
           return;
         }
