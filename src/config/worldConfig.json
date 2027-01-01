@@ -1,6 +1,6 @@
 {
-  "version": 340,
-  "lastSaved": "2026-12-31T11:46:16.054Z",
+  "version": 341,
+  "lastSaved": "2027-01-01T11:42:17.683Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -3625,7 +3625,7 @@
             "type": "switch",
             "x": 0.8353571428571428,
             "y": 0.8182608695652174,
-            "scale": 0.085,
+            "scale": 0.12,
             "color": "#38bdf8",
             "icon": "🦘",
             "visibilityCondition": "always",
@@ -7842,7 +7842,7 @@
                 "type": "switch",
                 "x": 0.8353571428571428,
                 "y": 0.8182608695652174,
-                "scale": 0.085,
+                "scale": 0.12,
                 "color": "#38bdf8",
                 "icon": "🦘",
                 "visibilityCondition": "always",
@@ -11031,7 +11031,7 @@
               "type": "switch",
               "x": 0.8353571428571428,
               "y": 0.8182608695652174,
-              "scale": 0.085,
+              "scale": 0.12,
               "color": "#38bdf8",
               "icon": "🦘",
               "visibilityCondition": "always",
@@ -13552,68 +13552,68 @@
               },
               {
                 "id": "throw_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "laser_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "gun_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "food_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "grab_stick",
-                "type": "joystick",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "joystick"
               },
               {
                 "id": "throw_style_btn",
-                "type": "button",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "button"
               },
               {
                 "id": "jump_btn",
-                "type": "switch",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "switch"
               },
               {
                 "id": "melee_btn",
-                "type": "button",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": false,
                 "inheritScale": true,
+                "type": "button",
                 "x": 0.8857142857142858,
                 "y": 0.5852173913043479
               },
               {
                 "id": "lock_toggle_btn",
-                "type": "button",
                 "inheritFromPrefabId": "prefab_player",
                 "inheritPosition": true,
-                "inheritScale": true
+                "inheritScale": true,
+                "type": "button"
               },
               {
                 "id": "accel_switch",
@@ -16316,68 +16316,68 @@
             },
             {
               "id": "throw_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "laser_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "gun_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "food_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "grab_stick",
-              "type": "joystick",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "joystick"
             },
             {
               "id": "throw_style_btn",
-              "type": "button",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "button"
             },
             {
               "id": "jump_btn",
-              "type": "switch",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "switch"
             },
             {
               "id": "melee_btn",
-              "type": "button",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": false,
               "inheritScale": true,
+              "type": "button",
               "x": 0.8857142857142858,
               "y": 0.5852173913043479
             },
             {
               "id": "lock_toggle_btn",
-              "type": "button",
               "inheritFromPrefabId": "prefab_player",
               "inheritPosition": true,
-              "inheritScale": true
+              "inheritScale": true,
+              "type": "button"
             },
             {
               "id": "accel_switch",
