@@ -35,6 +35,15 @@ function parseMockAspect(ratio?: string): number {
   return 19.5 / 9;
 }
 
+function renderScaledMockIcon(
+  icon: string,
+  ratioPct: number,
+  insetPx = -2,
+  extraSpanStyle = ""
+): string {
+  return `<div style="position:absolute;inset:${insetPx}px;container-type:size;display:flex;align-items:center;justify-content:center;pointer-events:none;"><span style="font-size:${ratioPct}cqmin;line-height:1;pointer-events:none;user-select:none;${extraSpanStyle}">${esc(icon)}</span></div>`;
+}
+
 const VISIBILITY_OPTIONS: Array<{ value: TouchVisibilityCondition; label: string }> = [
   { value: "always", label: "Always Visible" },
   { value: "holdingAnyItem", label: "When Holding Any Item" },
@@ -160,11 +169,9 @@ export class TouchControlsBuilderUi {
               border-radius: 999px;
               border: 2px solid ${esc(color)};
               background: rgba(15, 23, 42, 0.78);
-              display: flex; align-items: center; justify-content: center;
-              font-size: 11px; color: #fff;
               pointer-events: none;
               box-sizing: border-box;
-            ">${esc(icon)}</div>
+            ">${renderScaledMockIcon(icon, 44, -2, "color:#f8fafc;")}</div>
             ${w.followDrag ? `<div style="position:absolute;bottom:2px;left:50%;transform:translateX(-50%);font-size:7px;padding:0 3px;border-radius:3px;background:rgba(56,189,248,0.28);color:#e0f2fe;pointer-events:none;white-space:nowrap;">↔ Follow</div>` : ""}
           `;
         } else if (kind === "button") {
@@ -174,13 +181,12 @@ export class TouchControlsBuilderUi {
             border-radius: 999px;
             border: ${isSelected ? "2px solid #38bdf8" : `2px solid ${esc(color)}`};
             background: rgba(15, 23, 42, 0.65);
-            display: flex; align-items: center; justify-content: center;
-            font-size: 12px;
           `;
-          innerHtml = `<span style="pointer-events:none;">${esc(icon)}</span>`;
+          innerHtml = renderScaledMockIcon(icon, 42, -2);
         } else if (kind === "switch") {
           const isHoriz = w.switchAxis === "horizontal";
           const trackPct = Math.min(58, sizeHPct * (w.switchTrackLength ?? 2.2));
+          const switchIconPct = (w.switchNotches ?? 2) >= 3 ? 44 : 42;
           extraStyle = `
             width: ${isHoriz ? `${trackPct}%` : `${sizeHPct * 0.55}%`};
             height: ${isHoriz ? `${sizeHPct * 0.55}%` : `${trackPct}%`};
@@ -190,7 +196,7 @@ export class TouchControlsBuilderUi {
             background: transparent;
             display: flex; align-items: center; justify-content: center;
           `;
-          innerHtml = `<div style="width:${isHoriz ? "auto" : "88%"};height:${isHoriz ? "88%" : "auto"};aspect-ratio:1/1;border-radius:999px;border:2px solid ${esc(color)};background:rgba(15,23,42,0.75);display:flex;align-items:center;justify-content:center;font-size:11px;pointer-events:none;box-sizing:border-box;">${esc(icon)}</div>`;
+          innerHtml = `<div style="position:relative;width:${isHoriz ? "auto" : "88%"};height:${isHoriz ? "88%" : "auto"};aspect-ratio:1/1;border-radius:999px;border:2px solid ${esc(color)};background:rgba(15,23,42,0.75);pointer-events:none;box-sizing:border-box;">${renderScaledMockIcon(icon, switchIconPct, -2)}</div>`;
         } else if (kind === "trackpad") {
           const ar = Math.max(0.5, Math.min(4, w.aspectRatio ?? 1.5));
           extraStyle = `
@@ -201,10 +207,8 @@ export class TouchControlsBuilderUi {
             background-color: rgba(15, 23, 42, 0.42);
             background-image: radial-gradient(rgba(255,255,255,0.22) 1px, transparent 1px);
             background-size: 9px 9px;
-            display: flex; align-items: center; justify-content: center;
-            font-size: 11px;
           `;
-          innerHtml = `<span style="pointer-events:none;opacity:0.8;">${esc(icon)}</span>`;
+          innerHtml = renderScaledMockIcon(icon, 40, 0, "opacity:0.8;");
         }
 
         return `
@@ -1196,7 +1200,15 @@ export class TouchControlsBuilderUi {
             latestScale = Math.max(0.04, Math.min(0.32, origScale * (curDist / startDist)));
             resized = true;
             if (widgetEl) {
-              widgetEl.style.height = `${latestScale * 2 * 100}%`;
+              const sizeHPct = Math.max(6, Math.min(60, latestScale * 2 * 100));
+              if (normalizeTouchWidgetType(resolvedW.type) === "switch") {
+                const isHoriz = resolvedW.switchAxis === "horizontal";
+                const trackPct = Math.min(58, sizeHPct * (resolvedW.switchTrackLength ?? 2.2));
+                widgetEl.style.width = isHoriz ? `${trackPct}%` : `${sizeHPct * 0.55}%`;
+                widgetEl.style.height = isHoriz ? `${sizeHPct * 0.55}%` : `${trackPct}%`;
+              } else {
+                widgetEl.style.height = `${sizeHPct}%`;
+              }
             }
           };
 
