@@ -124,6 +124,7 @@ export class WallRoofPass {
     ctx.fillStyle = "#1e293b";
     ctx.strokeStyle = "#334155";
     ctx.lineWidth = 1.6;
+    ctx.beginPath();
     for (let r = bounds.minRow; r <= bounds.maxRow; r++) {
       const row = arena.tileGrid[r];
       if (!row) continue;
@@ -131,10 +132,11 @@ export class WallRoofPass {
       for (let c = bounds.minCol; c <= bounds.maxCol; c++) {
         if (row[c] !== 1) continue;
         const baseX = c * tileSize * ppu;
-        ctx.fillRect(baseX, baseY, wallW, wallH);
-        ctx.strokeRect(baseX, baseY, wallW, wallH);
+        ctx.rect(baseX, baseY, wallW, wallH);
       }
     }
+    ctx.fill();
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -163,6 +165,7 @@ export class WallRoofPass {
       ctx.fillStyle = "#1e293b";
       ctx.strokeStyle = "#475569";
       ctx.lineWidth = 2;
+      ctx.beginPath();
       for (let r = bounds.minRow; r <= bounds.maxRow; r++) {
         const row = arena.tileGrid[r];
         if (!row) continue;
@@ -170,10 +173,11 @@ export class WallRoofPass {
         for (let c = bounds.minCol; c <= bounds.maxCol; c++) {
           if (row[c] !== 1) continue;
           const baseX = c * tileSize * ppu;
-          ctx.fillRect(baseX, baseY, wallW, wallH);
-          ctx.strokeRect(baseX, baseY, wallW, wallH);
+          ctx.rect(baseX, baseY, wallW, wallH);
         }
       }
+      ctx.fill();
+      ctx.stroke();
       return;
     }
 
@@ -198,10 +202,12 @@ export class WallRoofPass {
         : [];
 
     const maxRowWithRoof = Math.min(arena.rows - 1, bounds.maxRow + Math.ceil(roofOffsetWorld / tileSize) + 1);
+    const coveredRoofs: Array<{ x: number; y: number }> = [];
     ctx.save();
     ctx.fillStyle = "#334155";
     ctx.strokeStyle = "#64748b";
     ctx.lineWidth = 1.8;
+    ctx.beginPath();
 
     for (let r = bounds.minRow; r <= maxRowWithRoof; r++) {
       const row = arena.tileGrid[r];
@@ -241,10 +247,25 @@ export class WallRoofPass {
           }
         }
 
-        ctx.globalAlpha = isAnyCovered ? 0.35 : 1.0;
-        ctx.fillRect(baseX, topY, wallW, wallH);
-        ctx.strokeRect(baseX, topY, wallW, wallH);
+        if (isAnyCovered) {
+          coveredRoofs.push({ x: baseX, y: topY });
+        } else {
+          ctx.rect(baseX, topY, wallW, wallH);
+        }
       }
+    }
+    ctx.globalAlpha = 1.0;
+    ctx.fill();
+    ctx.stroke();
+
+    if (coveredRoofs.length > 0) {
+      ctx.globalAlpha = 0.35;
+      ctx.beginPath();
+      for (let i = 0; i < coveredRoofs.length; i++) {
+        ctx.rect(coveredRoofs[i].x, coveredRoofs[i].y, wallW, wallH);
+      }
+      ctx.fill();
+      ctx.stroke();
     }
     ctx.restore();
   }

@@ -94,7 +94,7 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { alpha: false }) || canvas.getContext("2d");
   if (!ctx) {
     console.error("Failed to acquire 2D canvas context");
     return;
@@ -151,8 +151,26 @@ async function bootstrap(): Promise<void> {
   }
   const baseCanvasW = 1000;
   const baseCanvasH = 700;
-  canvas.width = baseCanvasW;
-  canvas.height = baseCanvasH;
+  const validFpsCaps = [60, 45, 30];
+  const validResScales = [1.0, 0.75, 0.5];
+  let currentRenderFpsCap = 60;
+  let currentResolutionScale = 1.0;
+  try {
+    const storedFps = Number(localStorage.getItem("pcg_render_fps_cap"));
+    if (validFpsCaps.includes(storedFps)) {
+      currentRenderFpsCap = storedFps;
+    }
+    const storedScale = Number(localStorage.getItem("pcg_render_res_scale"));
+    if (validResScales.includes(storedScale)) {
+      currentResolutionScale = storedScale;
+    }
+  } catch { }
+
+  let activeRendererRef: Renderer | null = null;
+  canvas.dataset.logicalWidth = String(baseCanvasW);
+  canvas.dataset.logicalHeight = String(baseCanvasH);
+  canvas.width = Math.max(200, Math.round((baseCanvasW * currentResolutionScale) / 2) * 2);
+  canvas.height = Math.max(140, Math.round((baseCanvasH * currentResolutionScale) / 2) * 2);
 
   let getSplitScreenLayoutMode: () => "single" | "split2" | "quad" = () => "single";
 
@@ -200,18 +218,25 @@ async function bootstrap(): Promise<void> {
       const targetAspect = availW / Math.max(1, availH);
       targetCanvasW = Math.round(Math.max(baseCanvasW, Math.min(maxSplitW, baseCanvasH * targetAspect)) / 2) * 2;
     }
-    if (canvas.width !== targetCanvasW) {
-      canvas.width = targetCanvasW;
+    const logicalW = targetCanvasW;
+    const logicalH = baseCanvasH;
+    canvas.dataset.logicalWidth = String(logicalW);
+    canvas.dataset.logicalHeight = String(logicalH);
+    const physW = Math.max(200, Math.round((logicalW * currentResolutionScale) / 2) * 2);
+    const physH = Math.max(140, Math.round((logicalH * currentResolutionScale) / 2) * 2);
+    if (canvas.width !== physW) {
+      canvas.width = physW;
     }
-    if (canvas.height !== baseCanvasH) {
-      canvas.height = baseCanvasH;
+    if (canvas.height !== physH) {
+      canvas.height = physH;
     }
-    canvas.style.setProperty("--canvas-aspect-ratio", `${canvas.width} / ${canvas.height}`);
+    activeRendererRef?.setResolutionScale(physW / logicalW, physH / logicalH, logicalW, logicalH);
+    canvas.style.setProperty("--canvas-aspect-ratio", `${logicalW} / ${logicalH}`);
     canvas.classList.toggle("split-screen-wide", splitMode !== "single");
 
-    const scale = Math.max(0.1, Math.min(availW / canvas.width, availH / canvas.height));
-    canvas.style.width = `${Math.floor(canvas.width * scale)}px`;
-    canvas.style.height = `${Math.floor(canvas.height * scale)}px`;
+    const scale = Math.max(0.1, Math.min(availW / logicalW, availH / logicalH));
+    canvas.style.width = `${Math.floor(logicalW * scale)}px`;
+    canvas.style.height = `${Math.floor(logicalH * scale)}px`;
   };
 
   // Mobile Soft-Keyboard Top-Third Scrunch Controller:
@@ -574,6 +599,8 @@ async function bootstrap(): Promise<void> {
   };
 
   const renderer = new Renderer(ctx);
+  activeRendererRef = renderer;
+  fitCanvas();
   const devPanel = new DevPanel({
     container: devContainer,
     character,
@@ -2836,6 +2863,73 @@ async function bootstrap(): Promise<void> {
     if (!isNaN(val)) {
       applyHudOpacityWithState(val);
     }
+  });
+
+  // Separate Performance & Heat Controls (Defaults: 60 FPS and 100% resolution)
+  const fpsCapBtns = document.querySelectorAll<HTMLButtonElement>(".fps-cap-btn");
+  const mobileFpsCapBtns = document.querySelectorAll<HTMLButtonElement>(".mobile-fps-cap-btn");
+  const valFpsCap = document.getElementById("val-fps-cap");
+  const mobileValFpsCap = document.getElementById("mobile-val-fps-cap");
+
+  const resScaleBtns = document.querySelectorAll<HTMLButtonElement>(".res-scale-btn");
+  const mobileResScaleBtns = document.querySelectorAll<HTMLButtonElement>(".mobile-res-scale-btn");
+  const valResScale = document.getElementById("val-res-scale");
+  const mobileValResScale = document.getElementById("mobile-val-res-scale");
+
+  const applyRenderFpsCap = (fps: number) => {
+    const chosen = validFpsCaps.includes(fps) ? fps : 60;
+    currentRenderFpsCap = chosen;
+    gameLoop?.setRenderFpsCap(chosen);
+    fpsCapBtns.forEach((btn) => btn.classList.toggle("active", Number(btn.dataset.fps) === chosen));
+    mobileFpsCapBtns.forEach((btn) => btn.classList.toggle("active", Number(btn.dataset.fps) === chosen));
+    const label = `${chosen} FPS`;
+    if (valFpsCap) valFpsCap.textContent = label;
+    if (mobileValFpsCap) mobileValFpsCap.textContent = label;
+    try {
+      localStorage.setItem("pcg_render_fps_cap", String(chosen));
+    } catch { }
+  };
+
+  const applyResolutionScale = (scaleVal: number) => {
+    const chosen = validResScales.includes(scaleVal) ? scaleVal : 1.0;
+    currentResolutionScale = chosen;
+    fitCanvas();
+    resScaleBtns.forEach((btn) => btn.classList.toggle("active", Number(btn.dataset.resScale) === chosen));
+    mobileResScaleBtns.forEach((btn) => btn.classList.toggle("active", Number(btn.dataset.resScale) === chosen));
+    const label = `${Math.round(chosen * 100)}%`;
+    if (valResScale) valResScale.textContent = label;
+    if (mobileValResScale) mobileValResScale.textContent = label;
+    try {
+      localStorage.setItem("pcg_render_res_scale", String(chosen));
+    } catch { }
+  };
+
+  applyRenderFpsCap(currentRenderFpsCap);
+  applyResolutionScale(currentResolutionScale);
+
+  fpsCapBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fps = Number(btn.dataset.fps);
+      if (!isNaN(fps)) applyRenderFpsCap(fps);
+    });
+  });
+  mobileFpsCapBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fps = Number(btn.dataset.fps);
+      if (!isNaN(fps)) applyRenderFpsCap(fps);
+    });
+  });
+  resScaleBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const scaleVal = Number(btn.dataset.resScale);
+      if (!isNaN(scaleVal)) applyResolutionScale(scaleVal);
+    });
+  });
+  mobileResScaleBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const scaleVal = Number(btn.dataset.resScale);
+      if (!isNaN(scaleVal)) applyResolutionScale(scaleVal);
+    });
   });
 
   // Listen for worldConfig hot-reload / reset view settings updates

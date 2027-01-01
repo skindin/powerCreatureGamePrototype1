@@ -131,11 +131,17 @@ export class InputManager {
   public keyboardViewport: CanvasViewport | null = null;
   public gamepadViewports: Map<number, CanvasViewport> = new Map();
 
+  private getLogicalCanvasSize(): { width: number; height: number } {
+    const w = Number(this.canvas?.dataset?.logicalWidth) || this.canvas?.width || 1000;
+    const h = Number(this.canvas?.dataset?.logicalHeight) || this.canvas?.height || 700;
+    return { width: w, height: h };
+  }
+
   public get pixelsPerUnit(): number {
     if (this.keyboardViewport) {
       return this.keyboardViewport.scale;
     }
-    return this.canvas && this.arena?.width ? this.canvas.width / this.arena.width : 50;
+    return this.canvas && this.arena?.width ? this.getLogicalCanvasSize().width / this.arena.width : 50;
   }
   private keysPressed: Set<string> = new Set();
   public isEKeyDepressed = false;
@@ -1063,8 +1069,9 @@ export class InputManager {
         this.lastClientX = e.clientX;
         this.lastClientY = e.clientY;
         const rect = this.canvas.getBoundingClientRect();
-        const scaleX = rect.width > 0 ? this.canvas.width / rect.width : 1;
-        const scaleY = rect.height > 0 ? this.canvas.height / rect.height : 1;
+        const logicalSize = this.getLogicalCanvasSize();
+        const scaleX = rect.width > 0 ? logicalSize.width / rect.width : 1;
+        const scaleY = rect.height > 0 ? logicalSize.height / rect.height : 1;
         const ppu = Math.max(1, this.pixelsPerUnit);
         const dxWorld = -(dxClient * scaleX) / ppu;
         const dyWorld = -(dyClient * scaleY) / ppu;
@@ -1099,8 +1106,9 @@ export class InputManager {
         this.lastClientY = e.clientY;
 
         const rect = this.canvas.getBoundingClientRect();
-        const scaleX = rect.width > 0 ? this.canvas.width / rect.width : 1;
-        const scaleY = rect.height > 0 ? this.canvas.height / rect.height : 1;
+        const logicalSize = this.getLogicalCanvasSize();
+        const scaleX = rect.width > 0 ? logicalSize.width / rect.width : 1;
+        const scaleY = rect.height > 0 ? logicalSize.height / rect.height : 1;
         const ppu = Math.max(1, this.pixelsPerUnit);
         const sens = (!this.telekineticVirtualMouseActive && this.keyboardPlayerCursorVirtualActive)
           ? this.keyboardCursorSensitivity
@@ -1776,10 +1784,11 @@ export class InputManager {
     if (rect.width <= 0 || rect.height <= 0) return;
     if (this.keyboardViewport) {
       const vp = this.keyboardViewport;
+      const logicalSize = this.getLogicalCanvasSize();
       const canvasPixelX = worldPos.x * vp.scale + vp.offsetX;
       const canvasPixelY = worldPos.y * vp.scale + vp.offsetY;
-      this.lastClientX = rect.left + canvasPixelX * (rect.width / Math.max(1, this.canvas.width));
-      this.lastClientY = rect.top + canvasPixelY * (rect.height / Math.max(1, this.canvas.height));
+      this.lastClientX = rect.left + canvasPixelX * (rect.width / Math.max(1, logicalSize.width));
+      this.lastClientY = rect.top + canvasPixelY * (rect.height / Math.max(1, logicalSize.height));
     } else {
       this.lastClientX = rect.left + (worldPos.x / Math.max(0.001, this.arena.width)) * rect.width;
       this.lastClientY = rect.top + (worldPos.y / Math.max(0.001, this.arena.height)) * rect.height;
@@ -1800,8 +1809,9 @@ export class InputManager {
     let rawMy = 0;
     if (this.keyboardViewport) {
       const vp = this.keyboardViewport;
-      const canvasPixelX = (this.lastClientX - rect.left) * (this.canvas.width / Math.max(1, rect.width));
-      const canvasPixelY = (this.lastClientY - rect.top) * (this.canvas.height / Math.max(1, rect.height));
+      const logicalSize = this.getLogicalCanvasSize();
+      const canvasPixelX = (this.lastClientX - rect.left) * (logicalSize.width / Math.max(1, rect.width));
+      const canvasPixelY = (this.lastClientY - rect.top) * (logicalSize.height / Math.max(1, rect.height));
       rawMx = (canvasPixelX - vp.offsetX) / Math.max(0.0001, vp.scale);
       rawMy = (canvasPixelY - vp.offsetY) / Math.max(0.0001, vp.scale);
     } else {
@@ -1828,8 +1838,9 @@ export class InputManager {
     let rawMy = 0;
     if (this.keyboardViewport) {
       const vp = this.keyboardViewport;
-      const canvasPixelX = (touch.clientX - rect.left) * (this.canvas.width / Math.max(1, rect.width));
-      const canvasPixelY = (touch.clientY - rect.top) * (this.canvas.height / Math.max(1, rect.height));
+      const logicalSize = this.getLogicalCanvasSize();
+      const canvasPixelX = (touch.clientX - rect.left) * (logicalSize.width / Math.max(1, rect.width));
+      const canvasPixelY = (touch.clientY - rect.top) * (logicalSize.height / Math.max(1, rect.height));
       rawMx = (canvasPixelX - vp.offsetX) / Math.max(0.0001, vp.scale);
       rawMy = (canvasPixelY - vp.offsetY) / Math.max(0.0001, vp.scale);
     } else {

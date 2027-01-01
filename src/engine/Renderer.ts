@@ -119,6 +119,11 @@ export class Renderer {
   } | null;
 
 
+  public resolutionScaleX = 1;
+  public resolutionScaleY = 1;
+  private logicalWidth = 1000;
+  private logicalHeight = 700;
+
   public static readonly SPLIT_2P_VIEW_UNITS_W = 15;
   public static readonly SPLIT_QUAD_VIEW_UNITS_W = 18;
 
@@ -127,6 +132,21 @@ export class Renderer {
       ? Renderer.SPLIT_QUAD_VIEW_UNITS_W
       : Renderer.SPLIT_2P_VIEW_UNITS_W;
     return Math.max(12, vpW / targetUnitsW);
+  }
+
+  public setResolutionScale(scaleX: number, scaleY: number, logicalW: number, logicalH: number): void {
+    this.resolutionScaleX = Math.max(0.25, Math.min(2, Number.isFinite(scaleX) ? scaleX : 1));
+    this.resolutionScaleY = Math.max(0.25, Math.min(2, Number.isFinite(scaleY) ? scaleY : 1));
+    this.logicalWidth = logicalW > 0 ? logicalW : this.ctx.canvas.width;
+    this.logicalHeight = logicalH > 0 ? logicalH : this.ctx.canvas.height;
+  }
+
+  public getLogicalWidth(): number {
+    return this.logicalWidth > 0 ? this.logicalWidth : this.ctx.canvas.width;
+  }
+
+  public getLogicalHeight(): number {
+    return this.logicalHeight > 0 ? this.logicalHeight : this.ctx.canvas.height;
   }
 
   constructor(ctx: CanvasRenderingContext2D) {
@@ -185,8 +205,8 @@ export class Renderer {
     this.beginEditCameraPan(arena);
     if (!this.editCameraPos) return;
 
-    const vpW = this.ctx.canvas.width;
-    const vpH = this.ctx.canvas.height;
+    const vpW = this.getLogicalWidth();
+    const vpH = this.getLogicalHeight();
     const ppu = Math.max(30, Math.min(60, vpW / 20));
     const viewWorldW = vpW / ppu;
     const viewWorldH = vpH / ppu;
@@ -218,8 +238,8 @@ export class Renderer {
     char: Character | null,
     vpX: number = 0,
     vpY: number = 0,
-    vpW: number = this.ctx.canvas.width,
-    vpH: number = this.ctx.canvas.height,
+    vpW: number = this.getLogicalWidth(),
+    vpH: number = this.getLogicalHeight(),
     customPpu?: number,
     advanceSmoother: boolean = true
   ): CanvasViewport {
@@ -430,8 +450,8 @@ export class Renderer {
     remoteOverrides?: Map<string, { x: number; y: number; z: number; facingAngle?: number; isClimbing?: boolean }>
   ): CanvasViewport {
     const ctx = this.ctx;
-    const canvasW = ctx.canvas.width;
-    const canvasH = ctx.canvas.height;
+    const canvasW = this.getLogicalWidth();
+    const canvasH = this.getLogicalHeight();
 
     const characters: Character[] = Array.isArray(characterInput)
       ? characterInput
@@ -442,9 +462,10 @@ export class Renderer {
     // Sample camera viewport without advancing smoother (was already advanced at start of frame)
     const vp = this.computeCameraViewport(arena, hero, 0, 0, canvasW, canvasH, undefined, false);
 
-    ctx.clearRect(0, 0, canvasW, canvasH);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = "#090d16";
-    ctx.fillRect(0, 0, canvasW, canvasH);
+    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.setTransform(this.resolutionScaleX, 0, 0, this.resolutionScaleY, 0, 0);
 
     ctx.save();
     ctx.translate(vp.offsetX, vp.offsetY);
@@ -507,13 +528,14 @@ export class Renderer {
     allSceneCharacters?: Character[]
   ): CanvasViewport[] {
     const ctx = this.ctx;
-    const canvasW = ctx.canvas.width;
-    const canvasH = ctx.canvas.height;
-    ctx.clearRect(0, 0, canvasW, canvasH);
+    const canvasW = this.getLogicalWidth();
+    const canvasH = this.getLogicalHeight();
 
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     // Deep slate background
     ctx.fillStyle = "#090d16";
-    ctx.fillRect(0, 0, canvasW, canvasH);
+    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.setTransform(this.resolutionScaleX, 0, 0, this.resolutionScaleY, 0, 0);
 
     const isQuadrantMode = playerViews.length >= 3;
     const viewports: CanvasViewport[] = [];
@@ -1029,24 +1051,90 @@ export class Renderer {
 
       const useHover = this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both";
 
-      // 2. Ground Shadows & Hazard Auras (Rendered BELOW wall squares and entities)
-      // Only the shadow fill is covered!
-      for (const entity of allRenderables) {
+      // Compute visible world bounds once per frame for entity frustum culling (generous 3.5u margin)
+      let visMinX = -Infinity;
+      let visMaxX = Infinity;
+      let visMinY = -Infinity;
+      let visMaxY = Infinity;
+      if (ppu > 0 && ctx.canvas.width > 0 && ctx.canvas.height > 0 && typeof ctx.getTransform === "function") {
+        try {
+          const m = ctx.getTransform();
+          const det = m.a * m.d - m.b * m.c;
+          if (Number.isFinite(det) && Math.abs(det) >= 1e-8) {
+            const inv = m.inverse();
+            const cw = ctx.canvas.width;
+            const ch = ctx.canvas.height;
+            const p1x = inv.e;
+            const p1y = inv.f;
+            const p2x = inv.a * cw + inv.e;
+            const p2y = inv.b * cw + inv.f;
+            const p3x = inv.c * ch + inv.e;
+            const p3y = inv.d * ch + inv.f;
+            const p4x = inv.a * cw + inv.c * ch + inv.e;
+            const p4y = inv.b * cw + inv.d * ch + inv.f;
+            const margin = 3.5;
+            visMinX = Math.min(p1x, p2x, p3x, p4x) / ppu - margin;
+            visMaxX = Math.max(p1x, p2x, p3x, p4x) / ppu + margin;
+            visMinY = Math.min(p1y, p2y, p3y, p4y) / ppu - margin;
+            visMaxY = Math.max(p1y, p2y, p3y, p4y) / ppu + margin;
+          }
+        } catch { }
+      }
+
+      // Single-pass cache of effective 3D position, held status, and frustum visibility
+      const effPosMap = new Map<GameObject, { x: number; y: number; z: number }>();
+      const heldSet = new Set<GameObject>();
+      const inViewSet = new Set<GameObject>();
+      const charHeldObjects = new Set<GameObject>();
+      for (let i = 0; i < visibleCharacters.length; i++) {
+        const ho = visibleCharacters[i].heldObject;
+        if (ho) charHeldObjects.add(ho);
+      }
+
+      const groundRenderables: GameObject[] = [];
+      const elevatedRenderables: GameObject[] = [];
+      const elevatedThreshold = arena.wallHeight - 0.05;
+
+      for (let i = 0; i < allRenderables.length; i++) {
+        const entity = allRenderables[i];
+        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
+        effPosMap.set(entity, effPos);
+
         const isHeld = Boolean(
           entity.isHeld ||
           entity.heldBy !== null ||
           ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-          visibleCharacters.some((c) => c.heldObject === entity) ||
+          charHeldObjects.has(entity) ||
           TelekinesisCapability.getVisualHeldByTkCaster(entity, arena, visibleCharacters) !== null
         );
-        if (isHeld) continue;
+        if (isHeld) heldSet.add(entity);
+
+        const entRadius = entity.hasCollider ? entity.colliderRadius : (entity.colliderModule?.radius ?? 0.35);
+        const auraRadius = entity.damageAuraModule?.enabled ? entity.damageAuraModule.getDamageRadius(entity.properties) : 0;
+        const pad = Math.max(entRadius, auraRadius);
+        const isInView =
+          (effPos.x + pad >= visMinX && effPos.x - pad <= visMaxX && effPos.y + pad >= visMinY && effPos.y - pad <= visMaxY) ||
+          (entity.position.x + pad >= visMinX && entity.position.x - pad <= visMaxX && entity.position.y + pad >= visMinY && entity.position.y - pad <= visMaxY);
+        if (isInView) {
+          inViewSet.add(entity);
+          if (effPos.z < elevatedThreshold) groundRenderables.push(entity);
+          else elevatedRenderables.push(entity);
+        }
+      }
+
+      const getCachedEffPos = (obj: GameObject): { x: number; y: number; z: number } =>
+        effPosMap.get(obj) ?? this.getEffectiveObjectPosition(obj, arena, visibleCharacters);
+
+      // 2. Ground Shadows & Hazard Auras (Rendered BELOW wall squares and entities)
+      // Only the shadow fill is covered!
+      for (const entity of allRenderables) {
+        if (!inViewSet.has(entity) || heldSet.has(entity)) continue;
 
         // Draw Damage Aura zone on the floor if equipped
         if (entity.damageAuraModule && entity.damageAuraModule.enabled) {
           HudOverlayPass.drawDamageAura(ctx, entity, ppu);
         }
-        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
-        ShadowPass.drawObjectGroundShadowFill(ctx, entity, arena, ppu, effPos, this.viewSettings);
+        ShadowPass.drawObjectGroundShadowFill(ctx, entity, arena, ppu, effPosMap.get(entity)!, this.viewSettings);
       }
 
       // 3. Wall Bases (squares representing the sides / front faces at ground level)
@@ -1056,16 +1144,6 @@ export class Renderer {
       if (isWallEditor && hoverWallTile) {
         WallRoofPass.drawWallEditorHover(ctx, arena, hoverWallTile, ppu);
       }
-
-      // Split entities into ground layer (< wallHeight) and elevated layer (>= wallHeight).
-      const groundRenderables = allRenderables.filter(e => {
-        const eff = this.getEffectiveObjectPosition(e, arena, visibleCharacters);
-        return eff.z < arena.wallHeight - 0.05;
-      });
-      const elevatedRenderables = allRenderables.filter(e => {
-        const eff = this.getEffectiveObjectPosition(e, arena, visibleCharacters);
-        return eff.z >= arena.wallHeight - 0.05;
-      });
 
       // 3c. Ground-Level Laser Blasts (Rendered BEFORE ground entities so objects at the same position render above the laser!)
       for (const char of visibleCharacters) {
@@ -1098,7 +1176,7 @@ export class Renderer {
       // 4. Ground Entities (z < wallHeight)
       // Rendered before wall tops so top of wall renders OVER ground objects!
       for (const entity of groundRenderables) {
-        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
+        const effPos = effPosMap.get(entity)!;
         if (entity instanceof Character) {
           EntityPass.drawCharacter(
             ctx, entity, visibleCharacters, ppu, arena, this.viewSettings, effPos,
@@ -1157,23 +1235,14 @@ export class Renderer {
         ppu,
         allRenderables,
         this.viewSettings,
-        (obj) => this.getEffectiveObjectPosition(obj, arena, visibleCharacters),
+        getCachedEffPos,
         activeAimTargets
       );
 
       // 6. Wall-Top Shadows (for entities hovering above walls - rendered on wall tops BEFORE elevated entities)
       for (const entity of allRenderables) {
-        const isHeld = Boolean(
-          entity.isHeld ||
-          entity.heldBy !== null ||
-          ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-          visibleCharacters.some((c) => c.heldObject === entity) ||
-          TelekinesisCapability.getVisualHeldByTkCaster(entity, arena, visibleCharacters) !== null
-        );
-        if (isHeld) continue;
-
-        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
-        ShadowPass.drawObjectWallTopShadowFill(ctx, entity, arena, ppu, effPos, this.viewSettings);
+        if (!inViewSet.has(entity) || heldSet.has(entity)) continue;
+        ShadowPass.drawObjectWallTopShadowFill(ctx, entity, arena, ppu, effPosMap.get(entity)!, this.viewSettings);
       }
 
       // 6b. Elevated Laser Blasts (Rendered AFTER wall tops, but BEFORE elevated entities so elevated objects render above the laser!)
@@ -1207,7 +1276,7 @@ export class Renderer {
       // 7. Elevated Entities (z >= wallHeight)
       // Standing on the wall roof or flying in the air above walls (renders ON TOP of wall shadows)
       for (const entity of elevatedRenderables) {
-        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
+        const effPos = effPosMap.get(entity)!;
         if (entity instanceof Character) {
           EntityPass.drawCharacter(
             ctx, entity, visibleCharacters, ppu, arena, this.viewSettings, effPos,
@@ -1229,14 +1298,14 @@ export class Renderer {
         visibleCharacters,
         ppu,
         this.viewSettings,
-        (obj) => this.getEffectiveObjectPosition(obj, arena, visibleCharacters)
+        getCachedEffPos
       );
       EntityPass.drawTelekinesisTethers(
         ctx,
         visibleCharacters,
         ppu,
         this.viewSettings,
-        (obj) => this.getEffectiveObjectPosition(obj, arena, visibleCharacters),
+        getCachedEffPos,
         arena
       );
       EntityPass.drawTelepunchWaves(
@@ -1244,41 +1313,23 @@ export class Renderer {
         visibleCharacters,
         ppu,
         this.viewSettings,
-        (obj) => this.getEffectiveObjectPosition(obj, arena, visibleCharacters),
+        getCachedEffPos,
         arena
       );
 
       // 8. Collider Position Outlines (Renders ON TOP OF EVERYTHING - only the shadow fill is covered!)
       for (const entity of allRenderables) {
-        const isHeld = Boolean(
-          entity.isHeld ||
-          entity.heldBy !== null ||
-          ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-          visibleCharacters.some((c) => c.heldObject === entity) ||
-          TelekinesisCapability.getVisualHeldByTkCaster(entity, arena, visibleCharacters) !== null
-        );
-        if (isHeld) continue;
-
-        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
+        if (!inViewSet.has(entity) || heldSet.has(entity)) continue;
         ShadowPass.drawObjectColliderPositionOutline(
-          ctx, entity, arena, ppu, effPos, this.viewSettings, Renderer.getAltitudeScale
+          ctx, entity, arena, ppu, effPosMap.get(entity)!, this.viewSettings, Renderer.getAltitudeScale
         );
       }
 
       // 9. Vertical connector lines for elevated entities (renders OVER objects and character!)
       if (useHover) {
         for (const entity of allRenderables) {
-          const isHeld = Boolean(
-            entity.isHeld ||
-            entity.heldBy !== null ||
-            ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-            visibleCharacters.some((c) => c.heldObject === entity) ||
-            TelekinesisCapability.getVisualHeldByTkCaster(entity, arena, visibleCharacters) !== null
-          );
-          if (isHeld) continue;
-
-          const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
-          ShadowPass.drawVerticalConnectorLine(ctx, entity, arena, ppu, effPos, this.viewSettings);
+          if (!inViewSet.has(entity) || heldSet.has(entity)) continue;
+          ShadowPass.drawVerticalConnectorLine(ctx, entity, arena, ppu, effPosMap.get(entity)!, this.viewSettings);
         }
       }
 
@@ -1791,15 +1842,16 @@ export class Renderer {
         ctx.arc(px, py, rippleRadius, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Glowing contact pip
+        // Contact pip (two-pass unblurred halo replaces shadowBlur)
         const pipRadius = 3 + 2.5 * decay;
-        ctx.shadowColor = mainColor;
-        ctx.shadowBlur = 8 * decay;
+        ctx.fillStyle = `rgba(${mainColorRgba}, ${0.28 * decay})`;
+        ctx.beginPath();
+        ctx.arc(px, py, pipRadius + 3.5, 0, Math.PI * 2);
+        ctx.fill();
         ctx.fillStyle = mainColor;
         ctx.beginPath();
         ctx.arc(px, py, pipRadius, 0, Math.PI * 2);
         ctx.fill();
-        ctx.shadowBlur = 0;
 
         // Contact normal arrow with sharp arrowhead
         if (entity.lastContactNormal) {
@@ -1872,8 +1924,8 @@ export class Renderer {
     const hasClockSync = !!this.clockSyncStatus;
     const cardW = 208;
     const cardH = (hasBuffer ? 82 : 68) + (hasIslands ? 14 : 0) + (hasClockSync ? 14 : 0);
-    const cardX = ctx.canvas.width - cardW - 16;
-    const cardY = ctx.canvas.height - cardH - 16;
+    const cardX = this.getLogicalWidth() - cardW - 16;
+    const cardY = this.getLogicalHeight() - cardH - 16;
 
     ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
     ctx.beginPath();
@@ -2222,8 +2274,8 @@ export class Renderer {
    * Draws a clean glassmorphic banner when all players have departed and simulation is paused.
    */
   private drawPausedOverlay(ctx: CanvasRenderingContext2D): void {
-    const w = ctx.canvas.width;
-    const h = ctx.canvas.height;
+    const w = this.getLogicalWidth();
+    const h = this.getLogicalHeight();
     const centerX = w / 2;
     const centerY = h / 2;
 
@@ -2240,9 +2292,6 @@ export class Renderer {
     const cardY = centerY - cardH / 2;
 
     ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
-    ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
-    ctx.shadowBlur = 24;
-    ctx.shadowOffsetY = 6;
     ctx.beginPath();
     if (ctx.roundRect) {
       ctx.roundRect(cardX, cardY, cardW, cardH, 14);
@@ -2251,14 +2300,10 @@ export class Renderer {
     }
     ctx.fill();
 
-    // Amber glowing border
+    // Amber border
     ctx.strokeStyle = "rgba(245, 158, 11, 0.75)";
     ctx.lineWidth = 1.8;
     ctx.stroke();
-
-    ctx.shadowColor = "transparent";
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
 
     // Header: ⏸️ SIMULATION PAUSED
     ctx.textAlign = "center";
@@ -2548,10 +2593,6 @@ export class Renderer {
     grad.addColorStop(0.85, parseRgba(baseColor, 0.98));
     grad.addColorStop(1.0, parseRgba(baseColor, 1.0));
 
-    // Feathered outer aura prevents any harsh razor edges along the perimeter
-    ctx.shadowColor = parseRgba(baseColor, alpha * 0.7);
-    ctx.shadowBlur = Math.max(3, 8 * (ppu / 32));
-
     ctx.fillStyle = grad;
     ctx.globalAlpha = Math.max(0, Math.min(1.0, alpha));
     ctx.beginPath();
@@ -2591,10 +2632,11 @@ export class Renderer {
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+      ctx.strokeStyle = blueRgba((0.35 + pulse * 0.25) * 0.30);
+      ctx.lineWidth = 5.0;
+      ctx.stroke();
       ctx.strokeStyle = blueRgba(0.35 + pulse * 0.25);
       ctx.lineWidth = 2.0;
-      ctx.shadowColor = blueRgba(0.4);
-      ctx.shadowBlur = Math.max(2, 5 * (ppu / 32));
       ctx.stroke();
       ctx.restore();
     }
@@ -2623,12 +2665,14 @@ export class Renderer {
     const radiusPx = startRadiusPx + (maxRadiusPx - startRadiusPx) * easeOut;
 
     ctx.save();
+    const slamStrokeW = Math.max(1.5, (4.2 * (1.0 - progress * 0.45)) * Math.max(0.75, ppu / 32));
     ctx.beginPath();
     ctx.arc(originX, originY, radiusPx, 0, Math.PI * 2);
+    ctx.strokeStyle = blueRgba(alpha * 0.26);
+    ctx.lineWidth = slamStrokeW * 2.4;
+    ctx.stroke();
     ctx.strokeStyle = blueRgba(alpha * 0.9);
-    ctx.lineWidth = Math.max(1.5, (4.2 * (1.0 - progress * 0.45)) * Math.max(0.75, ppu / 32));
-    ctx.shadowColor = blueRgba(alpha * 0.65);
-    ctx.shadowBlur = Math.max(3, 8 * (ppu / 32));
+    ctx.lineWidth = slamStrokeW;
     ctx.stroke();
     ctx.restore();
   }
@@ -2690,12 +2734,14 @@ export class Renderer {
       if (i === 0) ctx.moveTo(sx, sy);
       else ctx.lineTo(sx, sy);
     }
-    ctx.strokeStyle = "rgba(192, 132, 252, 0.9)";
-    ctx.lineWidth = Math.max(2.0, 3.0 * (ppu / 32));
+    const dashArcW = Math.max(2.0, 3.0 * (ppu / 32));
     ctx.lineCap = "round";
     ctx.setLineDash([5, 6]);
-    ctx.shadowColor = "rgba(168, 85, 247, 0.65)";
-    ctx.shadowBlur = Math.max(3, 6 * (ppu / 32));
+    ctx.strokeStyle = "rgba(168, 85, 247, 0.28)";
+    ctx.lineWidth = dashArcW * 2.2;
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(192, 132, 252, 0.9)";
+    ctx.lineWidth = dashArcW;
     ctx.stroke();
 
     // 3. Destination / catch marker circle
@@ -3189,9 +3235,10 @@ export class Renderer {
     ctx.beginPath();
     ctx.roundRect(x, yTop, barW, barH, radius);
     if (isInHigh && !sprintDepleted) {
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.30)";
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
       ctx.strokeStyle = "rgba(251, 191, 36, 0.88)";
-      ctx.shadowColor = "rgba(251, 191, 36, 0.55)";
-      ctx.shadowBlur = 10;
     } else if (isInBase) {
       ctx.strokeStyle = "rgba(56, 189, 248, 0.82)";
     } else {
@@ -3230,12 +3277,13 @@ export class Renderer {
     const markerY = yPull - markerH / 2;
 
     ctx.save();
-    if (isInHigh && !sprintDepleted) {
-      ctx.shadowColor = "rgba(251, 191, 36, 0.8)";
-      ctx.shadowBlur = 8;
-    }
     ctx.beginPath();
     ctx.roundRect(markerX, markerY, markerW, markerH, 2.25);
+    if (isInHigh && !sprintDepleted) {
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.35)";
+      ctx.lineWidth = 5.5;
+      ctx.stroke();
+    }
     ctx.fillStyle = activeColor;
     ctx.fill();
     ctx.strokeStyle = "rgba(15, 23, 42, 0.92)";
@@ -3341,12 +3389,15 @@ export class Renderer {
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(x, yTop, barW, barH, radius);
+      if (ind.activeNotch !== 0) {
+        ctx.strokeStyle = activeMeta.color;
+        ctx.lineWidth = (ind.isDragging ? 1.8 : 1.4) + 3.2;
+        ctx.globalAlpha *= 0.25;
+        ctx.stroke();
+        ctx.globalAlpha /= 0.25;
+      }
       ctx.strokeStyle = activeMeta.color;
       ctx.lineWidth = ind.isDragging ? 1.8 : 1.4;
-      if (ind.activeNotch !== 0) {
-        ctx.shadowColor = activeMeta.color;
-        ctx.shadowBlur = ind.isDragging ? 10 : 6;
-      }
       ctx.stroke();
       ctx.restore();
 
@@ -3384,11 +3435,18 @@ export class Renderer {
         ctx.restore();
       }
 
-      // Active glowing badge
+      // Active badge (layered halo replaces shadowBlur)
       const badgeR = 13.5;
       ctx.save();
-      ctx.shadowColor = activeMeta.color;
-      ctx.shadowBlur = ind.isDragging ? 14 : 9;
+      ctx.beginPath();
+      ctx.arc(ix, yActive, badgeR + (ind.isDragging ? 3.5 : 2.2), 0, Math.PI * 2);
+      ctx.strokeStyle = activeMeta.color;
+      ctx.lineWidth = ind.isDragging ? 4.5 : 3.0;
+      ctx.globalAlpha *= 0.28;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
       ctx.beginPath();
       ctx.arc(ix, yActive, badgeR, 0, Math.PI * 2);
       ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
@@ -3496,8 +3554,6 @@ export class Renderer {
 
     ctx.save();
     ctx.lineCap = "round";
-    ctx.shadowColor = "rgba(192, 132, 252, 0.85)";
-    ctx.shadowBlur = Math.max(2, 10 * (ppu / 32) * alpha);
 
     // 1. Short ignition flare right at the rear edge of takeoff
     if (elapsed < 160) {
@@ -3631,12 +3687,12 @@ export class Renderer {
 
     ctx.save();
     // Anchor rings to screen center rather than following the player in world space
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.setTransform(this.resolutionScaleX, 0, 0, this.resolutionScaleY, 0, 0);
     // Stack all active stick ring visualizers on top of each other at screen center;
     // draw left/movement sticks underneath right/action sticks, and dash any circle overlapping an earlier stick.
-    const cx = ctx.canvas.width * 0.5;
-    const cy = ctx.canvas.height * 0.5;
-    const minDim = Math.min(ctx.canvas.width, ctx.canvas.height);
+    const cx = this.getLogicalWidth() * 0.5;
+    const cy = this.getLogicalHeight() * 0.5;
+    const minDim = Math.min(this.getLogicalWidth(), this.getLogicalHeight());
     const orderedIndicators = [...indicators].sort((a, b) => {
       const aRank = a.slot === "left" ? 0 : 1;
       const bRank = b.slot === "left" ? 0 : 1;

@@ -1562,8 +1562,10 @@ export class EnergyHud {
 
       if (im.keyboardViewport && canvas) {
         const vp = im.keyboardViewport;
-        const cssScaleX = overlayW / Math.max(1, canvas.width);
-        const cssScaleY = overlayH / Math.max(1, canvas.height);
+        const logicalW = Number(canvas.dataset.logicalWidth) || canvas.width;
+        const logicalH = Number(canvas.dataset.logicalHeight) || canvas.height;
+        const cssScaleX = overlayW / Math.max(1, logicalW);
+        const cssScaleY = overlayH / Math.max(1, logicalH);
         localX = (worldPos.x * vp.scale + vp.offsetX - vp.x) * cssScaleX;
         localY = (worldPos.y * vp.scale + vp.offsetY - vp.y) * cssScaleY;
         slotW = vp.width * cssScaleX;

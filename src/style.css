@@ -1032,12 +1032,10 @@ body.fullscreen-active #arena-join-banner {
   flex-wrap: wrap;
   justify-content: center;
   gap: 5px 8px;
-  background: rgba(15, 23, 42, 0.88);
+  background: rgba(15, 23, 42, 0.92);
   border: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: 18px;
   padding: 4px 12px;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4), 0 0 1px rgba(255, 255, 255, 0.12);
   max-width: calc(100% - 24px);
   box-sizing: border-box;
@@ -1233,9 +1231,7 @@ body.edit-mode #game-canvas {
   display: flex;
   align-items: center;
   gap: 5px;
-  background: rgba(15, 23, 42, 0.78);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(15, 23, 42, 0.88);
   border: 1px solid rgba(148, 163, 184, 0.25);
   border-radius: 999px;
   padding: 3px 9px 3px 7px;
@@ -1278,9 +1274,7 @@ body.edit-mode #game-canvas {
   display: flex;
   align-items: center;
   gap: 5px;
-  background: rgba(15, 23, 42, 0.78);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(15, 23, 42, 0.88);
   border: 1px solid rgba(148, 163, 184, 0.25);
   border-radius: 999px;
   padding: 3px 9px 3px 7px;
@@ -1330,9 +1324,7 @@ body.edit-mode #game-canvas {
   font-size: 0.8rem;
   font-weight: 600;
   color: #f8fafc;
-  background: rgba(15, 23, 42, 0.9);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(15, 23, 42, 0.94);
   border: 1px solid rgba(245, 158, 11, 0.7);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
   pointer-events: auto;
@@ -1404,9 +1396,7 @@ body.edit-mode #game-canvas {
   position: static;
   min-width: 185px;
   max-width: 240px;
-  background: rgba(10, 15, 26, 0.78);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(10, 15, 26, 0.88);
   border: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: 8px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.48);
@@ -2611,10 +2601,8 @@ input[type="color"] {
   padding: 0 14px;
   gap: 7px;
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.88);
+  background: rgba(15, 23, 42, 0.92);
   border: 1px solid rgba(56, 189, 248, 0.45);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65), 0 0 14px rgba(56, 189, 248, 0.25);
   cursor: pointer;
   z-index: 100;
@@ -2678,10 +2666,8 @@ input[type="color"] {
   width: 44px;
   height: 44px;
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.88);
+  background: rgba(15, 23, 42, 0.92);
   border: 1px solid rgba(56, 189, 248, 0.45);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65), 0 0 14px rgba(56, 189, 248, 0.25);
   cursor: pointer;
   z-index: 100;
@@ -3977,10 +3963,8 @@ body.fullscreen-active .deploy-toast-notification {
   padding: 0 14px;
   gap: 8px;
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.92);
+  background: rgba(15, 23, 42, 0.94);
   border: 1.5px solid #22c55e;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.7), 0 0 16px rgba(34, 197, 94, 0.45);
   cursor: pointer;
   z-index: 100000;
@@ -4159,10 +4143,8 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   padding: 0 14px;
   gap: 8px;
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.92);
+  background: rgba(15, 23, 42, 0.94);
   border: 1.5px solid rgba(56, 189, 248, 0.75);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.7), 0 0 14px rgba(56, 189, 248, 0.35);
   cursor: pointer;
   z-index: 100000;
@@ -5358,10 +5340,8 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   gap: 3px 6px;
   padding: 3px 8px;
   border-radius: 10px;
-  background: rgba(9, 13, 22, 0.78);
+  background: rgba(9, 13, 22, 0.88);
   border: 1px solid rgba(148, 163, 184, 0.22);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
   pointer-events: none;
   z-index: 54;
@@ -5687,8 +5667,7 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   letter-spacing: 0.04em;
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.88);
-  backdrop-filter: blur(8px);
+  background: rgba(15, 23, 42, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.2);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
   pointer-events: none;
@@ -5760,8 +5739,7 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: rgba(9, 13, 22, 0.9);
-  backdrop-filter: blur(12px);
+  background: rgba(9, 13, 22, 0.94);
   border: 1px solid rgba(56, 189, 248, 0.35);
   border-radius: 20px;
   padding: 6px 14px;
@@ -7269,15 +7247,13 @@ html.pwa-standalone #mobile-btn-install-pwa {
   gap: 6px;
   padding: 3px 10px 3px 8px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.84);
+  background: rgba(15, 23, 42, 0.92);
   border: 1px solid rgba(245, 158, 11, 0.52);
   color: #fde68a;
   font-size: 0.72rem;
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: 0.01em;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
   cursor: pointer;
   transition: transform 0.15s ease, border-color 0.2s ease, box-shadow 0.2s ease;
@@ -8130,5 +8106,20 @@ html.pwa-standalone .canvas-top-left-hud {
     top: max(12px, env(safe-area-inset-top));
     left: max(14px, env(safe-area-inset-left));
     max-width: calc(100% - 84px);
+  }
+}
+
+/* Disable expensive GPU framebuffer backdrop blurs on touch/mobile viewports to prevent overheating */
+@media (pointer: coarse), (max-width: 960px) {
+  #top-header,
+  .view-settings-card,
+  .relay-hud-card,
+  .mobile-menu-card,
+  #dev-sidebar,
+  .online-leaderboard-hud,
+  .deploy-toast-notification,
+  .offline-banner {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 }

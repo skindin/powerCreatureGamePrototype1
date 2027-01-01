@@ -52,18 +52,6 @@ export class EntityPass {
       );
     };
 
-    const eligibleCharacters = allCharacters.filter((c) => !isOtherClientSim(c));
-
-    const charactersInReach = eligibleCharacters.filter(
-      (c) =>
-        !c.isHeld &&
-        c.heldObject !== obj &&
-        c !== (obj as any).grappledBy &&
-        c !== (obj as any).telekinesedBy &&
-        !obj.isHeld &&
-        GrabIntentArbiter.isTargetInReach(c, obj, arena.wallHeight)
-    );
-
     const targetingChars: Character[] = [];
     if (targetGrabEntities instanceof Map) {
       for (const [char, target] of targetGrabEntities.entries()) {
@@ -71,9 +59,18 @@ export class EntityPass {
         if (target === obj) targetingChars.push(char);
       }
     } else if (targetGrabEntities) {
-      if (targetGrabEntities instanceof Set && targetGrabEntities.has(obj)) {
-        targetingChars.push(...charactersInReach);
-      } else if (targetGrabEntities === obj) {
+      const hasObj = targetGrabEntities instanceof Set ? targetGrabEntities.has(obj) : targetGrabEntities === obj;
+      if (hasObj) {
+        const eligibleCharacters = allCharacters.filter((c) => !isOtherClientSim(c));
+        const charactersInReach = eligibleCharacters.filter(
+          (c) =>
+            !c.isHeld &&
+            c.heldObject !== obj &&
+            c !== (obj as any).grappledBy &&
+            c !== (obj as any).telekinesedBy &&
+            !obj.isHeld &&
+            GrabIntentArbiter.isTargetInReach(c, obj, arena.wallHeight)
+        );
         targetingChars.push(...charactersInReach);
       }
     }
@@ -418,18 +415,6 @@ export class EntityPass {
       );
     };
 
-    const eligibleCharacters = allCharacters.filter((c) => !isOtherClientSim(c));
-
-    const charactersInReach = eligibleCharacters.filter(
-      (c) =>
-        c !== char &&
-        !c.isHeld &&
-        c.heldObject !== char &&
-        c !== (char as any).grappledBy &&
-        !char.isHeld &&
-        GrabIntentArbiter.isTargetInReach(c, char, arena.wallHeight)
-    );
-
     const targetingChars: Character[] = [];
     if (targetGrabEntities instanceof Map) {
       for (const [c, target] of targetGrabEntities.entries()) {
@@ -437,9 +422,18 @@ export class EntityPass {
         if (c !== char && target === char) targetingChars.push(c);
       }
     } else if (targetGrabEntities) {
-      if (targetGrabEntities instanceof Set && targetGrabEntities.has(char)) {
-        targetingChars.push(...charactersInReach);
-      } else if (targetGrabEntities === char) {
+      const hasChar = targetGrabEntities instanceof Set ? targetGrabEntities.has(char) : targetGrabEntities === char;
+      if (hasChar) {
+        const eligibleCharacters = allCharacters.filter((c) => !isOtherClientSim(c));
+        const charactersInReach = eligibleCharacters.filter(
+          (c) =>
+            c !== char &&
+            !c.isHeld &&
+            c.heldObject !== char &&
+            c !== (char as any).grappledBy &&
+            !char.isHeld &&
+            GrabIntentArbiter.isTargetInReach(c, char, arena.wallHeight)
+        );
         targetingChars.push(...charactersInReach);
       }
     }
@@ -645,10 +639,8 @@ export class EntityPass {
 
     ctx.save();
     ctx.globalAlpha = clampedAlpha;
-    ctx.shadowColor = "rgba(168, 85, 247, 0.78)";
-    ctx.shadowBlur = 10;
 
-    // Outer wavy aura loop
+    // Outer wavy aura loop (two-pass unblurred halo replaces shadowBlur)
     ctx.beginPath();
     const amp1 = 2.4 + instability * 4.2;
     const amp2 = 1.3 + instability * 2.2;
@@ -665,6 +657,9 @@ export class EntityPass {
       else ctx.lineTo(px, py);
     }
     ctx.closePath();
+    ctx.strokeStyle = "rgba(168, 85, 247, 0.22)";
+    ctx.lineWidth = 6.0;
+    ctx.stroke();
     ctx.strokeStyle = "rgba(168, 85, 247, 0.58)";
     ctx.lineWidth = 2.5;
     ctx.stroke();
@@ -688,7 +683,6 @@ export class EntityPass {
     ctx.closePath();
     ctx.strokeStyle = "rgba(216, 180, 254, 0.85)";
     ctx.lineWidth = 1.4;
-    ctx.shadowBlur = 6;
     ctx.stroke();
 
     // Subtle ambient aura motes orbiting the perimeter
@@ -772,9 +766,6 @@ export class EntityPass {
       ctx.lineTo(ex, ey);
       ctx.stroke();
       ctx.setLineDash([]);
-    } else {
-      ctx.shadowColor = "rgba(192, 132, 252, 0.85)";
-      ctx.shadowBlur = 7;
     }
     ctx.lineCap = "round";
 
@@ -1154,8 +1145,6 @@ export class EntityPass {
 
         ctx.save();
         ctx.lineCap = "round";
-        ctx.shadowColor = "rgba(192, 132, 252, 0.85)";
-        ctx.shadowBlur = Math.max(2, 11 * (ppu / 32) * (0.25 + 0.75 * smoothFade));
 
         // 1. Short-duration focal point ignition + caster->origin psychokinetic particle burst
         if (ageSec < 0.16) {
@@ -1225,6 +1214,7 @@ export class EntityPass {
         // 2. Leading + softly dissolving trailing harmonic wavy ribbons on caster's layer
         const trailAlphaScale = fadeIn * tailSoftFade;
         const trailFadeRel = smoothFade > 0.001 ? trailAlphaScale / smoothFade : 0;
+        drawWavyArcRibbon(ox, oy, frontR, "rgba(192, 132, 252, 0.28)", 6.2 * widthTaper, 1.0, 0, 0.85);
         drawWavyArcRibbon(ox, oy, frontR, "#e9d5ff", 2.6 * widthTaper, 1.0, 0, 0.92);
         drawWavyArcRibbon(
           ox,
@@ -1282,8 +1272,6 @@ export class EntityPass {
           // Vertical cylindrical shimmer curtain filaments across the front cylinder wall (minLayer..maxLayer)
           if (maxL > minL && zTop - zBottom > 0.05) {
             const filamentCount = 7;
-            const prevBlur = ctx.shadowBlur;
-            ctx.shadowBlur = Math.max(1, prevBlur * 0.55);
             for (let f = 0; f < filamentCount; f++) {
               const frac = f / (filamentCount - 1);
               const ang = baseAngle - halfArc + frac * (halfArc * 2);
@@ -1309,7 +1297,6 @@ export class EntityPass {
               ctx.lineTo(px, botY);
               ctx.stroke();
             }
-            ctx.shadowBlur = prevBlur;
           }
         }
 
@@ -1640,14 +1627,20 @@ export class EntityPass {
       const endAngle = startAngle + ringRatio * Math.PI * 2;
       if (isEatActive) {
         const flashPulse = (Math.sin(performance.now() * 0.012) + 1) * 0.5;
+        ctx.lineCap = "round";
+        // Soft unblurred halo pass replaces shadowBlur
+        ctx.beginPath();
+        ctx.arc(x, y, ringRadius, startAngle, endAngle, false);
+        ctx.strokeStyle = activeColor;
+        ctx.lineWidth = 5.5 + flashPulse * 2.2;
+        ctx.globalAlpha = (0.35 + flashPulse * 0.65) * 0.28;
+        ctx.stroke();
+
         ctx.beginPath();
         ctx.arc(x, y, ringRadius, startAngle, endAngle, false);
         ctx.strokeStyle = activeColor;
         ctx.lineWidth = 2.5 + flashPulse * 1.4;
         ctx.globalAlpha = 0.35 + flashPulse * 0.65;
-        ctx.lineCap = "round";
-        ctx.shadowColor = activeColor;
-        ctx.shadowBlur = 2 + flashPulse * 7;
         ctx.stroke();
 
         ctx.beginPath();
@@ -1655,20 +1648,22 @@ export class EntityPass {
         ctx.strokeStyle = "#ffffff";
         ctx.lineWidth = 1.4;
         ctx.globalAlpha = flashPulse * 0.55;
-        ctx.lineCap = "round";
-        ctx.shadowBlur = 0;
         ctx.stroke();
       } else {
+        ctx.lineCap = "round";
+        if (isDepositingVomit) {
+          ctx.beginPath();
+          ctx.arc(x, y, ringRadius, startAngle, endAngle, false);
+          ctx.strokeStyle = activeColor;
+          ctx.lineWidth = 5.5;
+          ctx.globalAlpha = 0.28;
+          ctx.stroke();
+        }
         ctx.beginPath();
         ctx.arc(x, y, ringRadius, startAngle, endAngle, false);
         ctx.strokeStyle = activeColor;
         ctx.lineWidth = 2.5;
         ctx.globalAlpha = 1;
-        ctx.lineCap = "round";
-        if (isDepositingVomit) {
-          ctx.shadowColor = activeColor;
-          ctx.shadowBlur = 4;
-        }
         ctx.stroke();
       }
     }

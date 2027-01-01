@@ -61,11 +61,24 @@ export class GameLoop {
   private lastInspectorUpdateMs = 0;
   private accumulator = 0;
   private readonly fixedDt = 1 / 60; // 60Hz fixed simulation timestep
-  private readonly targetFrameMs = 1000 / 60;
+  public renderFpsCap = 60;
+  private targetFrameMs = 1000 / 60;
   private readonly renderDeadlineToleranceMs = 2.0;
   private nextRenderTimeMs = 0;
   private lastRenderTimeMs = 0;
+  private hudDeltaAccum = 0;
+  private lastHudUpdateMs = 0;
   private rafId: number | null = null;
+
+  /**
+   * Sets the visual render FPS cap (30, 45, or 60). Physics & controls remain 60 Hz deterministic.
+   */
+  public setRenderFpsCap(fps: number): void {
+    const allowed = fps === 30 || fps === 45 || fps === 60 ? fps : 60;
+    this.renderFpsCap = allowed;
+    this.targetFrameMs = 1000 / allowed;
+    this.nextRenderTimeMs = 0;
+  }
   private clockResyncGraceUntilMs = 0;
   private clockListenersBound = false;
   private readonly handleWindowFocusOrVisible = () => {
@@ -393,8 +406,8 @@ export class GameLoop {
       const activeEntries = Array.from(this.playerManager.players.values())
         .sort((a, b) => a.playerNumber - b.playerNumber);
       const isQuadrant = activeEntries.length >= 3;
-      const vpW = this.inputManager.canvas.width / 2;
-      const vpH = isQuadrant ? this.inputManager.canvas.height / 2 : this.inputManager.canvas.height;
+      const vpW = this.renderer.getLogicalWidth() / 2;
+      const vpH = isQuadrant ? this.renderer.getLogicalHeight() / 2 : this.renderer.getLogicalHeight();
       const ppu = Renderer.computeSplitScreenPpu(vpW, isQuadrant);
 
       const quadOffsets = [
@@ -429,8 +442,8 @@ export class GameLoop {
         localHeroChar,
         0,
         0,
-        this.inputManager.canvas.width,
-        this.inputManager.canvas.height,
+        this.renderer.getLogicalWidth(),
+        this.renderer.getLogicalHeight(),
         undefined,
         advanceSmoother
       );
@@ -772,7 +785,13 @@ export class GameLoop {
           this.devPanel.updateInspector();
         }
       }
-      this.energyHud?.update(renderDeltaSeconds);
+      this.hudDeltaAccum += renderDeltaSeconds;
+      if (this.lastHudUpdateMs === 0 || currentTime - this.lastHudUpdateMs >= 33) {
+        this.lastHudUpdateMs = currentTime;
+        const hudDt = this.hudDeltaAccum;
+        this.hudDeltaAccum = 0;
+        this.energyHud?.update(hudDt);
+      }
       this.onTouchFrame?.();
     }
 
@@ -1023,23 +1042,36 @@ export class GameLoop {
       this.globalCollisionMode
     );
 
-    // 4b. Phase 3: Update physical interaction islands
-    this.islandManager.updateIslands(
-      this.allCharacters,
-      this.objects,
-      this.currentTick,
-      this.arena
+    const panelContainer = (this.devPanel as any)?.container as HTMLElement | undefined;
+    const isDevPanelOpen = Boolean(
+      panelContainer &&
+      !panelContainer.classList.contains("collapsed") &&
+      !panelContainer.classList.contains("hidden")
     );
+    const needsHistoryAndIslands =
+      this.activeMode !== "local" ||
+      this.renderer.showBufferTrail ||
+      isDevPanelOpen;
 
-    // 5. Capture deterministic state snapshot for history, reconciliation, and networking
-    this.lastSnapshot = SnapshotManager.capture(
-      this.currentTick,
-      this.allCharacters,
-      this.objects
-    );
+    if (needsHistoryAndIslands) {
+      // 4b. Phase 3: Update physical interaction islands
+      this.islandManager.updateIslands(
+        this.allCharacters,
+        this.objects,
+        this.currentTick,
+        this.arena
+      );
 
-    // 6. Record frame into circular history buffer
-    this.historyBuffer.push(this.currentTick, this.lastSnapshot, currentInputs);
+      // 5. Capture deterministic state snapshot for history, reconciliation, and networking
+      this.lastSnapshot = SnapshotManager.capture(
+        this.currentTick,
+        this.allCharacters,
+        this.objects
+      );
+
+      // 6. Record frame into circular history buffer
+      this.historyBuffer.push(this.currentTick, this.lastSnapshot, currentInputs);
+    }
   }
 
   public enableAuthoritativeObjectSync: boolean = true;

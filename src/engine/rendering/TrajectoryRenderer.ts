@@ -180,10 +180,6 @@ export class TrajectoryRenderer {
 
     ctx.save();
 
-    // Subtle drop shadow so dots stand out clearly on all backgrounds
-    ctx.shadowColor = "rgba(0, 0, 0, 0.6)";
-    ctx.shadowBlur = 3;
-
     // Fixed 3D distance interval between dots in world units (~19px at 50ppu)
     const base3DSpacing = 0.38;
     const baseRadius = Math.max(2.2, 0.048 * ppu);
@@ -630,12 +626,13 @@ export class TrajectoryRenderer {
 
           // Visual marker pip left behind at the most energy-efficient trajectory point (green dot)
           ctx.beginPath();
+          ctx.arc(midScreenX, effScreenY, 5.2, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(34, 197, 94, 0.28)";
+          ctx.fill();
+          ctx.beginPath();
           ctx.arc(midScreenX, effScreenY, 3.5, 0, Math.PI * 2);
           ctx.fillStyle = "#22c55e";
-          ctx.shadowColor = "#22c55e";
-          ctx.shadowBlur = 6;
           ctx.fill();
-          ctx.shadowBlur = 0;
 
           // Active slider pip at user's current trajectory height (smoothly slides without snapping) (white dot)
           const projX = midScreenX;
@@ -644,10 +641,10 @@ export class TrajectoryRenderer {
           ctx.beginPath();
           ctx.arc(projX, projY, 4.5, 0, Math.PI * 2);
           ctx.fillStyle = "#ffffff";
-          ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
-          ctx.shadowBlur = 4;
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.65)";
+          ctx.lineWidth = 1.4;
           ctx.fill();
-          ctx.shadowBlur = 0;
+          ctx.stroke();
         }
 
         ctx.restore();
@@ -954,9 +951,6 @@ export class TrajectoryRenderer {
         ctx.restore();
       }
 
-      ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
-      ctx.shadowBlur = 4;
-
       if (color === "#ef4444") {
         // Cancel deadzone diamond with red X
         const r = 8;
@@ -1041,13 +1035,13 @@ export class TrajectoryRenderer {
       return;
     }
 
-    ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
-    ctx.shadowBlur = 4;
-
-    // Reticle circle
+    // Reticle circle (unblurred dark contrast backing replaces shadowBlur)
     const reticleRadius = isLocked ? 10 : 8;
     ctx.beginPath();
     ctx.arc(screenX, screenY, reticleRadius, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.65)";
+    ctx.lineWidth = (isLocked ? 2.4 : 1.8) + 2.0;
+    ctx.stroke();
     ctx.strokeStyle = color;
     ctx.lineWidth = isLocked ? 2.4 : 1.8;
     ctx.stroke();
@@ -1152,20 +1146,22 @@ export class TrajectoryRenderer {
     ctx.fillStyle = isBoosted ? "rgba(56, 189, 248, 0.75)" : "rgba(255, 255, 255, 0.35)";
     ctx.fill();
 
-    // Offset threshold circle
+    // Offset threshold circle (layered unblurred glow replaces shadowBlur)
     ctx.beginPath();
     ctx.arc(centerX, centerY, radiusPx, 0, Math.PI * 2);
     if (isBoosted) {
-      ctx.shadowColor = "rgba(56, 189, 248, 0.7)";
-      ctx.shadowBlur = 8;
-      ctx.strokeStyle = "#38bdf8";
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.28)";
+      ctx.lineWidth = 6.0;
       ctx.globalAlpha = 0.9;
+      ctx.stroke();
+      ctx.strokeStyle = "#38bdf8";
       ctx.lineWidth = 2.2;
     } else {
-      ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
-      ctx.shadowBlur = 3;
-      ctx.strokeStyle = color;
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.55)";
+      ctx.lineWidth = 3.2;
       ctx.globalAlpha = 0.48;
+      ctx.stroke();
+      ctx.strokeStyle = color;
       ctx.lineWidth = 1.6;
     }
     ctx.stroke();
