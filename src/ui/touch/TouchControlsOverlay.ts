@@ -731,43 +731,56 @@ export class TouchControlsOverlay {
         this.lastSeededTkTargetId = char.telekineticTarget.id;
         const reach = char.telekinesisModule.getTelekinesisReach(char.properties);
         const maxHold = Math.max(0.5, reach * 0.92);
-        const nx = (char.telekineticTarget.position.x - char.position.x) / maxHold;
-        const ny = (char.telekineticTarget.position.y - char.position.y) / maxHold;
-        const targetMag = Math.hypot(nx, ny);
         const touchTkBlk = touchBlocks?.find(
           (b) => b && b.enabled && b.type === "telekinesis"
         ) as { touchAimVectorCode?: string | null } | undefined;
         const parsedTkAim = parseTouchSignalCode(touchTkBlk?.touchAimVectorCode);
-        let seedX = nx;
-        let seedY = ny;
+        let innerBoundary = 0;
+        let outerBoundary = 1.0;
         if (parsedTkAim && parsedTkAim.widgetId === tkMoveWidget.id) {
           if (parsedTkAim.kind === "ringVec" && parsedTkAim.ringId) {
             const matchedRing = tkMoveWidget.rings?.find((r) => r && r.id === parsedTkAim.ringId);
             if (matchedRing) {
-              const { inner, outer } = getNormalizedRingBounds(matchedRing);
-              if (targetMag <= 0.001) {
-                seedX = 0;
-                seedY = 0;
-              } else {
-                const seedMag = inner + Math.min(1, targetMag) * (outer - inner);
-                seedX = (nx / targetMag) * seedMag;
-                seedY = (ny / targetMag) * seedMag;
-              }
+              const bounds = getNormalizedRingBounds(matchedRing);
+              innerBoundary = bounds.inner;
+              outerBoundary = bounds.outer;
             }
           } else if (parsedTkAim.kind === "vector") {
-            const inner = Math.max(0, Math.min(0.92, tkMoveWidget.centerDeadzone ?? 0.28));
-            const outer = 1.0;
+            innerBoundary = Math.max(0, Math.min(0.92, tkMoveWidget.centerDeadzone ?? 0.28));
+            outerBoundary = 1.0;
+          }
+        }
+        const tkSt = this.runtime.getState(tkMoveWidget.id);
+        const isStickInOuterRing =
+          innerBoundary <= 0.001
+            ? true
+            : Boolean(tkSt && (tkSt.touching || tkSt.lockedActive) && tkSt.rawMag > innerBoundary + 1e-4);
+        if (!isStickInOuterRing) {
+          this.runtime.seedAlwaysLockOffset(tkMoveWidget.id, 0, 0, true, tkMoveWidget);
+        } else {
+          const nx = (char.telekineticTarget.position.x - char.position.x) / maxHold;
+          const ny = (char.telekineticTarget.position.y - char.position.y) / maxHold;
+          const targetMag = Math.hypot(nx, ny);
+          let seedX = nx;
+          let seedY = ny;
+          if (innerBoundary > 0.001) {
+            const span = Math.max(0.001, outerBoundary - innerBoundary);
             if (targetMag <= 0.001) {
-              seedX = 0;
-              seedY = 0;
+              const prevAngle =
+                tkSt && Math.hypot(tkSt.rawVector.x, tkSt.rawVector.y) > 0.001
+                  ? Math.atan2(tkSt.rawVector.y, tkSt.rawVector.x)
+                  : (char.facingAngle ?? 0);
+              const minOutsideMag = innerBoundary + 0.002 * span;
+              seedX = Math.cos(prevAngle) * minOutsideMag;
+              seedY = Math.sin(prevAngle) * minOutsideMag;
             } else {
-              const seedMag = inner + Math.min(1, targetMag) * (outer - inner);
+              const seedMag = innerBoundary + Math.min(1, targetMag) * span;
               seedX = (nx / targetMag) * seedMag;
               seedY = (ny / targetMag) * seedMag;
             }
           }
+          this.runtime.seedAlwaysLockOffset(tkMoveWidget.id, seedX, seedY, true, tkMoveWidget);
         }
-        this.runtime.seedAlwaysLockOffset(tkMoveWidget.id, seedX, seedY, justResumedControl, tkMoveWidget);
       }
       this.lastTkMovementSuppressed = isTkSuppressedNow;
     } else {

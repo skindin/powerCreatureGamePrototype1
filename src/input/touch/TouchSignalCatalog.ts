@@ -1075,7 +1075,7 @@ export function createDefaultTelepathTouchConfig(): TouchConfig {
     scale: 0.175,
     color: "#a855f7",
     icon: "🪄",
-    visibilityCondition: "holdingAnyItem",
+    visibilityCondition: "always",
     appearance: "handleOnlyUntilActive",
     handleScale: 0.42,
     recenterOnTouch: true,

@@ -1654,7 +1654,6 @@ export class ModularBlockEvaluator {
 
     if (
       tkElevMode === "fixedSurfaceOffset" &&
-      char.telekineticTarget &&
       char.telekinesisModule &&
       !char.heldObject &&
       !char.grappledTarget &&
@@ -1669,7 +1668,7 @@ export class ModularBlockEvaluator {
         tkMod.isGroundedHold = true;
         tkMod.groundedLiftAccum = 0;
         tkMod.waveRamp = 0;
-        if (!wasGrounded) {
+        if (!wasGrounded && tkObj) {
           tkObj.velocity.x -= tkMod.appliedWaveVx;
           tkObj.velocity.y -= tkMod.appliedWaveVy;
           if (tkObj.hasVerticalVelocity) {
@@ -9459,27 +9458,37 @@ export class ModularBlockEvaluator {
         }
       }
       // Touch telekinetic object movement via sticky joystick
-      if (tkControlBlock?.touchAimVectorCode && char.telekineticTarget && char.telekinesisModule?.enabled) {
+      if (tkControlBlock?.touchAimVectorCode && char.telekinesisModule?.enabled) {
         const tkVec = getTouchVector(tkControlBlock.touchAimVectorCode);
         const tkReach = char.telekinesisModule.getTelekinesisReach(char.properties);
         const maxHorizHold = Math.max(0.5, tkReach * 0.92);
-        finalAimPos.x = char.position.x + tkVec.x * maxHorizHold;
-        finalAimPos.y = char.position.y + tkVec.y * maxHorizHold;
+        const tkPosX = char.position.x + tkVec.x * maxHorizHold;
+        const tkPosY = char.position.y + tkVec.y * maxHorizHold;
         const tkWid = getTouchWidgetId(tkControlBlock.touchAimVectorCode);
-        (char as any)._touchTkCursorPos = {
-          x: finalAimPos.x,
-          y: finalAimPos.y,
-          active: Boolean(!isTkEnergyCutoff && tkWid && execCtx.touchStates.isWidgetTouching(tkWid)),
-        };
-        if (
-          tkControlBlock.faceHeldObject !== false &&
-          !isAimingTrajectory &&
-          !isLaserAiming &&
-          !isLaserFiring &&
-          !isGunAimFiring &&
-          Math.hypot(tkVec.x, tkVec.y) > 0.05
-        ) {
-          char.facingAngle = Math.atan2(tkVec.y, tkVec.x);
+        if (char.telekineticTarget) {
+          finalAimPos.x = tkPosX;
+          finalAimPos.y = tkPosY;
+          (char as any)._touchTkCursorPos = {
+            x: finalAimPos.x,
+            y: finalAimPos.y,
+            active: Boolean(!isTkEnergyCutoff && tkWid && execCtx.touchStates.isWidgetTouching(tkWid)),
+          };
+          if (
+            tkControlBlock.faceHeldObject !== false &&
+            !isAimingTrajectory &&
+            !isLaserAiming &&
+            !isLaserFiring &&
+            !isGunAimFiring &&
+            Math.hypot(tkVec.x, tkVec.y) > 0.05
+          ) {
+            char.facingAngle = Math.atan2(tkVec.y, tkVec.x);
+          }
+        } else {
+          (char as any)._touchTkCursorPos = {
+            x: tkPosX,
+            y: tkPosY,
+            active: Boolean(!isTkEnergyCutoff && tkWid && execCtx.touchStates.isWidgetPhysicallyTouching?.(tkWid)),
+          };
         }
       } else {
         (char as any)._touchTkCursorPos = null;

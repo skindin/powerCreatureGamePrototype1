@@ -379,7 +379,7 @@ export class TouchControlsRuntime {
     st.lockedHasDraggedOut = mag > Math.max(0.04, cz);
     st.lockedIsCenterHold = false;
     st.lockedPreFollowMag = mag;
-    if (!preserveHoldBeforeDrag) {
+    if (!preserveHoldBeforeDrag && !w?.tapTogglesHoldBeforeDrag) {
       st.holdBeforeDragActive = false;
       st.lockedHoldBeforeDrag = false;
     }
@@ -2687,6 +2687,8 @@ export class TouchControlsRuntime {
         Boolean(statesMap.get(widgetId)?.isCenterHold && !statesMap.get(widgetId)?.hasDraggedOut),
       isWidgetTouching: (widgetId: string) =>
         Boolean(statesMap.get(widgetId)?.touching || statesMap.get(widgetId)?.lockedActive),
+      isWidgetPhysicallyTouching: (widgetId: string) =>
+        Boolean(statesMap.get(widgetId)?.touching),
       getActiveCodes: () => new Set(activeSnapshot),
     };
   }

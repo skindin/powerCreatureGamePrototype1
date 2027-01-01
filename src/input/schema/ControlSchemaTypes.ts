@@ -1340,6 +1340,7 @@ export interface TouchExecutionState {
   hasWidgetDraggedOut: (widgetId: string) => boolean;
   isWidgetCenterHold: (widgetId: string) => boolean;
   isWidgetTouching: (widgetId: string) => boolean;
+  isWidgetPhysicallyTouching?: (widgetId: string) => boolean;
   getActiveCodes: () => Set<string>;
 }
 

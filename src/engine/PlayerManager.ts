@@ -3799,7 +3799,7 @@ export class PlayerManager {
       const tkCursor = (tChar as any)._touchTkCursorPos as { x: number; y: number; active: boolean } | undefined;
       const gunAimPos = (tChar as any)._touchGunAimPos as { x: number; y: number; active: boolean } | undefined;
 
-      if (tkCursor?.active && tChar.telekineticTarget) {
+      if (tkCursor?.active) {
         activeAimCursors.push({
           x: tkCursor.x,
           y: tkCursor.y,
