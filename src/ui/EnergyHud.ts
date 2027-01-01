@@ -172,6 +172,7 @@ export class SinglePlayerHud {
 
             <!-- Unified Track: Energy, Multi-Bus Stamina, and Embedded Modifiers -->
             <div class="energy-hud-track-wrapper hud-energy-track-wrapper hud-track-row" title="Energy & Stamina">
+              <div class="hud-low-energy-beacon"></div>
               <div class="hud-bar-icon-wrap" title="Energy">
                 <span class="hud-bar-icon hud-icon-energy">⚡</span>
               </div>
@@ -179,7 +180,9 @@ export class SinglePlayerHud {
                 <!-- Flash Overlays for Denied Actions (Stamina top 6px, Energy bottom 21px) -->
                 <div class="hud-flash-overlay hud-flash-stamina"></div>
                 <div class="hud-flash-overlay hud-flash-energy"></div>
-                <div class="hud-low-energy-overlay"></div>
+                <div class="hud-low-energy-overlay">
+                  <span class="hud-low-energy-label">⚠ LOW ENERGY</span>
+                </div>
 
                 <!-- Row 1: Main Bus Stamina (Emerald, Joules) -->
                 <div class="hud-bar-layer hud-bar-lower-stamina" title="Main Stamina (J)"></div>
@@ -252,6 +255,7 @@ export class SinglePlayerHud {
     this.visualEnergyPct = -1;
     this.visualMainStaminaPct = -1;
     this.energyTrackWrapperEl?.classList.remove("hud-low-energy-warning");
+    this.rootEl.classList.remove("hud-low-energy-active");
     if (this.lastHealthBlockOrderKey !== "" && this.healthBlocksContainerEl) {
       this.healthBlocksContainerEl.textContent = "";
     }
@@ -366,6 +370,7 @@ export class SinglePlayerHud {
       const hasLowWarn = this.energyTrackWrapperEl.classList.contains("hud-low-energy-warning");
       if (isLowEnergyWarning !== hasLowWarn) {
         this.energyTrackWrapperEl.classList.toggle("hud-low-energy-warning", isLowEnergyWarning);
+        this.rootEl.classList.toggle("hud-low-energy-active", isLowEnergyWarning);
       }
     }
 
