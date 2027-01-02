@@ -7,6 +7,8 @@ import { radarSettingsStore, type RadarSettings } from "../../ui/RadarSettings.j
 import { sightSettingsStore } from "../sight/SightSettings.js";
 import {
   RadarTracker,
+  resolveCharacterColor,
+  resolveCharacterEmoji,
   type RadarVisibilityContext,
   type RemoteCharacterOverrides,
   type TrackedRadarEntry,
@@ -28,8 +30,16 @@ function smoothMin(a: number, b: number, k: number): number {
   return Math.min(a, b) - h * h * k * 0.25;
 }
 
-function parseHexToRgb(hex: string): { r: number; g: number; b: number } | null {
-  const clean = hex.trim().replace(/^#/, "");
+function parseColorToRgb(color: string): { r: number; g: number; b: number } | null {
+  const trimmed = color.trim();
+  const rgbMatch = trimmed.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*[\d.]+)?\s*\)$/i);
+  if (rgbMatch) {
+    const r = Number(rgbMatch[1]);
+    const g = Number(rgbMatch[2]);
+    const b = Number(rgbMatch[3]);
+    if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) return { r, g, b };
+  }
+  const clean = trimmed.replace(/^#/, "");
   if (clean.length === 3) {
     const r = parseInt(clean[0] + clean[0], 16);
     const g = parseInt(clean[1] + clean[1], 16);
@@ -45,9 +55,15 @@ function parseHexToRgb(hex: string): { r: number; g: number; b: number } | null 
   return null;
 }
 
+function isLightColor(color: string): boolean {
+  const rgb = parseColorToRgb(color);
+  if (!rgb) return false;
+  return 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b > 185;
+}
+
 function colorWithAlpha(color: string, alpha: number): string {
   const a = clamp(alpha, 0, 1);
-  const rgb = parseHexToRgb(color);
+  const rgb = parseColorToRgb(color);
   if (rgb) return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${a.toFixed(3)})`;
   return color;
 }
@@ -104,6 +120,7 @@ export class RadarPass {
     if (mode === "compass") {
       this.renderCompass(
         ctx,
+        viewer,
         viewerX,
         viewerY,
         viewerZ,
@@ -135,6 +152,7 @@ export class RadarPass {
 
   private renderCompass(
     ctx: CanvasRenderingContext2D,
+    viewer: Character,
     viewerX: number,
     viewerY: number,
     viewerZ: number,
@@ -145,6 +163,7 @@ export class RadarPass {
     hoverAltitudeScale: number,
     nowMs: number
   ): void {
+    const viewerColor = settings.showColor ? resolveCharacterColor(viewer) : "#cbd5e1";
     const margin = Math.min(
       settings.compassEdgeMarginPx,
       Math.max(8, Math.min(vp.width, vp.height) * 0.22)
@@ -233,8 +252,13 @@ export class RadarPass {
         ctx.lineTo(fPt.x - sa * 4.5, fPt.y + ca * 4.5);
         ctx.lineTo(fPt.x + sa * 4.5, fPt.y - ca * 4.5);
         ctx.closePath();
-        ctx.fillStyle = `rgba(56, 189, 248, ${(0.72 * baseOpacity).toFixed(3)})`;
+        ctx.fillStyle = colorWithAlpha(viewerColor, 0.85 * baseOpacity);
         ctx.fill();
+        ctx.strokeStyle = isLightColor(viewerColor)
+          ? `rgba(15, 23, 42, ${(0.82 * baseOpacity).toFixed(3)})`
+          : `rgba(255, 255, 255, ${(0.82 * baseOpacity).toFixed(3)})`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
       }
       ctx.restore();
     }
@@ -311,7 +335,7 @@ export class RadarPass {
         ctx.globalAlpha = alpha * (1 - pingPhase) * 0.75;
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, pipRadius + 3 + pingPhase * 8, 0, Math.PI * 2);
-        ctx.strokeStyle = "#f8fafc";
+        ctx.strokeStyle = settings.showColor ? pipColor : "#f8fafc";
         ctx.lineWidth = 1.6;
         ctx.stroke();
         ctx.restore();
@@ -328,16 +352,35 @@ export class RadarPass {
         ctx.lineTo(pt.x + ca * baseDist - sa * 4, pt.y + sa * baseDist + ca * 4);
         ctx.lineTo(pt.x + ca * baseDist + sa * 4, pt.y + sa * baseDist - ca * 4);
         ctx.closePath();
-        ctx.fillStyle = useLostCharFlashStyle ? "#f8fafc" : pipColor;
+        ctx.fillStyle = pipColor;
         ctx.fill();
+        if (useLostCharFlashStyle) {
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = "#ffffff";
+          ctx.stroke();
+        }
       }
 
       // Main pip badge
+      const lightPip = isLightColor(pipColor);
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, pipRadius, 0, Math.PI * 2);
-      ctx.fillStyle = isBullet ? pipColor : "rgba(15, 23, 42, 0.86)";
-      ctx.fill();
-      if (!isBullet) {
+      if (isBullet) {
+        ctx.fillStyle = pipColor;
+        ctx.fill();
+      } else if (settings.showColor) {
+        ctx.fillStyle = pipColor;
+        ctx.fill();
+        ctx.lineWidth = useLostCharFlashStyle ? 2.2 : isChar ? 2.0 : 1.5;
+        ctx.strokeStyle = useLostCharFlashStyle
+          ? "#ffffff"
+          : lightPip
+          ? "rgba(15, 23, 42, 0.82)"
+          : "#ffffff";
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
+        ctx.fill();
         ctx.lineWidth = useLostCharFlashStyle ? 2 : isChar ? 2.2 : 1.6;
         ctx.strokeStyle = useLostCharFlashStyle ? "#f8fafc" : pipColor;
         ctx.stroke();
@@ -360,13 +403,18 @@ export class RadarPass {
         ctx.stroke();
       }
 
-      // Emoji or inner colored dot
+      // Emoji or inner dot
       if (!isBullet) {
         if (settings.showEmoji) {
           ctx.font = `${Math.round(pipRadius * 1.15)}px ${EMOJI_FONT}`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText(entry.emoji, pt.x, pt.y + 0.5);
+        } else if (settings.showColor) {
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pipRadius * 0.28, 0, Math.PI * 2);
+          ctx.fillStyle = lightPip ? "rgba(15, 23, 42, 0.55)" : "rgba(255, 255, 255, 0.45)";
+          ctx.fill();
         } else {
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, pipRadius * 0.48, 0, Math.PI * 2);
@@ -416,7 +464,7 @@ export class RadarPass {
   private renderMinimap(
     ctx: CanvasRenderingContext2D,
     arena: Arena,
-    _viewer: Character,
+    viewer: Character,
     viewerX: number,
     viewerY: number,
     viewerZ: number,
@@ -426,6 +474,7 @@ export class RadarPass {
     settings: RadarSettings,
     nowMs: number
   ): void {
+    const viewerColor = settings.showColor ? resolveCharacterColor(viewer) : "#cbd5e1";
     const arenaW = Math.max(1, arena.width);
     const arenaH = Math.max(1, arena.height);
     const availW = vp.width * settings.mapScale;
@@ -605,7 +654,7 @@ export class RadarPass {
       ctx.beginPath();
       ctx.arc(vx, vy, sightSettings.maxRange * mapPxPerUnit, 0, Math.PI * 2);
       ctx.setLineDash([5, 5]);
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+      ctx.strokeStyle = colorWithAlpha(viewerColor, 0.45);
       ctx.lineWidth = 1.25;
       ctx.stroke();
       ctx.restore();
@@ -637,11 +686,21 @@ export class RadarPass {
         ctx.fill();
       }
 
+      const lightPip = isLightColor(pipColor);
       ctx.beginPath();
       ctx.arc(mx, my, markerR, 0, Math.PI * 2);
-      ctx.fillStyle = isBullet ? pipColor : "rgba(15, 23, 42, 0.9)";
-      ctx.fill();
-      if (!isBullet) {
+      if (isBullet) {
+        ctx.fillStyle = pipColor;
+        ctx.fill();
+      } else if (settings.showColor) {
+        ctx.fillStyle = pipColor;
+        ctx.fill();
+        ctx.lineWidth = isChar ? 2.0 : 1.5;
+        ctx.strokeStyle = lightPip ? "rgba(15, 23, 42, 0.82)" : "#ffffff";
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+        ctx.fill();
         ctx.lineWidth = isChar ? 2 : 1.5;
         ctx.strokeStyle = pipColor;
         ctx.stroke();
@@ -663,6 +722,11 @@ export class RadarPass {
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText(entry.emoji, mx, my + 0.5);
+        } else if (settings.showColor) {
+          ctx.beginPath();
+          ctx.arc(mx, my, markerR * 0.28, 0, Math.PI * 2);
+          ctx.fillStyle = lightPip ? "rgba(15, 23, 42, 0.55)" : "rgba(255, 255, 255, 0.45)";
+          ctx.fill();
         } else {
           ctx.beginPath();
           ctx.arc(mx, my, markerR * 0.5, 0, Math.PI * 2);
@@ -702,22 +766,58 @@ export class RadarPass {
       ctx.restore();
     }
 
-    // 5. Viewer self marker (always crisp on top)
+    // 5. Viewer self marker (always crisp on top with modest flashing airbrush halo)
+    const selfR = settings.showEmoji ? 10 : 8.5;
+    const pulseWave = 0.5 + 0.5 * Math.sin(nowMs * 0.0055);
+    const pulse = Math.pow(pulseWave, 1.25);
+    const auraR = selfR + 10 + pulse * 8;
+    const coreAlpha = 0.16 + pulse * 0.52;
+
+    const auraGrad = ctx.createRadialGradient(vx, vy, 0, vx, vy, auraR);
+    auraGrad.addColorStop(0.0, `rgba(255, 255, 255, ${(coreAlpha * 0.95).toFixed(3)})`);
+    auraGrad.addColorStop(0.38, colorWithAlpha(viewerColor, coreAlpha * 0.65));
+    auraGrad.addColorStop(0.72, colorWithAlpha(viewerColor, coreAlpha * 0.22));
+    auraGrad.addColorStop(1.0, colorWithAlpha(viewerColor, 0));
+    ctx.beginPath();
+    ctx.arc(vx, vy, auraR, 0, Math.PI * 2);
+    ctx.fillStyle = auraGrad;
+    ctx.fill();
+
     if (settings.showFacingDirection) {
       ctx.beginPath();
       ctx.moveTo(vx, vy);
       ctx.arc(vx, vy, 26, viewerFacing - 0.38, viewerFacing + 0.38);
       ctx.closePath();
-      ctx.fillStyle = "rgba(56, 189, 248, 0.32)";
+      ctx.fillStyle = colorWithAlpha(viewerColor, 0.34);
       ctx.fill();
     }
+
+    const viewerContrast = isLightColor(viewerColor) ? "#0f172a" : "#ffffff";
     ctx.beginPath();
-    ctx.arc(vx, vy, 7.5, 0, Math.PI * 2);
-    ctx.fillStyle = "#38bdf8";
+    ctx.arc(vx, vy, selfR, 0, Math.PI * 2);
+    ctx.fillStyle = viewerColor;
     ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = viewerContrast;
     ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(vx, vy, selfR + 2.4, 0, Math.PI * 2);
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.3 + pulse * 0.5).toFixed(3)})`;
+    ctx.stroke();
+
+    if (settings.showEmoji) {
+      ctx.font = `${Math.round(selfR * 1.15)}px ${EMOJI_FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(resolveCharacterEmoji(viewer), vx, vy + 0.5);
+    } else {
+      ctx.beginPath();
+      ctx.arc(vx, vy, 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = viewerContrast;
+      ctx.fill();
+    }
 
     ctx.restore();
   }

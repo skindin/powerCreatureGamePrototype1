@@ -34,6 +34,10 @@ export type RemoteCharacterOverrides = Map<
   { x: number; y: number; z: number; facingAngle?: number; isClimbing?: boolean }
 >;
 
+export function resolveCharacterColor(char: Character): string {
+  return char.color || char.playerColor || "#38bdf8";
+}
+
 export function resolveCharacterEmoji(char: Character): string {
   switch (char.prefabId) {
     case "prefab_player":
@@ -60,7 +64,7 @@ export function classifyGameObject(obj: GameObject): {
   color: string;
 } {
   if (obj.gunModule?.enabled) {
-    return { category: "gun", emoji: "🔫", color: obj.color || "#fb923c" };
+    return { category: "gun", emoji: "🔫", color: obj.color || "#475569" };
   }
   if (obj.consumableModule?.enabled && !obj.consumableModule.isConsumed) {
     const energyEf = obj.consumableModule.getEffect("energy");
@@ -243,7 +247,7 @@ export class RadarTracker {
           "character",
           ch.name || "Player",
           resolveCharacterEmoji(ch),
-          ch.playerColor || ch.color || "#38bdf8",
+          resolveCharacterColor(ch),
           radius,
           pos,
           hpRatio,
