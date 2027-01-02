@@ -1,6 +1,6 @@
 {
-  "version": 355,
-  "lastSaved": "2027-01-01T12:02:37.940Z",
+  "version": 356,
+  "lastSaved": "2027-01-02T02:42:32.610Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -1054,6 +1054,43 @@
         "autoPlay": false
       }
     ]
+  },
+  "radarSettings": {
+    "allowCompass": true,
+    "allowMap": true,
+    "defaultMode": "compass",
+    "visionMode": "lineOfSight",
+    "maxRange": 0,
+    "losColliderSamples": true,
+    "showOnScreenTargetsOnCompass": true,
+    "hideHeldBySelf": true,
+    "showCharacters": true,
+    "showFood": true,
+    "showMedpacks": true,
+    "showGuns": true,
+    "showOtherItems": false,
+    "showBullets": false,
+    "showEmoji": true,
+    "showColor": true,
+    "showDistanceScale": true,
+    "showDistanceText": false,
+    "showElevationIndicator": true,
+    "showHealthRing": false,
+    "showCharacterNames": false,
+    "showFacingDirection": true,
+    "lostSightCharactersFadeSec": 2.5,
+    "lostSightItemsFadeSec": 1.2,
+    "mapLostSightExpandSec": 4,
+    "mapLostSightExpandSpeed": 3.5,
+    "mapLostSightAffectsItems": true,
+    "compassRadiusPx": 125,
+    "compassOpacity": 0.85,
+    "compassEdgeMarginPx": 24,
+    "compassShowRingOutline": true,
+    "mapOpacity": 0.55,
+    "mapScale": 0.78,
+    "mapShowWalls": true,
+    "mapShowWallHeights": true
   },
   "player": {
     "id": "obj-a0git3s",
