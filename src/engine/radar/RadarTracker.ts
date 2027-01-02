@@ -111,7 +111,12 @@ export class RadarTracker {
     const viewerKey = viewer.playerId || viewer.id;
     const entries = this.getViewerMap(viewerKey);
 
-    const viewerOverride = remoteOverrides?.get(viewer.id);
+    const getOverride = (ch: Character) =>
+      remoteOverrides?.get(ch.playerId) ??
+      (ch.serverCharId ? remoteOverrides?.get(ch.serverCharId) : undefined) ??
+      remoteOverrides?.get(ch.id);
+
+    const viewerOverride = getOverride(viewer);
     const viewerPos: Vector3D = viewerOverride
       ? { x: viewerOverride.x, y: viewerOverride.y, z: viewerOverride.z }
       : viewer.position;
@@ -195,7 +200,7 @@ export class RadarTracker {
         if (ch.isDying || (ch as any).isAwaitingCharacterSelect) continue;
         const id = `char:${ch.id}`;
         aliveIds.add(id);
-        const ov = remoteOverrides?.get(ch.id);
+        const ov = getOverride(ch);
         const pos: Vector3D = ov ? { x: ov.x, y: ov.y, z: ov.z } : ch.position;
         const radius = getEntityRadius(ch);
         if (!checkRangeAndLos(pos, radius)) continue;

@@ -72,7 +72,10 @@ export class RadarPass {
     const settings = radarSettingsStore.getSettings();
     const nowMs = performance.now();
 
-    const viewerOverride = remoteOverrides?.get(viewer.id);
+    const viewerOverride =
+      remoteOverrides?.get(viewer.playerId) ??
+      (viewer.serverCharId ? remoteOverrides?.get(viewer.serverCharId) : undefined) ??
+      remoteOverrides?.get(viewer.id);
     const viewerX = viewerOverride ? viewerOverride.x : viewer.position.x;
     const viewerY = viewerOverride ? viewerOverride.y : viewer.position.y;
     const viewerZ = viewerOverride ? viewerOverride.z : viewer.position.z;
@@ -242,6 +245,7 @@ export class RadarPass {
     for (const entry of ordered) {
       let alpha = baseOpacity;
       let isLostSight = false;
+      let lostElapsedMs = 0;
 
       if (entry.currentlyVisible) {
         if (!settings.showOnScreenTargetsOnCompass) {
@@ -264,10 +268,16 @@ export class RadarPass {
         if (fadeMs <= 0) continue;
         const elapsed = nowMs - entry.lostSightAtMs;
         if (elapsed >= fadeMs) continue;
-        const fadeAlpha = clamp(1 - elapsed / fadeMs, 0, 1);
-        const flash = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(elapsed * 0.026));
-        alpha = baseOpacity * fadeAlpha * flash;
+        const progress = clamp(elapsed / fadeMs, 0, 1);
+        const fadeAlpha = Math.pow(1 - progress, 0.9);
+        if (entry.category === "character") {
+          const flash = 0.25 + 0.75 * (0.5 + 0.5 * Math.cos(elapsed * 0.022));
+          alpha = baseOpacity * fadeAlpha * flash;
+        } else {
+          alpha = baseOpacity * fadeAlpha;
+        }
         isLostSight = true;
+        lostElapsedMs = elapsed;
       }
 
       if (alpha <= 0.02) continue;
@@ -285,9 +295,23 @@ export class RadarPass {
       const isBullet = entry.category === "bullet";
       const pipRadius = (isBullet ? 4.5 : isChar ? 12.5 : 10) * scaleFactor;
       const pipColor = settings.showColor ? entry.color : "#cbd5e1";
+      const useLostCharFlashStyle = isLostSight && isChar;
 
       ctx.save();
       ctx.globalAlpha = alpha;
+
+      // Subtle expanding ping halo ring for lost-sight characters
+      if (useLostCharFlashStyle) {
+        const pingPhase = (lostElapsedMs % 550) / 550;
+        ctx.save();
+        ctx.globalAlpha = alpha * (1 - pingPhase) * 0.75;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pipRadius + 3 + pingPhase * 8, 0, Math.PI * 2);
+        ctx.strokeStyle = "#f8fafc";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // Outward chevron arrow for characters/items
       if (!isBullet) {
@@ -300,7 +324,7 @@ export class RadarPass {
         ctx.lineTo(pt.x + ca * baseDist - sa * 4, pt.y + sa * baseDist + ca * 4);
         ctx.lineTo(pt.x + ca * baseDist + sa * 4, pt.y + sa * baseDist - ca * 4);
         ctx.closePath();
-        ctx.fillStyle = isLostSight ? "#f8fafc" : pipColor;
+        ctx.fillStyle = useLostCharFlashStyle ? "#f8fafc" : pipColor;
         ctx.fill();
       }
 
@@ -310,8 +334,8 @@ export class RadarPass {
       ctx.fillStyle = isBullet ? pipColor : "rgba(15, 23, 42, 0.86)";
       ctx.fill();
       if (!isBullet) {
-        ctx.lineWidth = isLostSight ? 2 : isChar ? 2.2 : 1.6;
-        ctx.strokeStyle = isLostSight ? "#f8fafc" : pipColor;
+        ctx.lineWidth = useLostCharFlashStyle ? 2 : isChar ? 2.2 : 1.6;
+        ctx.strokeStyle = useLostCharFlashStyle ? "#f8fafc" : pipColor;
         ctx.stroke();
       }
 
@@ -411,13 +435,29 @@ export class RadarPass {
     const toMapX = (wx: number) => mapX + wx * mapPxPerUnit;
     const toMapY = (wy: number) => mapY + wy * mapPxPerUnit;
 
+    const ts = arena.tileSize || 1;
+    const cols = arena.cols;
+    const rows = arena.rows;
+    const colX: number[] = [];
+    for (let c = 0; c <= cols; c++) {
+      colX.push(Math.round(mapX + c * ts * mapPxPerUnit));
+    }
+    const rowY: number[] = [];
+    for (let r = 0; r <= rows; r++) {
+      rowY.push(Math.round(mapY + r * ts * mapPxPerUnit));
+    }
+    const frameX = colX[0] ?? Math.round(mapX);
+    const frameY = rowY[0] ?? Math.round(mapY);
+    const frameW = (colX[cols] ?? Math.round(mapX + mapW)) - frameX;
+    const frameH = (rowY[rows] ?? Math.round(mapY + mapH)) - frameY;
+
     ctx.save();
     ctx.globalAlpha = settings.mapOpacity;
 
     // 1. Translucent map backdrop & subtle border
     ctx.fillStyle = "rgba(9, 13, 22, 0.52)";
     ctx.beginPath();
-    ctx.roundRect(mapX, mapY, mapW, mapH, 10);
+    ctx.roundRect(frameX, frameY, frameW, frameH, 10);
     ctx.fill();
     ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
     ctx.lineWidth = 1.5;
@@ -425,43 +465,88 @@ export class RadarPass {
 
     // Clip contents inside minimap frame
     ctx.beginPath();
-    ctx.roundRect(mapX, mapY, mapW, mapH, 10);
+    ctx.roundRect(frameX, frameY, frameW, frameH, 10);
     ctx.clip();
 
-    // Subtle tile grid
-    const ts = arena.tileSize || 1;
+    // Subtle tile grid only between adjacent open-floor cells so lines never bleed through walls
     ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let c = 1; c < arena.cols; c++) {
-      const gx = toMapX(c * ts);
-      ctx.moveTo(gx, mapY);
-      ctx.lineTo(gx, mapY + mapH);
+    for (let c = 1; c < cols; c++) {
+      const gx = colX[c];
+      for (let r = 0; r < rows; r++) {
+        if (!arena.hasWall(c - 1, r) && !arena.hasWall(c, r)) {
+          ctx.moveTo(gx, rowY[r]);
+          ctx.lineTo(gx, rowY[r + 1]);
+        }
+      }
     }
-    for (let r = 1; r < arena.rows; r++) {
-      const gy = toMapY(r * ts);
-      ctx.moveTo(mapX, gy);
-      ctx.lineTo(mapX + mapW, gy);
+    for (let r = 1; r < rows; r++) {
+      const gy = rowY[r];
+      for (let c = 0; c < cols; c++) {
+        if (!arena.hasWall(c, r - 1) && !arena.hasWall(c, r)) {
+          ctx.moveTo(colX[c], gy);
+          ctx.lineTo(colX[c + 1], gy);
+        }
+      }
     }
     ctx.stroke();
 
-    // Walls
+    // Walls: single unified fill pass (zero overlapping seams) + exterior-only outline pass
     if (settings.mapShowWalls) {
       const maxWh = Math.max(0.5, arena.wallHeight || 1);
-      for (const wall of arena.walls) {
-        const wx = toMapX(wall.x);
-        const wy = toMapY(wall.y);
-        const ww = wall.width * mapPxPerUnit;
-        const wh = wall.height * mapPxPerUnit;
-        const heightRatio = settings.mapShowWallHeights
-          ? clamp(wall.wallHeight / (maxWh * 1.4), 0.35, 1)
-          : 0.65;
-        ctx.fillStyle = `rgba(100, 116, 139, ${(0.28 + heightRatio * 0.48).toFixed(3)})`;
-        ctx.fillRect(wx, wy, ww, wh);
-        ctx.strokeStyle = `rgba(226, 232, 240, ${(0.25 + heightRatio * 0.35).toFixed(3)})`;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(wx, wy, ww, wh);
+      const sampleWallHeight =
+        settings.mapShowWallHeights && arena.walls.length > 0
+          ? arena.walls[0].wallHeight
+          : maxWh;
+      const heightRatio = settings.mapShowWallHeights
+        ? clamp(sampleWallHeight / (maxWh * 1.4), 0.35, 1)
+        : 0.65;
+
+      ctx.fillStyle = `rgba(100, 116, 139, ${(0.28 + heightRatio * 0.48).toFixed(3)})`;
+      ctx.beginPath();
+      for (let r = 0; r < rows; r++) {
+        const y0 = rowY[r];
+        const h = rowY[r + 1] - y0;
+        for (let c = 0; c < cols; c++) {
+          if (!arena.hasWall(c, r)) continue;
+          const x0 = colX[c];
+          const w = colX[c + 1] - x0;
+          ctx.rect(x0, y0, w, h);
+        }
       }
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(226, 232, 240, ${(0.25 + heightRatio * 0.35).toFixed(3)})`;
+      ctx.lineWidth = 1.25;
+      ctx.lineCap = "square";
+      ctx.beginPath();
+      for (let r = 0; r < rows; r++) {
+        const y0 = rowY[r];
+        const y1 = rowY[r + 1];
+        for (let c = 0; c < cols; c++) {
+          if (!arena.hasWall(c, r)) continue;
+          const x0 = colX[c];
+          const x1 = colX[c + 1];
+          if (r > 0 && !arena.hasWall(c, r - 1)) {
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y0);
+          }
+          if (r < rows - 1 && !arena.hasWall(c, r + 1)) {
+            ctx.moveTo(x0, y1);
+            ctx.lineTo(x1, y1);
+          }
+          if (c > 0 && !arena.hasWall(c - 1, r)) {
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x0, y1);
+          }
+          if (c < cols - 1 && !arena.hasWall(c + 1, r)) {
+            ctx.moveTo(x1, y0);
+            ctx.lineTo(x1, y1);
+          }
+        }
+      }
+      ctx.stroke();
     }
 
     // 2. Lost-sight expanding airbrush uncertainty clouds (drawn beneath live markers)

@@ -76,7 +76,7 @@ export const DEFAULT_RADAR_SETTINGS: RadarSettings = {
 
   // Lost-Sight / Memory
   lostSightCharactersFadeSec: 2.5,
-  lostSightItemsFadeSec: 0,
+  lostSightItemsFadeSec: 1.2,
   mapLostSightExpandSec: 4.0,
   mapLostSightExpandSpeed: 3.5,
   mapLostSightAffectsItems: true,
