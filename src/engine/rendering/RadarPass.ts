@@ -9,12 +9,59 @@ import {
   RadarTracker,
   resolveCharacterColor,
   resolveCharacterEmoji,
+  type RadarEntityCategory,
   type RadarVisibilityContext,
   type RemoteCharacterOverrides,
   type TrackedRadarEntry,
 } from "../radar/RadarTracker.js";
 
 const EMOJI_FONT = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif";
+
+interface RadarLegendItem {
+  category: Exclude<RadarEntityCategory, "character">;
+  emoji: string;
+  color: string;
+}
+
+const RADAR_ITEM_STYLES: Record<Exclude<RadarEntityCategory, "character">, { emoji: string; color: string }> = {
+  food: { emoji: "🍎", color: "#22c55e" },
+  medpack: { emoji: "🩹", color: "#ef4444" },
+  gun: { emoji: "🔫", color: "#38bdf8" },
+  item: { emoji: "🪨", color: "#cbd5e1" },
+  bullet: { emoji: "💥", color: "#facc15" },
+};
+
+function getActiveLegendItems(settings: RadarSettings): RadarLegendItem[] {
+  const items: RadarLegendItem[] = [];
+  if (settings.showFood) items.push({ category: "food", ...RADAR_ITEM_STYLES.food });
+  if (settings.showMedpacks) items.push({ category: "medpack", ...RADAR_ITEM_STYLES.medpack });
+  if (settings.showGuns) items.push({ category: "gun", ...RADAR_ITEM_STYLES.gun });
+  if (settings.showOtherItems) items.push({ category: "item", ...RADAR_ITEM_STYLES.item });
+  if (settings.showBullets) items.push({ category: "bullet", ...RADAR_ITEM_STYLES.bullet });
+  return items;
+}
+
+function getCategoryDotColor(category: RadarEntityCategory, fallback: string): string {
+  if (category === "character") return fallback;
+  return RADAR_ITEM_STYLES[category].color;
+}
+
+function drawLegendDot(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  color: string,
+  lineWidth = 1.2
+): void {
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.lineWidth = lineWidth;
+  ctx.strokeStyle = "rgba(9, 13, 22, 0.85)";
+  ctx.stroke();
+}
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -203,6 +250,7 @@ export class RadarPass {
     };
 
     const baseOpacity = settings.compassOpacity;
+    const legendItems = getActiveLegendItems(settings);
 
     // 1. Subtle warped ring outline & cardinal ticks
     if (settings.compassShowRingOutline) {
@@ -267,7 +315,73 @@ export class RadarPass {
       ctx.restore();
     }
 
-    // 2. Render pips (items first, characters on top)
+    // 2. Legend inside the compass at the top (drawn before pings so character pings overlap it)
+    if (legendItems.length > 0) {
+      const topPt = getCompassPoint(-Math.PI / 2);
+      const distAbove = oy - topPt.y;
+      if (distAbove >= 28) {
+        const legScale = clamp(Math.sqrt(iconScale), 0.85, 1.25);
+        const emojiPx = Math.round(12 * legScale);
+        const dotR = 3.6 * legScale;
+        const cellW = Math.round(31 * legScale);
+        const rowH = Math.round(18 * legScale);
+        const padX = 7;
+        const padY = 3;
+
+        let legendY = topPt.y + (settings.compassShowRingOutline ? 20 : 10);
+        const dy = Math.max(0, oy - (legendY + rowH * 0.5));
+        const chordW = 2 * Math.sqrt(Math.max(0, R * R - dy * dy));
+        const maxSingleRowW = Math.max(64, chordW - 14);
+        const singleRowW = padX * 2 + legendItems.length * cellW;
+
+        let rows: RadarLegendItem[][];
+        if (singleRowW > maxSingleRowW && legendItems.length > 2) {
+          const splitIdx = Math.ceil(legendItems.length / 2);
+          rows = [legendItems.slice(0, splitIdx), legendItems.slice(splitIdx)];
+        } else {
+          rows = [legendItems];
+        }
+
+        const maxCols = rows.reduce((m, r) => Math.max(m, r.length), 0);
+        const pillW = padX * 2 + maxCols * cellW;
+        const pillH = padY * 2 + rows.length * rowH;
+
+        const maxLegendY = oy - 18 - pillH;
+        if (legendY > maxLegendY) {
+          legendY = Math.max(topPt.y + 4, maxLegendY);
+        }
+        const pillX = clamp(ox - pillW * 0.5, vp.x + 4, vp.x + vp.width - pillW - 4);
+
+        ctx.save();
+        ctx.globalAlpha = baseOpacity;
+        ctx.fillStyle = "rgba(9, 13, 22, 0.52)";
+        ctx.beginPath();
+        ctx.roundRect(pillX, legendY, pillW, pillH, 7);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.32)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.font = `${emojiPx}px ${EMOJI_FONT}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+          const row = rows[rIdx];
+          const rowW = row.length * cellW;
+          const rowStartX = pillX + (pillW - rowW) * 0.5;
+          const rowCenterY = legendY + padY + rIdx * rowH + rowH * 0.5;
+          for (let cIdx = 0; cIdx < row.length; cIdx++) {
+            const item = row[cIdx];
+            const cellX = rowStartX + cIdx * cellW;
+            ctx.fillText(item.emoji, cellX + cellW * 0.36, rowCenterY + 0.5);
+            drawLegendDot(ctx, cellX + cellW * 0.77, rowCenterY, dotR, item.color, 1.2);
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    // 3. Render pings (non-character dots first, characters LAST on top)
     const ordered = [...entries].sort((a, b) => {
       const aRank = a.category === "character" ? 2 : a.category === "bullet" ? 0 : 1;
       const bRank = b.category === "character" ? 2 : b.category === "bullet" ? 0 : 1;
@@ -325,12 +439,24 @@ export class RadarPass {
         : 1.0;
       const isChar = entry.category === "character";
       const isBullet = entry.category === "bullet";
-      const pipRadius = (isBullet ? 4.5 : isChar ? 12.5 : 10) * scaleFactor * iconScale;
-      const pipColor = settings.showColor ? entry.color : "#cbd5e1";
-      const useLostCharFlashStyle = isLostSight && isChar;
 
       ctx.save();
       ctx.globalAlpha = alpha;
+
+      // Non-character objects: small colored dot matching the legend
+      if (!isChar) {
+        const dotColor = settings.showColor
+          ? getCategoryDotColor(entry.category, entry.color)
+          : "#cbd5e1";
+        const dotRadius = (isBullet ? 3.0 : 4.5) * scaleFactor * clamp(iconScale, 0.65, 2.2);
+        drawLegendDot(ctx, pt.x, pt.y, dotRadius, dotColor, 1.2 * strokeScale);
+        ctx.restore();
+        continue;
+      }
+
+      const pipRadius = 12.5 * scaleFactor * iconScale;
+      const pipColor = settings.showColor ? entry.color : "#cbd5e1";
+      const useLostCharFlashStyle = isLostSight;
 
       // Subtle expanding ping halo ring for lost-sight characters
       if (useLostCharFlashStyle) {
@@ -345,8 +471,8 @@ export class RadarPass {
         ctx.restore();
       }
 
-      // Outward chevron arrow for characters/items
-      if (!isBullet) {
+      // Outward chevron arrow for characters
+      {
         const ca = Math.cos(angle);
         const sa = Math.sin(angle);
         const tipDist = pipRadius + 5 * iconScale;
@@ -370,13 +496,10 @@ export class RadarPass {
       const lightPip = isLightColor(pipColor);
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, pipRadius, 0, Math.PI * 2);
-      if (isBullet) {
+      if (settings.showColor) {
         ctx.fillStyle = pipColor;
         ctx.fill();
-      } else if (settings.showColor) {
-        ctx.fillStyle = pipColor;
-        ctx.fill();
-        ctx.lineWidth = (useLostCharFlashStyle ? 2.2 : isChar ? 2.0 : 1.5) * strokeScale;
+        ctx.lineWidth = (useLostCharFlashStyle ? 2.2 : 2.0) * strokeScale;
         ctx.strokeStyle = useLostCharFlashStyle
           ? "#ffffff"
           : lightPip
@@ -386,13 +509,13 @@ export class RadarPass {
       } else {
         ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
         ctx.fill();
-        ctx.lineWidth = (useLostCharFlashStyle ? 2 : isChar ? 2.2 : 1.6) * strokeScale;
+        ctx.lineWidth = (useLostCharFlashStyle ? 2 : 2.2) * strokeScale;
         ctx.strokeStyle = useLostCharFlashStyle ? "#f8fafc" : pipColor;
         ctx.stroke();
       }
 
       // Optional HP arc for characters
-      if (isChar && settings.showHealthRing && entry.hpRatio !== null) {
+      if (settings.showHealthRing && entry.hpRatio !== null) {
         const hpColor =
           entry.hpRatio > 0.5 ? "#22c55e" : entry.hpRatio > 0.25 ? "#f59e0b" : "#ef4444";
         ctx.beginPath();
@@ -409,27 +532,25 @@ export class RadarPass {
       }
 
       // Emoji or inner dot
-      if (!isBullet) {
-        if (settings.showEmoji) {
-          ctx.font = `${Math.round(pipRadius * 1.15)}px ${EMOJI_FONT}`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(entry.emoji, pt.x, pt.y + 0.5);
-        } else if (settings.showColor) {
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, pipRadius * 0.28, 0, Math.PI * 2);
-          ctx.fillStyle = lightPip ? "rgba(15, 23, 42, 0.55)" : "rgba(255, 255, 255, 0.45)";
-          ctx.fill();
-        } else {
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, pipRadius * 0.48, 0, Math.PI * 2);
-          ctx.fillStyle = pipColor;
-          ctx.fill();
-        }
+      if (settings.showEmoji) {
+        ctx.font = `${Math.round(pipRadius * 1.15)}px ${EMOJI_FONT}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(entry.emoji, pt.x, pt.y + 0.5);
+      } else if (settings.showColor) {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pipRadius * 0.28, 0, Math.PI * 2);
+        ctx.fillStyle = lightPip ? "rgba(15, 23, 42, 0.55)" : "rgba(255, 255, 255, 0.45)";
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pipRadius * 0.48, 0, Math.PI * 2);
+        ctx.fillStyle = pipColor;
+        ctx.fill();
       }
 
       // Elevation indicator (▲ above / ▼ below)
-      if (!isBullet && settings.showElevationIndicator) {
+      if (settings.showElevationIndicator) {
         const dz = entry.lastSeenZ - viewerZ;
         if (Math.abs(dz) > 0.65) {
           ctx.font = `bold ${Math.round(8 * clamp(iconScale, 0.85, 1.6))}px sans-serif`;
@@ -445,9 +566,9 @@ export class RadarPass {
       }
 
       // Optional distance text & character name
-      if (!isBullet && (settings.showDistanceText || (isChar && settings.showCharacterNames))) {
+      if (settings.showDistanceText || settings.showCharacterNames) {
         const labelParts: string[] = [];
-        if (isChar && settings.showCharacterNames && entry.name) labelParts.push(entry.name);
+        if (settings.showCharacterNames && entry.name) labelParts.push(entry.name);
         if (settings.showDistanceText) labelParts.push(`${Math.round(dist)}m`);
         const label = labelParts.join(" ");
         if (label) {
@@ -493,7 +614,25 @@ export class RadarPass {
     const mapPxPerUnit = Math.min(availW / arenaW, availH / arenaH);
     const mapW = arenaW * mapPxPerUnit;
     const mapH = arenaH * mapPxPerUnit;
-    const mapX = vp.x + (vp.width - mapW) * 0.5;
+
+    const legendItems = getActiveLegendItems(settings);
+    const legScale = clamp(Math.sqrt(iconScale), 0.85, 1.3);
+    const legendGap = 8;
+    const legendPadX = 7;
+    const legendPadY = 6;
+    const legendEmojiPx = Math.round(13 * legScale);
+    const legendDotR = 4.0 * legScale;
+    let legendRowH = Math.round(21 * legScale);
+    if (legendItems.length > 0 && legendPadY * 2 + legendItems.length * legendRowH > mapH - 8) {
+      legendRowH = Math.max(13, Math.floor((mapH - 8 - legendPadY * 2) / legendItems.length));
+    }
+    const legendW = Math.round(42 * legScale);
+    const legendH = legendPadY * 2 + legendItems.length * legendRowH;
+
+    let mapX = vp.x + (vp.width - mapW) * 0.5;
+    if (legendItems.length > 0 && mapX + mapW + legendGap + legendW > vp.x + vp.width - 6) {
+      mapX = Math.max(vp.x + 6, vp.x + vp.width - 6 - legendW - legendGap - mapW);
+    }
     const mapY = vp.y + (vp.height - mapH) * 0.5;
 
     const toMapX = (wx: number) => mapX + wx * mapPxPerUnit;
@@ -527,7 +666,8 @@ export class RadarPass {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // Clip contents inside minimap frame
+    // Clip contents inside minimap frame (nested save so legend can draw outside right border)
+    ctx.save();
     ctx.beginPath();
     ctx.roundRect(frameX, frameY, frameW, frameH, 10);
     ctx.clip();
@@ -613,15 +753,18 @@ export class RadarPass {
       ctx.stroke();
     }
 
-    // 2. Lost-sight expanding airbrush uncertainty clouds (drawn beneath live markers)
+    // 2. Lost-sight expanding airbrush uncertainty clouds (non-character items first, then characters)
     const expandSec = settings.mapLostSightExpandSec;
     if (expandSec > 0) {
-      for (const entry of entries) {
-        if (entry.currentlyVisible || entry.lostSightAtMs === null) continue;
+      const lostEntries = entries
+        .filter((e) => !e.currentlyVisible && e.lostSightAtMs !== null)
+        .sort((a, b) => (a.category === "character" ? 1 : 0) - (b.category === "character" ? 1 : 0));
+      for (const entry of lostEntries) {
         if (entry.category !== "character" && !settings.mapLostSightAffectsItems) continue;
-        const elapsedSec = (nowMs - entry.lostSightAtMs) / 1000;
+        const elapsedSec = (nowMs - entry.lostSightAtMs!) / 1000;
         if (elapsedSec < 0 || elapsedSec >= expandSec) continue;
 
+        const isChar = entry.category === "character";
         const progress = elapsedSec / expandSec;
         const cloudAlpha = Math.pow(1 - progress, 1.35) * 0.72;
         const worldRadius =
@@ -629,7 +772,9 @@ export class RadarPass {
         const pxRadius = Math.max(8, worldRadius * mapPxPerUnit);
         const mx = toMapX(entry.lastSeenX);
         const my = toMapY(entry.lastSeenY);
-        const tint = settings.showColor ? entry.color : "#94a3b8";
+        const tint = settings.showColor
+          ? getCategoryDotColor(entry.category, entry.color)
+          : "#94a3b8";
 
         const grad = ctx.createRadialGradient(mx, my, 0, mx, my, pxRadius);
         grad.addColorStop(0.0, colorWithAlpha(tint, cloudAlpha * 0.9));
@@ -643,14 +788,25 @@ export class RadarPass {
         ctx.arc(mx, my, pxRadius, 0, Math.PI * 2);
         ctx.fill();
 
-        // Faint ghost icon near center fading out slightly faster than the cloud
         const ghostAlpha = Math.pow(1 - progress, 1.8) * 0.7;
-        if (settings.showEmoji && entry.category !== "bullet" && ghostAlpha > 0.05) {
+        if (isChar) {
+          if (settings.showEmoji && ghostAlpha > 0.05) {
+            ctx.globalAlpha = settings.mapOpacity * ghostAlpha;
+            ctx.font = `${Math.round(13 * iconScale)}px ${EMOJI_FONT}`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(entry.emoji, mx, my + 0.5);
+          }
+        } else if (ghostAlpha > 0.05) {
           ctx.globalAlpha = settings.mapOpacity * ghostAlpha;
-          ctx.font = `${Math.round((entry.category === "character" ? 13 : 11) * iconScale)}px ${EMOJI_FONT}`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(entry.emoji, mx, my + 0.5);
+          drawLegendDot(
+            ctx,
+            mx,
+            my,
+            (entry.category === "bullet" ? 2.5 : 3.8) * iconScale,
+            tint,
+            1.1 * strokeScale
+          );
         }
         ctx.restore();
       }
@@ -671,7 +827,7 @@ export class RadarPass {
       ctx.restore();
     }
 
-    // 4. Live visible tracked markers
+    // 4. Live visible markers (non-character dots first, character pings LAST on top)
     const ordered = [...entries].filter((e) => e.currentlyVisible).sort((a, b) => {
       const aRank = a.category === "character" ? 2 : a.category === "bullet" ? 0 : 1;
       const bRank = b.category === "character" ? 2 : b.category === "bullet" ? 0 : 1;
@@ -683,11 +839,22 @@ export class RadarPass {
       const my = toMapY(entry.lastSeenY);
       const isChar = entry.category === "character";
       const isBullet = entry.category === "bullet";
-      const markerR = (isBullet ? 3 : isChar ? 10 : 8) * iconScale;
+
+      // Non-character objects: small colored dot matching the legend
+      if (!isChar) {
+        const dotColor = settings.showColor
+          ? getCategoryDotColor(entry.category, entry.color)
+          : "#cbd5e1";
+        const dotR = (isBullet ? 2.5 : 3.8) * iconScale;
+        drawLegendDot(ctx, mx, my, dotR, dotColor, 1.2 * strokeScale);
+        continue;
+      }
+
+      const markerR = 10 * iconScale;
       const pipColor = settings.showColor ? entry.color : "#cbd5e1";
 
       ctx.save();
-      if (isChar && settings.showFacingDirection && entry.facingAngle !== null) {
+      if (settings.showFacingDirection && entry.facingAngle !== null) {
         const fa = entry.facingAngle;
         ctx.beginPath();
         ctx.moveTo(mx, my);
@@ -700,24 +867,21 @@ export class RadarPass {
       const lightPip = isLightColor(pipColor);
       ctx.beginPath();
       ctx.arc(mx, my, markerR, 0, Math.PI * 2);
-      if (isBullet) {
+      if (settings.showColor) {
         ctx.fillStyle = pipColor;
         ctx.fill();
-      } else if (settings.showColor) {
-        ctx.fillStyle = pipColor;
-        ctx.fill();
-        ctx.lineWidth = (isChar ? 2.0 : 1.5) * strokeScale;
+        ctx.lineWidth = 2.0 * strokeScale;
         ctx.strokeStyle = lightPip ? "rgba(15, 23, 42, 0.82)" : "#ffffff";
         ctx.stroke();
       } else {
         ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
         ctx.fill();
-        ctx.lineWidth = (isChar ? 2 : 1.5) * strokeScale;
+        ctx.lineWidth = 2 * strokeScale;
         ctx.strokeStyle = pipColor;
         ctx.stroke();
       }
 
-      if (isChar && settings.showHealthRing && entry.hpRatio !== null) {
+      if (settings.showHealthRing && entry.hpRatio !== null) {
         const hpColor =
           entry.hpRatio > 0.5 ? "#22c55e" : entry.hpRatio > 0.25 ? "#f59e0b" : "#ef4444";
         ctx.beginPath();
@@ -733,26 +897,24 @@ export class RadarPass {
         ctx.stroke();
       }
 
-      if (!isBullet) {
-        if (settings.showEmoji) {
-          ctx.font = `${Math.round(markerR * 1.15)}px ${EMOJI_FONT}`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(entry.emoji, mx, my + 0.5);
-        } else if (settings.showColor) {
-          ctx.beginPath();
-          ctx.arc(mx, my, markerR * 0.28, 0, Math.PI * 2);
-          ctx.fillStyle = lightPip ? "rgba(15, 23, 42, 0.55)" : "rgba(255, 255, 255, 0.45)";
-          ctx.fill();
-        } else {
-          ctx.beginPath();
-          ctx.arc(mx, my, markerR * 0.5, 0, Math.PI * 2);
-          ctx.fillStyle = pipColor;
-          ctx.fill();
-        }
+      if (settings.showEmoji) {
+        ctx.font = `${Math.round(markerR * 1.15)}px ${EMOJI_FONT}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(entry.emoji, mx, my + 0.5);
+      } else if (settings.showColor) {
+        ctx.beginPath();
+        ctx.arc(mx, my, markerR * 0.28, 0, Math.PI * 2);
+        ctx.fillStyle = lightPip ? "rgba(15, 23, 42, 0.55)" : "rgba(255, 255, 255, 0.45)";
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(mx, my, markerR * 0.5, 0, Math.PI * 2);
+        ctx.fillStyle = pipColor;
+        ctx.fill();
       }
 
-      if (!isBullet && settings.showElevationIndicator) {
+      if (settings.showElevationIndicator) {
         const dz = entry.lastSeenZ - viewerZ;
         if (Math.abs(dz) > 0.65) {
           ctx.font = `bold ${Math.round(8 * clamp(iconScale, 0.85, 1.6))}px sans-serif`;
@@ -763,9 +925,9 @@ export class RadarPass {
         }
       }
 
-      if (!isBullet && (settings.showDistanceText || (isChar && settings.showCharacterNames))) {
+      if (settings.showDistanceText || settings.showCharacterNames) {
         const parts: string[] = [];
-        if (isChar && settings.showCharacterNames && entry.name) parts.push(entry.name);
+        if (settings.showCharacterNames && entry.name) parts.push(entry.name);
         if (settings.showDistanceText) {
           const dist = Math.hypot(entry.lastSeenX - viewerX, entry.lastSeenY - viewerY);
           parts.push(`${Math.round(dist)}m`);
@@ -834,6 +996,38 @@ export class RadarPass {
       ctx.arc(vx, vy, 2.6 * iconScale, 0, Math.PI * 2);
       ctx.fillStyle = viewerContrast;
       ctx.fill();
+    }
+
+    // Restore minimap interior clip before drawing legend outside right border
+    ctx.restore();
+
+    // 6. Vertical category legend running down the outside of the right border
+    if (legendItems.length > 0) {
+      const legendX = clamp(frameX + frameW + legendGap, vp.x + 4, vp.x + vp.width - legendW - 4);
+      const legendY = clamp(frameY + 4, frameY, Math.max(frameY, frameY + frameH - legendH));
+
+      ctx.save();
+      ctx.globalAlpha = clamp(settings.mapOpacity + 0.18, 0.35, 1);
+      ctx.fillStyle = "rgba(9, 13, 22, 0.60)";
+      ctx.beginPath();
+      ctx.roundRect(legendX, legendY, legendW, legendH, 8);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.50)";
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      ctx.font = `${legendEmojiPx}px ${EMOJI_FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const emojiX = legendX + legendPadX + (legendW - legendPadX * 2) * 0.32;
+      const dotX = legendX + legendPadX + (legendW - legendPadX * 2) * 0.80;
+      for (let i = 0; i < legendItems.length; i++) {
+        const item = legendItems[i];
+        const rowYCenter = legendY + legendPadY + i * legendRowH + legendRowH * 0.5;
+        ctx.fillText(item.emoji, emojiX, rowYCenter + 0.5);
+        drawLegendDot(ctx, dotX, rowYCenter, legendDotR, item.color, 1.2);
+      }
+      ctx.restore();
     }
 
     ctx.restore();
