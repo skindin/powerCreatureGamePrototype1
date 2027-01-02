@@ -23,6 +23,7 @@ export interface FlightModuleOptions {
   dashConsumesEnergy?: boolean;
   dashAllowPartialPower?: boolean;
   dashRequireGroundAnchor?: boolean;
+  dashRequireGroundOrActiveFlight?: boolean;
 }
 
 /**
@@ -97,6 +98,8 @@ export class FlightModule {
   public dashAllowPartialPower: boolean = true;
   /** Require being within groundAnchorRange of a supporting surface to push off for a self-throw */
   public dashRequireGroundAnchor: boolean = true;
+  /** Require either being on the ground OR having active flight enabled within groundAnchorRange to dash */
+  public dashRequireGroundOrActiveFlight: boolean = true;
 
   /** Runtime dash aim & ballistic state */
   public isAimingDash: boolean = false;
@@ -144,11 +147,12 @@ export class FlightModule {
     this.dashHorizontalSpeedProp = new DynamicProperty(options?.dashHorizontalSpeed ?? 18.0);
     this.dashUpwardSpeedProp = new DynamicProperty(options?.dashUpwardSpeed ?? 17.0);
     this.dashMaxPowerProp = new DynamicProperty(options?.dashMaxPower ?? 2500.0);
-    this.dashCooldownSecProp = new DynamicProperty(Math.max(0, options?.dashCooldownSec ?? 0.45));
+    this.dashCooldownSecProp = new DynamicProperty(Math.max(0, options?.dashCooldownSec ?? 0));
     this.dashMinEnergyProp = new DynamicProperty(Math.max(0, options?.dashMinEnergy ?? 0));
     this.dashConsumesEnergy = options?.dashConsumesEnergy ?? true;
     this.dashAllowPartialPower = options?.dashAllowPartialPower ?? true;
     this.dashRequireGroundAnchor = options?.dashRequireGroundAnchor ?? true;
+    this.dashRequireGroundOrActiveFlight = options?.dashRequireGroundOrActiveFlight ?? true;
   }
 
   public registerProperties(registry: ObjectPropertiesRegistry): void {

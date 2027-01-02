@@ -4766,6 +4766,10 @@ export class ModularBlockEvaluator {
           char.flightModule.dashAimMagnitude = dashMagnitude;
           char.flightModule.isDashCancelZone = isDashCancelZone;
 
+          if (execCtx.arena) {
+            FlightCapability.syncDashBallisticState(char, execCtx.arena);
+          }
+
           const isDashDown = Boolean(dashSlot?.code && isSlotActive(dashSlot, "hold", false, b.id, "flight.dashAim"));
           const prevDashDown = Boolean((char as any)._prevDashTriggerDown);
           const isDashJustPressed = Boolean(
@@ -4774,26 +4778,73 @@ export class ModularBlockEvaluator {
           const isDashJustReleased = Boolean(
             dashSlot?.code && ((prevDashDown && !isDashDown) || isSlotAnyJustReleased(dashSlot))
           );
+          const allowDashRetrigger =
+            b.dashRetriggerOnHold !== undefined
+              ? Boolean(b.dashRetriggerOnHold)
+              : dashSlot?.requireCleanPress === false;
 
           if (!char.flightModule.dashEnabled || !dashSlot?.code) {
             char.flightModule.isAimingDash = false;
             char.flightModule.isDashCancelZone = false;
             char.activeDashPreview = null;
             (char as any)._dashCancelledUntilRelease = false;
+            (char as any)._dashFiredDuringCurrentPress = false;
           } else if (dashMode === "quickPress") {
             char.flightModule.isAimingDash = false;
             char.flightModule.isDashCancelZone = false;
             char.activeDashPreview = null;
             (char as any)._dashCancelledUntilRelease = false;
-            const quickSlot: BlockInputSlot = { ...dashSlot, requireCleanPress: true };
-            if (isSlotActive(quickSlot, "down", true, b.id, "flight.dashQuick") || (!prevDashDown && isDashDown)) {
-              const dashRes = execCtx.arena
-                ? FlightCapability.executeSelfThrow(char, dashDirX, dashDirY, execCtx.arena, { magnitude: dashMagnitude })
-                : null;
-              if (dashRes) {
-                char.onSelfThrowExecuted?.(dashRes);
+            if (!isDashDown) {
+              (char as any)._dashFiredDuringCurrentPress = false;
+            } else {
+              const quickSlot: BlockInputSlot = { ...dashSlot, requireCleanPress: !allowDashRetrigger };
+              const isFreshPress = Boolean(
+                (!prevDashDown && isDashDown) ||
+                isSlotActive({ ...dashSlot, requireCleanPress: true }, "down", true, b.id, "flight.dashQuick")
+              );
+              if (!allowDashRetrigger) {
+                if (isFreshPress) {
+                  const dashRes = execCtx.arena
+                    ? FlightCapability.executeSelfThrow(char, dashDirX, dashDirY, execCtx.arena, { magnitude: dashMagnitude })
+                    : null;
+                  if (dashRes) {
+                    (char as any)._dashFiredDuringCurrentPress = true;
+                    char.onSelfThrowExecuted?.(dashRes);
+                  }
+                  claimSlot(quickSlot, b.id, "flight.dashQuick", true);
+                }
+              } else {
+                const isHeldActive = isSlotActive(quickSlot, "hold", false, b.id, "flight.dashQuick");
+                if (isFreshPress || isHeldActive) {
+                  let shouldAttempt = false;
+                  let suppressNotice = true;
+                  if (isFreshPress) {
+                    shouldAttempt = true;
+                    suppressNotice = false;
+                  } else if (!(char as any)._dashFiredDuringCurrentPress) {
+                    shouldAttempt = true;
+                    suppressNotice = true;
+                  } else if (
+                    !char.flightModule.isDashBallistic &&
+                    now - char.flightModule.lastDashTime >= 120
+                  ) {
+                    shouldAttempt = true;
+                    suppressNotice = true;
+                  }
+
+                  if (shouldAttempt && execCtx.arena) {
+                    const dashRes = FlightCapability.executeSelfThrow(char, dashDirX, dashDirY, execCtx.arena, {
+                      magnitude: dashMagnitude,
+                      suppressInsufficientEnergyNotice: suppressNotice,
+                    });
+                    if (dashRes) {
+                      (char as any)._dashFiredDuringCurrentPress = true;
+                      char.onSelfThrowExecuted?.(dashRes);
+                    }
+                  }
+                  claimSlot(quickSlot, b.id, "flight.dashQuick", false);
+                }
               }
-              claimSlot(quickSlot, b.id, "flight.dashQuick", true);
             }
           } else if (char.flightModule.isAimingDash) {
             const cancelPressed = Boolean(

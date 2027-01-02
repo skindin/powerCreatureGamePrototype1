@@ -606,6 +606,14 @@ export class LocomotionModulesInspector {
       bindToggleSave("check-flight-dash-anchor", char, "flightModule.dashRequireGroundAnchor", "Dash Require Ground Anchor", (v) => {
         if (char.flightModule) char.flightModule.dashRequireGroundAnchor = v;
       });
+
+      const checkDashGroundOrFlight = container.querySelector("#check-flight-dash-ground-or-flight") as HTMLInputElement | null;
+      checkDashGroundOrFlight?.addEventListener("change", () => {
+        if (char.flightModule) char.flightModule.dashRequireGroundOrActiveFlight = checkDashGroundOrFlight.checked;
+      });
+      bindToggleSave("check-flight-dash-ground-or-flight", char, "flightModule.dashRequireGroundOrActiveFlight", "Dash Require Ground or Active Flight", (v) => {
+        if (char.flightModule) char.flightModule.dashRequireGroundOrActiveFlight = v;
+      });
     }
   }
 }

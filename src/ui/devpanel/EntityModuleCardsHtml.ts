@@ -1316,6 +1316,7 @@ export class EntityModuleCardsHtml {
               ${renderToggleRow("check-flight-dash-consumes-energy", "Dash Consumes Energy", fm.dashConsumesEnergy, "Save Dash Consumes Energy to project")}
               ${renderToggleRow("check-flight-dash-partial-power", "Dash Allow Partial Power", fm.dashAllowPartialPower, "Save Dash Allow Partial Power to project")}
               ${renderToggleRow("check-flight-dash-anchor", "Require Ground Anchor to Dash", fm.dashRequireGroundAnchor, "Save Dash Require Ground Anchor to project")}
+              ${renderToggleRow("check-flight-dash-ground-or-flight", "Require Ground or Active Flight to Dash", fm.dashRequireGroundOrActiveFlight, "Save Dash Require Ground or Active Flight to project")}
             </div>
           </div>
         </div>

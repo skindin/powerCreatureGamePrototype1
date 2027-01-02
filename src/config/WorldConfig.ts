@@ -466,6 +466,7 @@ export interface SerializedCharacterConfig {
     dashConsumesEnergy?: boolean;
     dashAllowPartialPower?: boolean;
     dashRequireGroundAnchor?: boolean;
+    dashRequireGroundOrActiveFlight?: boolean;
   } | null;
 
   hasTelekinesis?: boolean;
@@ -1042,6 +1043,7 @@ function serializeCharacterCore(
       dashConsumesEnergy: char.flightModule.dashConsumesEnergy,
       dashAllowPartialPower: char.flightModule.dashAllowPartialPower,
       dashRequireGroundAnchor: char.flightModule.dashRequireGroundAnchor,
+      dashRequireGroundOrActiveFlight: char.flightModule.dashRequireGroundOrActiveFlight,
     };
   } else {
     result.hasFlight = false;
@@ -1967,6 +1969,7 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
         if (config.flightModule.dashConsumesEnergy !== undefined) char.flightModule.dashConsumesEnergy = config.flightModule.dashConsumesEnergy;
         if (config.flightModule.dashAllowPartialPower !== undefined) char.flightModule.dashAllowPartialPower = config.flightModule.dashAllowPartialPower;
         if (config.flightModule.dashRequireGroundAnchor !== undefined) char.flightModule.dashRequireGroundAnchor = config.flightModule.dashRequireGroundAnchor;
+        if (config.flightModule.dashRequireGroundOrActiveFlight !== undefined) char.flightModule.dashRequireGroundOrActiveFlight = config.flightModule.dashRequireGroundOrActiveFlight;
       }
       char.flightModule.registerProperties(char.properties);
     }

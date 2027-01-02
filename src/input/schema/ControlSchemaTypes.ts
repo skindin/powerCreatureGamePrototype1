@@ -774,6 +774,7 @@ export interface FlightControlBlock extends ControlBlockBase {
   flightActivationMode?: "toggle" | "hold";      // Default "toggle": press to toggle flight on/off; "hold": flight active only while button is held
   dashMode?: "aimAndRelease" | "quickPress";     // Default "aimAndRelease": hold to aim & release to launch; "quickPress": instant dash on press using dashTargetDistance
   dashTargetDistance?: number;                   // Target horizontal dash distance (u) in quickPress mode (clamped by FlightModule speed/power/energy limits)
+  dashRetriggerOnHold?: boolean;                 // When true in quickPress mode, holding the dash trigger retriggers dash within the same press whenever eligible (on landing, hover-catch, or once cooldown/energy permits)
   dashTrigger?: BlockInputSlot;                  // Hold to enter Self-Throw Dash aim mode (or press to quick-dash) (e.g. GamepadLB / ShiftLeft)
   dashCancelTrigger?: BlockInputSlot;            // Press while aiming Self-Throw Dash to cancel without launching (e.g. GamepadLS / KeyX)
   touchMoveVectorCode?: string | null;

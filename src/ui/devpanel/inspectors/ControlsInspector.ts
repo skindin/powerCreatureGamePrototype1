@@ -2853,6 +2853,9 @@ export class ControlsInspector {
         b.dashCancelTrigger = b.dashCancelTrigger !== undefined ? b.dashCancelTrigger : { code: isGp ? "GamepadLS" : "KeyX", requireCleanPress: true };
         const dashMode = b.dashMode;
         const dashTargetDistance = b.dashTargetDistance;
+        const dashRetriggerOnHold = b.dashRetriggerOnHold !== undefined
+          ? Boolean(b.dashRetriggerOnHold)
+          : b.dashTrigger?.requireCleanPress === false;
         b.altitudeMode = b.altitudeMode || "manual";
         b.flightActivationMode = b.flightActivationMode || "toggle";
         b.coastHeight = Number.isFinite(b.coastHeight) ? Math.max(0.1, Number(b.coastHeight)) : 1.5;
@@ -3064,6 +3067,13 @@ export class ControlsInspector {
                     </div>
                     <div style="font-size: 0.60rem; color: #64748b; margin-top: 4px; line-height: 1.3;">
                       Desired horizontal dash distance. FlightModule max speed, power cap, or remaining energy may limit actual distance lower.
+                    </div>
+                    <label style="display: flex; align-items: center; gap: 6px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed rgba(168, 85, 247, 0.25); cursor: pointer; user-select: none; font-size: 0.66rem; color: #e2e8f0;">
+                      <input type="checkbox" class="block-flight-dash-retrigger-toggle" data-block-id="${b.id}" ${dashRetriggerOnHold ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #a855f7;" />
+                      <span>Retrigger Within Same Press (Hold to Repeat)</span>
+                    </label>
+                    <div style="font-size: 0.59rem; color: #64748b; margin-top: 2px; line-height: 1.25;">
+                      When checked, holding the dash button automatically triggers upon landing / hover-catch (or as soon as eligible) without releasing.
                     </div>
                   </div>
                 ` : `
@@ -6121,7 +6131,10 @@ export class ControlsInspector {
               ascendTrigger: { code: "GamepadA", requireCleanPress: false },
               descendTrigger: { code: "GamepadB", requireCleanPress: false },
               flightToggleTrigger: { code: "GamepadDpadDown", requireCleanPress: true },
-              dashTrigger: { code: "GamepadLB", requireCleanPress: true },
+              dashMode: "quickPress",
+              dashTargetDistance: 10,
+              dashRetriggerOnHold: true,
+              dashTrigger: { code: "GamepadLB", requireCleanPress: false },
               dashCancelTrigger: { code: "GamepadLS", requireCleanPress: true },
               requireCleanAscendPress: false,
               faceFlightDirection: true,
@@ -6142,7 +6155,10 @@ export class ControlsInspector {
               ascendTrigger: { code: "Space", requireCleanPress: false },
               descendTrigger: { code: "ControlLeft", requireCleanPress: false },
               flightToggleTrigger: { code: "KeyG", requireCleanPress: true },
-              dashTrigger: { code: "ShiftLeft", requireCleanPress: true },
+              dashMode: "quickPress",
+              dashTargetDistance: 10,
+              dashRetriggerOnHold: true,
+              dashTrigger: { code: "ShiftLeft", requireCleanPress: false },
               dashCancelTrigger: { code: "KeyX", requireCleanPress: true },
               requireCleanAscendPress: false,
               faceFlightDirection: true,
@@ -7131,6 +7147,22 @@ export class ControlsInspector {
         };
         inp.addEventListener("input", (e) => applyTargetDist(e, false));
         inp.addEventListener("change", (e) => applyTargetDist(e, true));
+      });
+
+      // Flight quick-press retrigger within same press toggle
+      root.querySelectorAll(".block-flight-dash-retrigger-toggle").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as FlightControlBlock | undefined;
+          if (!block) return;
+          const checked = (e.target as HTMLInputElement).checked;
+          block.dashRetriggerOnHold = checked;
+          if (block.dashTrigger) {
+            block.dashTrigger.requireCleanPress = !checked;
+          }
+          ControlsInspector.syncLiveWorkingSchema();
+          this.renderActiveView();
+        });
       });
 
       // Flight auto-face direction toggle

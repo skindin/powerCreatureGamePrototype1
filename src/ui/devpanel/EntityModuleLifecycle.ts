@@ -1234,6 +1234,16 @@ export class EntityModuleLifecycle {
             destChar.flightModule.minEnergyProp.set(srcChar.flightModule.getMinEnergy(srcChar.properties), destChar.properties);
             destChar.flightModule.consumesEnergy = srcChar.flightModule.consumesEnergy;
             destChar.flightModule.allowPartialPower = srcChar.flightModule.allowPartialPower;
+            destChar.flightModule.dashEnabled = srcChar.flightModule.dashEnabled;
+            destChar.flightModule.dashHorizontalSpeedProp.set(srcChar.flightModule.getDashHorizontalSpeed(srcChar.properties), destChar.properties);
+            destChar.flightModule.dashUpwardSpeedProp.set(srcChar.flightModule.getDashUpwardSpeed(srcChar.properties), destChar.properties);
+            destChar.flightModule.dashMaxPowerProp.set(srcChar.flightModule.getDashMaxPower(srcChar.properties), destChar.properties);
+            destChar.flightModule.dashCooldownSecProp.set(srcChar.flightModule.getDashCooldownSec(srcChar.properties), destChar.properties);
+            destChar.flightModule.dashMinEnergyProp.set(srcChar.flightModule.getDashMinEnergy(srcChar.properties), destChar.properties);
+            destChar.flightModule.dashConsumesEnergy = srcChar.flightModule.dashConsumesEnergy;
+            destChar.flightModule.dashAllowPartialPower = srcChar.flightModule.dashAllowPartialPower;
+            destChar.flightModule.dashRequireGroundAnchor = srcChar.flightModule.dashRequireGroundAnchor;
+            destChar.flightModule.dashRequireGroundOrActiveFlight = srcChar.flightModule.dashRequireGroundOrActiveFlight;
             destChar.flightModule.registerProperties(destChar.properties);
           } else {
             destChar.flightModule = null;

@@ -159,10 +159,10 @@ export class FlightCapability {
     const surfaceHeight = isFixedSurfaceMode
       ? FlightCapability.getHighestSurfaceBelow(char, arena, rawMeanZ)
       : Math.max(
-          0,
-          char.supportingSurfaceHeight ?? 0,
-          char.standingWall ? arena.wallHeight : 0
-        );
+        0,
+        char.supportingSurfaceHeight ?? 0,
+        char.standingWall ? arena.wallHeight : 0
+      );
     const meanZ = Math.max(surfaceHeight, rawMeanZ);
     const heightAboveSurface = Math.max(0, meanZ - surfaceHeight);
     const isAirborne = heightAboveSurface > 0.02 || Math.max(0, char.position.z - surfaceHeight) > 0.02;
@@ -203,7 +203,7 @@ export class FlightCapability {
     // descending back right near hover elevation (or grounded), so momentum carries all the way
     // through the arc until the character actually reaches hover height.
     if (mod.isDashBallistic) {
-      const nearHoverCatch = meanZ <= hoverTargetZ + 0.35;
+      const nearHoverCatch = isFixedSurfaceMode ? (meanZ <= hoverTargetZ + 0.35) : true;
       if ((vz0 <= 0.25 && isAnchored && nearHoverCatch) || (!isAirborne && vz0 <= 0.25)) {
         mod.isDashBallistic = false;
       }
@@ -508,10 +508,10 @@ export class FlightCapability {
     const surfaceHeight = char.flightAltitudeMode === "fixedSurfaceOffset"
       ? FlightCapability.getHighestSurfaceBelow(char, arena, rawMeanZNow)
       : Math.max(
-          0,
-          char.supportingSurfaceHeight ?? 0,
-          char.standingWall ? arena.wallHeight : 0
-        );
+        0,
+        char.supportingSurfaceHeight ?? 0,
+        char.standingWall ? arena.wallHeight : 0
+      );
     const meanZNow = Math.max(surfaceHeight, rawMeanZNow);
     const heightAboveSurface = Math.max(0, meanZNow - surfaceHeight);
     const isAirborne = heightAboveSurface > 0.02 || Math.max(0, char.position.z - surfaceHeight) > 0.02;
@@ -584,6 +584,33 @@ export class FlightCapability {
     const surfaceHeight = FlightCapability.getHighestSurfaceBelow(char, arena, rawMeanZ);
     const heightAboveSurface = Math.max(0, Math.max(surfaceHeight, rawMeanZ) - surfaceHeight);
     return heightAboveSurface <= mod.getGroundAnchorRange(reg) + 0.05;
+  }
+
+  public static isDashSurfaceGrounded(char: Character, arena: Arena): boolean {
+    const mod = char.flightModule;
+    if (!mod) return false;
+    const rawMeanZ = Math.max(0, char.position.z - mod.appliedWaveOffsetZ);
+    const surfaceHeight = FlightCapability.getHighestSurfaceBelow(char, arena, rawMeanZ);
+    const heightAboveSurface = Math.max(0, Math.max(surfaceHeight, rawMeanZ) - surfaceHeight);
+    const actualHeightAboveSurface = Math.max(0, char.position.z - surfaceHeight);
+    return heightAboveSurface <= 0.06 && actualHeightAboveSurface <= 0.06 && char.verticalVelocity <= 0.5;
+  }
+
+  public static syncDashBallisticState(char: Character, arena: Arena): void {
+    const mod = char.flightModule;
+    if (!mod || !mod.isDashBallistic) return;
+    if (FlightCapability.isDashSurfaceGrounded(char, arena)) {
+      mod.isDashBallistic = false;
+      return;
+    }
+    if (
+      !FlightCapability.canFly(char) &&
+      !mod.dashRequireGroundOrActiveFlight &&
+      !mod.dashRequireGroundAnchor &&
+      char.verticalVelocity <= 0.25
+    ) {
+      mod.isDashBallistic = false;
+    }
   }
 
   public static computeSelfThrowPlan(
@@ -665,6 +692,7 @@ export class FlightCapability {
     // cleanly & linearly with stick magnitude while keeping a natural launch arc.
     const magSpeedScale = Math.sqrt(magnitude);
     const isAnchored = FlightCapability.isDashAnchored(char, arena);
+    const isGrounded = FlightCapability.isDashSurfaceGrounded(char, arena);
     const baseHoriz = mod.getDashHorizontalSpeed(reg) * magSpeedScale;
     const baseUp = mod.getDashUpwardSpeed(reg) * magSpeedScale;
     const totalMass = Math.max(0.2, char.hasMass ? char.mass : 1.2) + (char.carriedMass || 0);
@@ -677,7 +705,27 @@ export class FlightCapability {
     const demandedJoules = dashCap > 0 ? Math.min(rawMetabolicJoules, dashCap) : rawMetabolicJoules;
     const capScale = rawMetabolicJoules > 0.001 ? Math.sqrt(Math.min(1, demandedJoules / rawMetabolicJoules)) : 1.0;
 
-    if (mod.dashRequireGroundAnchor && !isAnchored) {
+    if (mod.dashRequireGroundOrActiveFlight) {
+      const hasActiveFlightInRange = FlightCapability.canFly(char) && isAnchored;
+      if (!isGrounded && !hasActiveFlightInRange) {
+        return {
+          canExecute: false,
+          reason: "UNANCHORED",
+          dirX: ux,
+          dirY: uy,
+          magnitude,
+          vx: ux * baseHoriz * capScale,
+          vy: uy * baseHoriz * capScale,
+          vz: baseUp * capScale,
+          horizontalSpeed: baseHoriz * capScale,
+          upwardSpeed: baseUp * capScale,
+          demandedJoules,
+          effectiveJoules: demandedJoules,
+          speedScale: capScale,
+          isAnchored: false,
+        };
+      }
+    } else if (mod.dashRequireGroundAnchor && !isAnchored) {
       return {
         canExecute: false,
         reason: "UNANCHORED",
@@ -835,7 +883,12 @@ export class FlightCapability {
     dirX: number,
     dirY: number,
     arena: Arena,
-    options?: { skipCooldownCheck?: boolean; magnitude?: number; isCancelZone?: boolean }
+    options?: {
+      skipCooldownCheck?: boolean;
+      magnitude?: number;
+      isCancelZone?: boolean;
+      suppressInsufficientEnergyNotice?: boolean;
+    }
   ): SelfThrowResult | null {
     const mod = char.flightModule;
     if (!mod) return null;
@@ -846,6 +899,7 @@ export class FlightCapability {
 
     if (!plan.canExecute) {
       if (
+        !options?.suppressInsufficientEnergyNotice &&
         pool &&
         pool.enabled &&
         !pool.infiniteEnergy &&
