@@ -2081,6 +2081,9 @@ export class ModularBlockEvaluator {
         !char.throwModule?.enabled ||
         !char.hasStrength
       ) {
+        if (!opts.isAutoBarfDownNow) {
+          (char as any)._gamepadAutoBarfStandbyLatched = false;
+        }
         return false;
       }
       if (execCtx.touchStates && vomitBlk.touchAimVectorCode && vomitBlk.touchAimVectorCode.startsWith("Touch:")) {
@@ -2092,7 +2095,22 @@ export class ModularBlockEvaluator {
         );
       }
       if (execCtx.gamepadStates) {
-        return !char.heldObject && opts.isAutoBarfDownNow;
+        if (!opts.isAutoBarfDownNow) {
+          (char as any)._gamepadAutoBarfStandbyLatched = false;
+          return false;
+        }
+        if (!char.heldObject) {
+          (char as any)._gamepadAutoBarfStandbyLatched = true;
+          return true;
+        }
+        if (
+          Boolean((char as any)._gamepadAutoBarfStandbyLatched) &&
+          VomitCapability.isVomitBall(char, char.heldObject)
+        ) {
+          return true;
+        }
+        (char as any)._gamepadAutoBarfStandbyLatched = false;
+        return false;
       }
       return autoSlot.inputMode === "staged";
     };
@@ -5321,6 +5339,7 @@ export class ModularBlockEvaluator {
               isAutoBarfActive = true;
               isAutoBarfPreview = true;
               (char as any)._isAutoBarfActive = true;
+              (char as any)._gamepadAutoBarfStandbyLatched = false;
               (char as any)._isVomitAutoFillDropActive = false;
               (char as any)._suppressNormalBarfUntilReleaseCode = null;
               (char as any)._wasNormalDepositHeld = false;
@@ -5469,16 +5488,59 @@ export class ModularBlockEvaluator {
                 const heldBarfObj = char.heldObject && VomitCapability.isVomitBall(char, char.heldObject)
                   ? char.heldObject
                   : null;
+                const grappledBarfObj = !heldBarfObj && char.grappledTarget && VomitCapability.isVomitBall(char, char.grappledTarget)
+                  ? char.grappledTarget
+                  : null;
+                const activeBarfObj = heldBarfObj || grappledBarfObj;
                 if (!char.throwStyleMode) {
                   char.throwStyleMode = throwBlockForPreEval?.defaultThrowStyle || "power";
                 }
                 isAutoBarfPreview = true;
                 isAimingTrajectory = true;
-                autoBarfAimAngle = resolveAutoBarfAimAngle(heldBarfObj || char);
+                autoBarfAimAngle = resolveAutoBarfAimAngle(activeBarfObj || char);
                 char.facingAngle = autoBarfAimAngle;
                 if (char.throwStyleMode === "power") {
                   char.powerThrowAimAngle = autoBarfAimAngle;
                   char.powerThrowChargeProgress = 1.0;
+                }
+                // Pre-fill the mouth barf ball up to the desired auto-barf target energy while aiming in standby
+                // so the player can shoot immediately when they trigger auto-barf.
+                if (!isUsingItem && !(char as any)._isConsumeToggledOn) {
+                  const targetEnergy = VomitCapability.resolveAutoBarfTargetEnergy(
+                    char,
+                    activeBarfObj,
+                    false,
+                    now,
+                    false
+                  );
+                  const depositRate = typeof b.sizeChargeRate === "number" && b.sizeChargeRate > 0 ? b.sizeChargeRate : 3500;
+                  const pool = char.energyPool;
+                  const minFloor = char.vomitModule?.getMinRemainingEnergyFloor(char.properties) ?? 0;
+                  const availEnergy = !pool || !pool.enabled || pool.infiniteEnergy
+                    ? Infinity
+                    : Math.max(0, pool.getCurrentEnergy(char.properties) - minFloor);
+                  const lastThrowMs = Number((char as any)._lastAutoBarfThrowMs ?? 0);
+                  const cooldownReady = (now - lastThrowMs) >= 80;
+                  if (activeBarfObj) {
+                    const curBallEnergy = activeBarfObj.consumableModule
+                      ? activeBarfObj.consumableModule.getRemainingEnergy(activeBarfObj.properties)
+                      : targetEnergy;
+                    if (curBallEnergy < targetEnergy - 0.5 && availEnergy > 0.05) {
+                      isVomitDepositing = true;
+                      vomitDepositRateWatts = depositRate;
+                      vomitDepositTargetCapEnergy = targetEnergy;
+                    }
+                  } else if (
+                    !char.heldObject &&
+                    !char.grappledTarget &&
+                    cooldownReady &&
+                    availEnergy > 0.05 &&
+                    (!pool || !pool.enabled || !pool.isExhausted)
+                  ) {
+                    isVomitDepositing = true;
+                    vomitDepositRateWatts = depositRate;
+                    vomitDepositTargetCapEnergy = targetEnergy;
+                  }
                 }
                 if (execCtx.touchStates && touchBarfWid && execCtx.arena) {
                   char.isAutoBarfPreview = true;
@@ -5486,7 +5548,7 @@ export class ModularBlockEvaluator {
                     !char.heldObject && !char.grappledTarget && !char.telekineticTarget
                       ? VomitCapability.getAutoBarfPreviewSpec(char, execCtx.arena)
                       : null;
-                  const previewOrigin = heldBarfObj || char;
+                  const previewOrigin = activeBarfObj || char;
                   ThrowCapability.updateTrajectoryPreview(
                     char,
                     true,
@@ -5500,14 +5562,20 @@ export class ModularBlockEvaluator {
                     execCtx.arena.entities
                   );
                 }
-              } else if (
-                char.isAutoBarfPreview &&
-                !char.isPowerThrowCharging &&
-                !char.isHoldingThrowRelease &&
-                !char.isChargingThrow
-              ) {
-                char.powerThrowAimAngle = null;
-                (char as any)._lockedThrowAimAngle = null;
+              } else {
+                if ((char as any)._gamepadAutoBarfStandbyLatched) {
+                  (char as any)._gamepadAutoBarfStandbyLatched = false;
+                  (char as any)._throwRequiresFreshPress = true;
+                }
+                if (
+                  char.isAutoBarfPreview &&
+                  !char.isPowerThrowCharging &&
+                  !char.isHoldingThrowRelease &&
+                  !char.isChargingThrow
+                ) {
+                  char.powerThrowAimAngle = null;
+                  (char as any)._lockedThrowAimAngle = null;
+                }
               }
             }
 
@@ -6192,7 +6260,10 @@ export class ModularBlockEvaluator {
             char.throwChargeProgress = 0;
             claimSlot(b.throwStyleToggleTrigger, b.id, "throw.styleToggle", true);
           }
-          if (isAutoBarfPreview && (!char.heldObject || !isThrowSlotAimingNow)) {
+          if (
+            isAutoBarfPreview &&
+            (!char.heldObject || !isThrowSlotAimingNow || Boolean((char as any)._gamepadAutoBarfStandbyLatched))
+          ) {
             break;
           }
           if (

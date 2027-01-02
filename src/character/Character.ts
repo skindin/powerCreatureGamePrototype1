@@ -978,6 +978,7 @@ export class Character extends GameObject {
     this.isVomitDepositing = false;
     this.vomitDepositTargetCapEnergy = null;
     (this as any)._isAutoBarfActive = false;
+    (this as any)._gamepadAutoBarfStandbyLatched = false;
     (this as any)._suppressNormalBarfUntilReleaseCode = null;
     (this as any)._isVomitAutoFillDropActive = false;
     (this as any)._lastAutoBarfGlobId = null;
@@ -1363,6 +1364,7 @@ export class Character extends GameObject {
       this.isVomitDepositing = false;
       this.vomitDepositTargetCapEnergy = null;
       (this as any)._isAutoBarfActive = false;
+      (this as any)._gamepadAutoBarfStandbyLatched = false;
       this.isAutoBarfPreview = false;
       this.autoBarfPreviewSpec = null;
       this.isPowerThrowCharging = false;
@@ -1610,6 +1612,7 @@ export class Character extends GameObject {
     (this as any)._autoBarfTargetEnergyBeforeNormalPress = null;
     this.vomitDepositTargetCapEnergy = null;
     (this as any)._isAutoBarfActive = false;
+    (this as any)._gamepadAutoBarfStandbyLatched = false;
     this.isAutoBarfPreview = false;
     this.autoBarfPreviewSpec = null;
     (this as any).isTkRawAimLocked = false;
