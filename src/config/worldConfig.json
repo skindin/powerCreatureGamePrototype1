@@ -1069,6 +1069,7 @@
     "allowMap": true,
     "defaultMode": "compass",
     "showOnScreenTargetsOnCompass": true,
+    "hideOnScreenObjectsOnCompass": true,
     "hideHeldBySelf": true,
     "showCharacters": true,
     "showFood": true,

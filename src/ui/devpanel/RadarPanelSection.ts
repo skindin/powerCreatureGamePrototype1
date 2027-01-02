@@ -181,6 +181,7 @@ export class RadarPanelSection {
         <div style="font-size:0.72rem;font-weight:700;color:#94a3b8;margin-bottom:4px;">🧭 Compass &amp; Minimap Display</div>
         <div style="display:grid;grid-template-columns:1fr;gap:4px;">
           ${rowToggle("showOnScreenTargetsOnCompass", "Show On-Screen Targets on Compass", s.showOnScreenTargetsOnCompass)}
+          ${rowToggle("hideOnScreenObjectsOnCompass", "Hide On-Screen Objects on Compass", s.hideOnScreenObjectsOnCompass)}
           ${rowToggle("hideHeldBySelf", "Hide Item Held by Self", s.hideHeldBySelf)}
         </div>
       </div>

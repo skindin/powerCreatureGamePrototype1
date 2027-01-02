@@ -394,7 +394,10 @@ export class RadarPass {
       let lostElapsedMs = 0;
 
       if (entry.currentlyVisible) {
-        if (!settings.showOnScreenTargetsOnCompass) {
+        const shouldHideOnScreen =
+          !settings.showOnScreenTargetsOnCompass ||
+          (settings.hideOnScreenObjectsOnCompass && entry.category !== "character");
+        if (shouldHideOnScreen) {
           const tScreenX = vp.offsetX + entry.lastSeenX * vp.scale;
           const tScreenY = vp.offsetY + (entry.lastSeenY - entry.lastSeenZ * hoverAltitudeScale) * vp.scale;
           const onScreen =

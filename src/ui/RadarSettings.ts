@@ -9,6 +9,7 @@ export interface RadarSettings {
 
   // Compass Display Filtering
   showOnScreenTargetsOnCompass: boolean;
+  hideOnScreenObjectsOnCompass: boolean;
   hideHeldBySelf: boolean;
 
   // Object Filters
@@ -59,6 +60,7 @@ export const DEFAULT_RADAR_SETTINGS: RadarSettings = {
 
   // Compass Display Filtering
   showOnScreenTargetsOnCompass: true,
+  hideOnScreenObjectsOnCompass: true,
   hideHeldBySelf: true,
 
   // Object Filters
@@ -133,6 +135,7 @@ function sanitizeSettings(raw: Partial<RadarSettings> | null | undefined): Radar
     defaultMode,
 
     showOnScreenTargetsOnCompass: bool(raw.showOnScreenTargetsOnCompass, d.showOnScreenTargetsOnCompass),
+    hideOnScreenObjectsOnCompass: bool(raw.hideOnScreenObjectsOnCompass, d.hideOnScreenObjectsOnCompass),
     hideHeldBySelf: bool(raw.hideHeldBySelf, d.hideHeldBySelf),
 
     showCharacters: bool(raw.showCharacters, d.showCharacters),
