@@ -480,8 +480,10 @@ export class Renderer {
     let localSightEval: WorldVisibilityEvaluation | null = null;
     let sceneChars = characters;
     let sceneObjs = objects;
+    const sightSettings = sightSettingsStore.getSettings();
+    const useServerVisibility = this.isOnlineMode && sightSettings.serverWithholdOutOfView;
     if (!isEditMode && hero) {
-      if (this.isOnlineMode) {
+      if (useServerVisibility) {
         sceneChars = characters.filter((c) => {
           if (c === hero) return true;
           const sv = (c as any)._serverVisibilityState;
@@ -492,7 +494,6 @@ export class Renderer {
           return sv !== "outOfView" && sv !== "prestream";
         });
       } else {
-        const sightSettings = sightSettingsStore.getSettings();
         const radarMode = radarSettingsStore.getModeForPlayer("primary");
         const camHalfDiag = Math.hypot(vp.width / Math.max(1, vp.scale), vp.height / Math.max(1, vp.scale)) * 0.5;
         const needLocalSight =
@@ -502,6 +503,8 @@ export class Renderer {
         if (needLocalSight && sightSettings.visionMode !== "seeEverything") {
           const viewerRadius = hero.hasCollider ? hero.colliderRadius : (hero.colliderModule?.radius ?? 0.35);
           const heroId = hero.playerId || hero.id || "player";
+          const ownedIds = new Set<string>([heroId, hero.id]);
+          if (hero.serverCharId) ownedIds.add(hero.serverCharId);
           localSightEval = evaluateWorldVisibility(
             [
               {
@@ -515,7 +518,7 @@ export class Renderer {
                 radius: viewerRadius,
               },
             ],
-            new Set([heroId, hero.id]),
+            ownedIds,
             characters,
             objects,
             arena,
@@ -525,11 +528,41 @@ export class Renderer {
           if (localSightEval.active) {
             sceneChars = characters.filter((c) => {
               if (c === hero) return true;
+              if (this.isOnlineMode) {
+                const sv = (c as any)._serverVisibilityState;
+                if (sv === "outOfView" || sv === "prestream") return false;
+              }
               const cid = c.playerId || c.id || "player";
               return !localSightEval!.outOfViewCharIds.has(cid);
             });
-            sceneObjs = objects.filter((o) => !localSightEval!.outOfViewObjectIds.has(o.id));
+            sceneObjs = objects.filter((o) => {
+              if (this.isOnlineMode) {
+                const sv = (o as any)._serverVisibilityState;
+                if (sv === "outOfView" || sv === "prestream") return false;
+              }
+              return !localSightEval!.outOfViewObjectIds.has(o.id);
+            });
+          } else if (this.isOnlineMode) {
+            sceneChars = characters.filter((c) => {
+              if (c === hero) return true;
+              const sv = (c as any)._serverVisibilityState;
+              return sv !== "outOfView" && sv !== "prestream";
+            });
+            sceneObjs = objects.filter((o) => {
+              const sv = (o as any)._serverVisibilityState;
+              return sv !== "outOfView" && sv !== "prestream";
+            });
           }
+        } else if (this.isOnlineMode) {
+          sceneChars = characters.filter((c) => {
+            if (c === hero) return true;
+            const sv = (c as any)._serverVisibilityState;
+            return sv !== "outOfView" && sv !== "prestream";
+          });
+          sceneObjs = objects.filter((o) => {
+            const sv = (o as any)._serverVisibilityState;
+            return sv !== "outOfView" && sv !== "prestream";
+          });
         }
       }
     }
@@ -569,9 +602,9 @@ export class Renderer {
       this.drawTouchSwitchStageIndicator(hero, vp);
     }
     if (!isEditMode && hero && !hero.isDying && !(hero as any).isAwaitingCharacterSelect) {
-      const visCtx: RadarVisibilityContext = this.isOnlineMode
+      const visCtx: RadarVisibilityContext = useServerVisibility
         ? { mode: "server" }
-        : { mode: "local", evaluation: localSightEval, sightSettings: sightSettingsStore.getSettings() };
+        : { mode: "local", evaluation: localSightEval, sightSettings };
       this.radarPass.render(
         ctx,
         arena,
@@ -621,6 +654,8 @@ export class Renderer {
 
     const isQuadrantMode = playerViews.length >= 3;
     const viewports: CanvasViewport[] = [];
+    const splitSightSettings = sightSettingsStore.getSettings();
+    const useServerVisibility = this.isOnlineMode && splitSightSettings.serverWithholdOutOfView;
     const allCharacters =
       allSceneCharacters && allSceneCharacters.length > 0
         ? allSceneCharacters
@@ -686,9 +721,9 @@ export class Renderer {
           this.drawTouchSwitchStageIndicator(pv.character, vp);
         }
         if (!isEditMode && !pv.character.isDying && !(pv.character as any).isAwaitingCharacterSelect) {
-          const visCtx: RadarVisibilityContext = this.isOnlineMode
+          const visCtx: RadarVisibilityContext = useServerVisibility
             ? { mode: "server" }
-            : { mode: "local", sightSettings: sightSettingsStore.getSettings() };
+            : { mode: "local", sightSettings: splitSightSettings };
           this.radarPass.render(
             ctx,
             arena,
@@ -805,9 +840,9 @@ export class Renderer {
             this.drawTouchSwitchStageIndicator(pv.character, vp);
           }
           if (!isEditMode && !pv.character.isDying && !(pv.character as any).isAwaitingCharacterSelect) {
-            const visCtx: RadarVisibilityContext = this.isOnlineMode
+            const visCtx: RadarVisibilityContext = useServerVisibility
               ? { mode: "server" }
-              : { mode: "local", sightSettings: sightSettingsStore.getSettings() };
+              : { mode: "local", sightSettings: splitSightSettings };
             this.radarPass.render(
               ctx,
               arena,

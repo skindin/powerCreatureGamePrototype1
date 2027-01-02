@@ -154,7 +154,7 @@ export class ServerVisibilityManager {
   ): RecipientVisibilityResult {
     const roster = this.getSharedRoster(allCharacters);
 
-    if (!recipientId || settings.visionMode === "seeEverything") {
+    if (!recipientId || !settings.serverWithholdOutOfView || settings.visionMode === "seeEverything") {
       return {
         active: false,
         outOfViewCharIds: EMPTY_SET,
@@ -367,7 +367,7 @@ export class ServerVisibilityManager {
     arena: Arena,
     settings: SightSettings
   ): boolean {
-    if (!recipientId || settings.visionMode === "seeEverything") return true;
+    if (!recipientId || !settings.serverWithholdOutOfView || settings.visionMode === "seeEverything") return true;
 
     const target = allCharacters.find((c) => resolveCharId(c) === targetCharId || c.id === targetCharId);
     if (!target) return false;

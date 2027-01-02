@@ -150,16 +150,28 @@ export class RadarPanelSection {
       </div>
 
       <div style="margin-bottom:8px;padding:6px 7px;border-radius:6px;background:rgba(30,27,75,0.45);border:1px solid rgba(167,139,250,0.35);">
-        <div style="font-size:0.72rem;font-weight:700;color:#c4b5fd;margin-bottom:4px;">👁️ Sight &amp; Fog-of-War (Server-Authoritative Online)</div>
+        <div style="font-size:0.72rem;font-weight:700;color:#c4b5fd;margin-bottom:4px;">👁️ Sight &amp; Fog-of-War (${sight.serverWithholdOutOfView ? "Server Withholding" : "Client Concealing"})</div>
         <select id="sel-sight-vision-mode" style="width:100%;font-size:0.74rem;padding:4px 6px;background:rgba(15,23,42,0.85);color:#f1f5f9;border:1px solid rgba(167,139,250,0.45);border-radius:6px;">
           <option value="lineOfSight" ${sight.visionMode === "lineOfSight" ? "selected" : ""}>3D Line of Sight</option>
           <option value="rangeOnly" ${sight.visionMode === "rangeOnly" ? "selected" : ""}>Range Only (Ignore Walls)</option>
           <option value="seeEverything" ${sight.visionMode === "seeEverything" ? "selected" : ""}>See Everything (Disable Culling)</option>
         </select>
+        <div style="margin-top:6px;padding:5px 6px;border-radius:5px;background:rgba(15,23,42,0.45);border:1px solid rgba(167,139,250,0.22);">
+          ${rowSightToggle("serverWithholdOutOfView", "Server Withholds Out-of-View Objects", sight.serverWithholdOutOfView)}
+          <div style="margin-top:3px;font-size:0.66rem;line-height:1.25;color:#94a3b8;">
+            ${
+              sight.serverWithholdOutOfView
+                ? "Server omits hidden objects/players from snapshots (higher traffic when moving fast)."
+                : "Server sends all objects; client conceals out-of-view entities locally on map &amp; screen (lower traffic)."
+            }
+          </div>
+        </div>
         ${rowSightSlider("maxRange", "Max Sight Range (0 = Unlimited)", sight.maxRange, 0, 100, 1, "m")}
         ${rowSightSlider("alwaysVisibleRadius", "Always-Visible Bubble (0 = Strict)", sight.alwaysVisibleRadius, 0, 60, 1, "m")}
-        ${rowSightSlider("predictiveLookaheadSec", "Fast-Object Lookahead", sight.predictiveLookaheadSec, 0, 1.5, 0.05, "s")}
-        ${rowSightSlider("serverUpdateHz", "Server Sight Rate", sight.serverUpdateHz, 5, 60, 5, "Hz")}
+        <div style="${sight.serverWithholdOutOfView ? "" : "opacity:0.45;"}">
+          ${rowSightSlider("predictiveLookaheadSec", "Fast-Object Lookahead", sight.predictiveLookaheadSec, 0, 1.5, 0.05, "s")}
+          ${rowSightSlider("serverUpdateHz", "Server Sight Rate", sight.serverUpdateHz, 5, 60, 5, "Hz")}
+        </div>
         <div style="display:grid;grid-template-columns:1fr;gap:4px;margin-top:6px;">
           ${rowSightToggle("losColliderSamples", "Any Collider Edge LOS (not center-only)", sight.losColliderSamples)}
         </div>

@@ -743,6 +743,7 @@ export class UniversalRoomManager {
       const sChar = this.simulation.characters.get(event.charId);
       if (!sChar || sChar.isDying || (sChar as any).isAwaitingCharacterSelect) return;
       const canSeeSpawn =
+        !this.simulation.sightSettings.serverWithholdOutOfView ||
         this.simulation.sightSettings.visionMode === "seeEverything" ||
         this.simulation.visibilityManager.isCharVisibleToRecipient(
           clientId,

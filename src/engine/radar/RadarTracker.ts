@@ -226,15 +226,17 @@ export class RadarTracker {
         const ov = getOverride(ch);
         const pos: Vector3D = ov ? { x: ov.x, y: ov.y, z: ov.z } : ch.position;
         const radius = getEntityRadius(ch);
+        const sv = (ch as any)._serverVisibilityState;
         let isVis = true;
-        if (isServerAuth) {
-          const sv = (ch as any)._serverVisibilityState;
-          isVis = sv !== "outOfView" && sv !== "prestream";
-        } else if (localEval?.active) {
-          const cid = ch.playerId || ch.id;
-          isVis = localEval.visibleCharIds.has(cid) || localEval.visibleCharIds.has(ch.id);
-        } else {
-          isVis = checkLocalRangeAndLos(ch.id, pos, radius);
+        if (sv === "outOfView" || sv === "prestream") {
+          isVis = false;
+        } else if (!isServerAuth) {
+          if (localEval?.active) {
+            const cid = ch.playerId || ch.id;
+            isVis = localEval.visibleCharIds.has(cid) || localEval.visibleCharIds.has(ch.id);
+          } else {
+            isVis = checkLocalRangeAndLos(ch.id, pos, radius);
+          }
         }
         if (!isVis) continue;
         let hpRatio: number | null = null;
@@ -271,14 +273,16 @@ export class RadarTracker {
       const id = `obj:${obj.id}`;
       aliveIds.add(id);
       const radius = getEntityRadius(obj);
+      const sv = (obj as any)._serverVisibilityState;
       let isVis = true;
-      if (isServerAuth) {
-        const sv = (obj as any)._serverVisibilityState;
-        isVis = sv !== "outOfView" && sv !== "prestream";
-      } else if (localEval?.active) {
-        isVis = localEval.visibleObjectIds.has(obj.id);
-      } else {
-        isVis = checkLocalRangeAndLos(obj.id, obj.position, radius);
+      if (sv === "outOfView" || sv === "prestream") {
+        isVis = false;
+      } else if (!isServerAuth) {
+        if (localEval?.active) {
+          isVis = localEval.visibleObjectIds.has(obj.id);
+        } else {
+          isVis = checkLocalRangeAndLos(obj.id, obj.position, radius);
+        }
       }
       if (!isVis) continue;
       upsertVisible(

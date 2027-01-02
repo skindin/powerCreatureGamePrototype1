@@ -2,6 +2,8 @@ export type SightVisionMode = "lineOfSight" | "rangeOnly" | "seeEverything";
 
 export interface SightSettings {
   visionMode: SightVisionMode;
+  /** true = server withholds out-of-view entities per recipient; false = server streams all entities and clients conceal out-of-view objects locally */
+  serverWithholdOutOfView: boolean;
   /** Maximum sight range in world units (0 = unlimited) */
   maxRange: number;
   /** true = any sampled point on target collider can grant LOS; false = center-only */
@@ -16,6 +18,7 @@ export interface SightSettings {
 
 export const DEFAULT_SIGHT_SETTINGS: SightSettings = {
   visionMode: "lineOfSight",
+  serverWithholdOutOfView: false,
   maxRange: 0,
   losColliderSamples: true,
   alwaysVisibleRadius: 18,
@@ -41,6 +44,7 @@ export function sanitizeSightSettings(raw: Partial<SightSettings> | null | undef
   if (!raw || typeof raw !== "object") return { ...d };
   return {
     visionMode: isValidVisionMode(raw.visionMode) ? raw.visionMode : d.visionMode,
+    serverWithholdOutOfView: typeof raw.serverWithholdOutOfView === "boolean" ? raw.serverWithholdOutOfView : d.serverWithholdOutOfView,
     maxRange: clampNum(raw.maxRange, d.maxRange, 0, 100),
     losColliderSamples: typeof raw.losColliderSamples === "boolean" ? raw.losColliderSamples : d.losColliderSamples,
     alwaysVisibleRadius: clampNum(raw.alwaysVisibleRadius, d.alwaysVisibleRadius, 0, 60),
