@@ -55,7 +55,8 @@ export function canViewerSeeTarget(
   viewer: SightViewer,
   target: SightTarget,
   arena: Arena,
-  settings: SightSettings
+  settings: SightSettings,
+  options?: { fastLos?: boolean; alwaysVisibleRadiusBonus?: number }
 ): boolean {
   if (settings.visionMode === "seeEverything") return true;
 
@@ -65,7 +66,11 @@ export function canViewerSeeTarget(
     target.z - viewer.z
   );
 
-  if (settings.alwaysVisibleRadius > 0 && dist <= settings.alwaysVisibleRadius + target.radius) {
+  const effAlwaysVisible =
+    settings.alwaysVisibleRadius > 0
+      ? settings.alwaysVisibleRadius + (options?.alwaysVisibleRadiusBonus ?? 0)
+      : 0;
+  if (effAlwaysVisible > 0 && dist <= effAlwaysVisible + target.radius) {
     return true;
   }
 
@@ -74,6 +79,16 @@ export function canViewerSeeTarget(
   }
 
   if (settings.visionMode === "rangeOnly") return true;
+
+  if (options?.fastLos) {
+    return LineOfSight3D.canSeeObjectFast3D(
+      { x: viewer.x, y: viewer.y, z: viewer.z },
+      viewer.radius,
+      { x: target.x, y: target.y, z: target.z },
+      target.radius,
+      arena
+    );
+  }
 
   return LineOfSight3D.canSeeObject3D(
     { x: viewer.x, y: viewer.y, z: viewer.z },
@@ -94,27 +109,26 @@ export function evaluateTargetVisibility(
   target: SightTarget,
   arena: Arena,
   settings: SightSettings,
-  options?: { enablePredictiveLookahead?: boolean }
+  options?: { enablePredictiveLookahead?: boolean; alwaysVisibleRadiusBonus?: number }
 ): EntityVisibilityStatus {
   if (settings.visionMode === "seeEverything" || viewers.length === 0) {
     return "visible";
   }
 
+  const visOpts = options?.alwaysVisibleRadiusBonus
+    ? { alwaysVisibleRadiusBonus: options.alwaysVisibleRadiusBonus }
+    : undefined;
   for (let i = 0; i < viewers.length; i++) {
-    if (canViewerSeeTarget(viewers[i], target, arena, settings)) {
+    if (canViewerSeeTarget(viewers[i], target, arena, settings, visOpts)) {
       return "visible";
     }
   }
 
   if (options?.enablePredictiveLookahead && settings.predictiveLookaheadSec > 0.01) {
+    // Only pre-stream targets that are actually moving fast themselves; never run lookahead
+    // on stationary/slow objects just because a viewer is walking.
     const targetSpeed = Math.hypot(target.vx, target.vy, target.vz);
-    let maxViewerSpeed = 0;
-    for (let i = 0; i < viewers.length; i++) {
-      const vSpeed = Math.hypot(viewers[i].vx, viewers[i].vy, viewers[i].vz);
-      if (vSpeed > maxViewerSpeed) maxViewerSpeed = vSpeed;
-    }
-
-    if (targetSpeed <= 1.2 && maxViewerSpeed <= 1.2) {
+    if (targetSpeed <= 2.5) {
       return "outOfView";
     }
 
@@ -122,37 +136,35 @@ export function evaluateTargetVisibility(
     const applyGravity = Boolean(target.isAirborne || target.z > 0.05 || Math.abs(target.vz) > 0.05);
     const maxW = Math.max(0, arena.width);
     const maxH = Math.max(0, arena.height);
-    const samples = [settings.predictiveLookaheadSec * 0.5, settings.predictiveLookaheadSec];
+    const t = settings.predictiveLookaheadSec;
 
-    for (let s = 0; s < samples.length; s++) {
-      const t = samples[s];
-      const predTarget: SightTarget = {
-        id: target.id,
-        x: Math.max(0, Math.min(maxW, target.x + target.vx * t)),
-        y: Math.max(0, Math.min(maxH, target.y + target.vy * t)),
-        z: Math.max(0, target.z + target.vz * t - (applyGravity ? 0.5 * g * t * t : 0)),
-        vx: target.vx,
-        vy: target.vy,
-        vz: target.vz,
-        radius: target.radius,
-        isAirborne: target.isAirborne,
+    const predTarget: SightTarget = {
+      id: target.id,
+      x: Math.max(0, Math.min(maxW, target.x + target.vx * t)),
+      y: Math.max(0, Math.min(maxH, target.y + target.vy * t)),
+      z: Math.max(0, target.z + target.vz * t - (applyGravity ? 0.5 * g * t * t : 0)),
+      vx: target.vx,
+      vy: target.vy,
+      vz: target.vz,
+      radius: target.radius,
+      isAirborne: target.isAirborne,
+    };
+
+    const fastOpts = { fastLos: true };
+    for (let i = 0; i < viewers.length; i++) {
+      const v = viewers[i];
+      const predViewer: SightViewer = {
+        id: v.id,
+        x: Math.max(0, Math.min(maxW, v.x + v.vx * t)),
+        y: Math.max(0, Math.min(maxH, v.y + v.vy * t)),
+        z: Math.max(0, v.z + v.vz * t),
+        vx: v.vx,
+        vy: v.vy,
+        vz: v.vz,
+        radius: v.radius,
       };
-
-      for (let i = 0; i < viewers.length; i++) {
-        const v = viewers[i];
-        const predViewer: SightViewer = {
-          id: v.id,
-          x: Math.max(0, Math.min(maxW, v.x + v.vx * t)),
-          y: Math.max(0, Math.min(maxH, v.y + v.vy * t)),
-          z: Math.max(0, v.z + v.vz * t),
-          vx: v.vx,
-          vy: v.vy,
-          vz: v.vz,
-          radius: v.radius,
-        };
-        if (canViewerSeeTarget(predViewer, predTarget, arena, settings)) {
-          return "prestream";
-        }
+      if (canViewerSeeTarget(predViewer, predTarget, arena, settings, fastOpts)) {
+        return "prestream";
       }
     }
   }
@@ -174,6 +186,8 @@ export function evaluateWorldVisibility(
     enablePredictiveLookahead?: boolean;
     resolveCharId?: (c: Character) => string;
     remoteOverrides?: Map<string, { x: number; y: number; z: number }>;
+    stickyVisibleCharIds?: Set<string>;
+    stickyVisibleObjectIds?: Set<string>;
   }
 ): WorldVisibilityEvaluation {
   const visibleCharIds = new Set<string>();
@@ -281,6 +295,7 @@ export function evaluateWorldVisibility(
     };
     const status = evaluateTargetVisibility(viewers, target, arena, settings, {
       enablePredictiveLookahead: options?.enablePredictiveLookahead,
+      alwaysVisibleRadiusBonus: options?.stickyVisibleCharIds?.has(cid) ? 2.0 : 0,
     });
     if (status === "visible") {
       visibleCharIds.add(cid);
@@ -310,6 +325,7 @@ export function evaluateWorldVisibility(
     };
     const status = evaluateTargetVisibility(viewers, target, arena, settings, {
       enablePredictiveLookahead: options?.enablePredictiveLookahead,
+      alwaysVisibleRadiusBonus: options?.stickyVisibleObjectIds?.has(obj.id) ? 2.0 : 0,
     });
     if (status === "visible") {
       visibleObjectIds.add(obj.id);

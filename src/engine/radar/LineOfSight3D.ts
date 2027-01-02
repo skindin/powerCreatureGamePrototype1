@@ -185,4 +185,27 @@ export class LineOfSight3D {
 
     return false;
   }
+
+  /**
+   * Fast 2-ray check (center + top) used for predictive lookahead on fast-moving entities.
+   */
+  public static canSeeObjectFast3D(
+    viewerPos: Vector3D,
+    viewerRadius: number,
+    targetPos: Vector3D,
+    targetRadius: number,
+    arena: Arena
+  ): boolean {
+    const vR = Math.max(0.1, viewerRadius);
+    const tR = Math.max(0.05, targetRadius);
+    const vx = viewerPos.x;
+    const vy = viewerPos.y;
+    const vz = viewerPos.z + vR;
+    const tx = targetPos.x;
+    const ty = targetPos.y;
+    const tzMid = targetPos.z + tR;
+    if (LineOfSight3D.isSegmentClear3D(vx, vy, vz, tx, ty, tzMid, arena)) return true;
+    const tzTop = targetPos.z + tR * 1.94;
+    return LineOfSight3D.isSegmentClear3D(vx, vy, vz, tx, ty, tzTop, arena);
+  }
 }

@@ -20,7 +20,7 @@ export const WS_PER_MESSAGE_DEFLATE_OPTIONS = {
   clientNoContextTakeover: true,
   serverNoContextTakeover: false,
   concurrencyLimit: 10,
-  threshold: 256,
+  threshold: 1024,
 };
 
 function stripUndefined(obj: Record<string, any>): Record<string, any> {
@@ -47,6 +47,11 @@ export class SnapshotDeltaEncoder {
   private prevOutOfViewObjectSig = "";
   private prevPrestreamObjectSig = "";
   private prevRosterSig = "";
+  private prevOutOfViewCharRef: any = null;
+  private prevPrestreamCharRef: any = null;
+  private prevOutOfViewObjectRef: any = null;
+  private prevPrestreamObjectRef: any = null;
+  private prevRosterRef: any = null;
   private deltaSeq = 0;
   private framesSinceKeyframe = 0;
   private readonly keyframeInterval: number;
@@ -63,6 +68,11 @@ export class SnapshotDeltaEncoder {
     this.prevOutOfViewObjectSig = "";
     this.prevPrestreamObjectSig = "";
     this.prevRosterSig = "";
+    this.prevOutOfViewCharRef = null;
+    this.prevPrestreamCharRef = null;
+    this.prevOutOfViewObjectRef = null;
+    this.prevPrestreamObjectRef = null;
+    this.prevRosterRef = null;
     this.deltaSeq = 0;
     this.framesSinceKeyframe = 0;
   }
@@ -111,26 +121,41 @@ export class SnapshotDeltaEncoder {
 
     const encodeCachedList = (
       field: "outOfViewCharIds" | "prestreamCharIds" | "outOfViewObjectIds" | "prestreamObjectIds" | "roster",
-      prevSig: string
-    ): string => {
+      prevSig: string,
+      prevRef: any
+    ): { sig: string; ref: any } => {
       const val = snapshot[field];
-      const nextList = Array.isArray(val) ? val : [];
-      const sig = JSON.stringify(nextList);
+      const nextList = Array.isArray(val) ? val : null;
+      if (!isFull && nextList === prevRef) {
+        return { sig: prevSig, ref: prevRef };
+      }
+      const list = nextList ?? [];
+      const sig = list.length === 0 ? "[]" : JSON.stringify(list);
       if (isFull) {
-        if (nextList.length > 0) wire[field] = nextList;
-        return sig;
+        if (list.length > 0) wire[field] = list;
+        return { sig, ref: nextList };
       }
       if (sig !== prevSig) {
-        wire[field] = nextList;
+        wire[field] = list;
       }
-      return sig;
+      return { sig, ref: nextList };
     };
 
-    this.prevOutOfViewCharSig = encodeCachedList("outOfViewCharIds", this.prevOutOfViewCharSig);
-    this.prevPrestreamCharSig = encodeCachedList("prestreamCharIds", this.prevPrestreamCharSig);
-    this.prevOutOfViewObjectSig = encodeCachedList("outOfViewObjectIds", this.prevOutOfViewObjectSig);
-    this.prevPrestreamObjectSig = encodeCachedList("prestreamObjectIds", this.prevPrestreamObjectSig);
-    this.prevRosterSig = encodeCachedList("roster", this.prevRosterSig);
+    const r1 = encodeCachedList("outOfViewCharIds", this.prevOutOfViewCharSig, this.prevOutOfViewCharRef);
+    this.prevOutOfViewCharSig = r1.sig;
+    this.prevOutOfViewCharRef = r1.ref;
+    const r2 = encodeCachedList("prestreamCharIds", this.prevPrestreamCharSig, this.prevPrestreamCharRef);
+    this.prevPrestreamCharSig = r2.sig;
+    this.prevPrestreamCharRef = r2.ref;
+    const r3 = encodeCachedList("outOfViewObjectIds", this.prevOutOfViewObjectSig, this.prevOutOfViewObjectRef);
+    this.prevOutOfViewObjectSig = r3.sig;
+    this.prevOutOfViewObjectRef = r3.ref;
+    const r4 = encodeCachedList("prestreamObjectIds", this.prevPrestreamObjectSig, this.prevPrestreamObjectRef);
+    this.prevPrestreamObjectSig = r4.sig;
+    this.prevPrestreamObjectRef = r4.ref;
+    const r5 = encodeCachedList("roster", this.prevRosterSig, this.prevRosterRef);
+    this.prevRosterSig = r5.sig;
+    this.prevRosterRef = r5.ref;
 
     const objectsList = Array.isArray(snapshot.objects) ? snapshot.objects : [];
     const charactersList = Array.isArray(snapshot.characters) ? snapshot.characters : [];
