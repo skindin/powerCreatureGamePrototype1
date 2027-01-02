@@ -5339,6 +5339,7 @@ export class ModularBlockEvaluator {
               isAutoBarfActive = true;
               isAutoBarfPreview = true;
               (char as any)._isAutoBarfActive = true;
+              (char as any)._wasAutoBarfStandby = false;
               (char as any)._gamepadAutoBarfStandbyLatched = false;
               (char as any)._isVomitAutoFillDropActive = false;
               (char as any)._suppressNormalBarfUntilReleaseCode = null;
@@ -5484,7 +5485,9 @@ export class ModularBlockEvaluator {
                 ),
               });
 
+              const wasAutoBarfStandby = Boolean((char as any)._wasAutoBarfStandby);
               if (isAutoBarfStandby) {
+                (char as any)._wasAutoBarfStandby = true;
                 const heldBarfObj = char.heldObject && VomitCapability.isVomitBall(char, char.heldObject)
                   ? char.heldObject
                   : null;
@@ -5502,6 +5505,17 @@ export class ModularBlockEvaluator {
                 if (char.throwStyleMode === "power") {
                   char.powerThrowAimAngle = autoBarfAimAngle;
                   char.powerThrowChargeProgress = 1.0;
+                }
+                // Cancel barf eating when entering staged Auto-Barf mode on keyboard/mouse,
+                // and always cancel barf eating while aiming Auto-Barf on touch/controller.
+                if (
+                  (execCtx.touchStates || execCtx.gamepadStates || !wasAutoBarfStandby) &&
+                  (!char.heldObject || VomitCapability.isVomitBall(char, char.heldObject))
+                ) {
+                  isUsingItem = false;
+                  char.isUsingItem = false;
+                  (char as any)._isConsumeToggledOn = false;
+                  (char as any)._toggledConsumeItemId = null;
                 }
                 // Pre-fill the mouth barf ball up to the desired auto-barf target energy while aiming in standby
                 // so the player can shoot immediately when they trigger auto-barf.
@@ -5563,6 +5577,7 @@ export class ModularBlockEvaluator {
                   );
                 }
               } else {
+                (char as any)._wasAutoBarfStandby = false;
                 if ((char as any)._gamepadAutoBarfStandbyLatched) {
                   (char as any)._gamepadAutoBarfStandbyLatched = false;
                   (char as any)._throwRequiresFreshPress = true;
@@ -7839,7 +7854,7 @@ export class ModularBlockEvaluator {
           const consumeGatesDown =
             !effectiveConsumeSlot?.gateButtons?.length ||
             effectiveConsumeSlot.gateButtons.every((g) => tokens.isDown(g));
-          const isConsumeActive = Boolean(
+          let isConsumeActive = Boolean(
             consumeCode &&
             isConsumePhysDown &&
             consumeGatesDown &&
@@ -7848,6 +7863,58 @@ export class ModularBlockEvaluator {
             !slotConflictsWithActiveLaser(effectiveConsumeSlot) &&
             !slotConflictsWithActiveVomit(effectiveConsumeSlot)
           );
+
+          const isTargetOrHeldBarf = Boolean(
+            VomitCapability.isVomitBall(char, activeConsumableTarget) ||
+            (!activeConsumableTarget && VomitCapability.isVomitBall(char, targetInReach))
+          );
+          const isAimingAutoBarfNow = Boolean(isAutoBarfActive || isAutoBarfPreview);
+          const isTouchOrGpAutoBarfAim = Boolean(
+            (execCtx.touchStates || execCtx.gamepadStates) && isAimingAutoBarfNow
+          );
+
+          if (isTouchOrGpAutoBarfAim && isTargetOrHeldBarf) {
+            (char as any)._isConsumeToggledOn = false;
+            (char as any)._toggledConsumeItemId = null;
+            isUsingItem = false;
+            char.isUsingItem = false;
+            isConsumeActive = false;
+          } else if (
+            !execCtx.touchStates &&
+            !execCtx.gamepadStates &&
+            isConsumeActive &&
+            isTargetOrHeldBarf &&
+            vomitBlock?.autoBarfTrigger?.inputMode === "staged"
+          ) {
+            const abSlot = vomitBlock.autoBarfTrigger;
+            const sid = getSlotStageId(abSlot);
+            const grp = getStageGroupName(abSlot);
+            const entry = stageRegistry.get(grp);
+            if (sid && entry && char.getStage(grp) === sid) {
+              const savedPrev = stagePrevBeforeToggle[grp];
+              const fallback = (savedPrev && savedPrev !== sid && entry.stageIds.has(savedPrev))
+                ? savedPrev
+                : (entry.defaultStageId && entry.defaultStageId !== sid
+                  ? entry.defaultStageId
+                  : "none");
+              delete stagePrevBeforeToggle[grp];
+              delete oneShotArmedExecutions[grp];
+              char.setStage(grp, fallback);
+              stageExplicitlyDisarmed[grp] = fallback === "none";
+              applyStageSwitchCleanup(fallback, entry);
+              isAutoBarfActive = false;
+              isAutoBarfPreview = false;
+              autoBarfAimAngle = null;
+              isVomitDepositing = false;
+              vomitDepositTargetCapEnergy = null;
+              isThrow = false;
+              isAimingTrajectory = false;
+              char.activeTrajectory = null;
+              char.powerThrowAimAngle = null;
+              char.autoBarfPreviewSpec = null;
+              (char as any)._wasAutoBarfStandby = false;
+            }
+          }
 
           const prevConsumeKey = `_prevConsumeActive_${b.id}`;
           const wasConsumeActive = Boolean((char as any)[prevConsumeKey]);
