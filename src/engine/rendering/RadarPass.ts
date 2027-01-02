@@ -164,6 +164,8 @@ export class RadarPass {
     nowMs: number
   ): void {
     const viewerColor = settings.showColor ? resolveCharacterColor(viewer) : "#cbd5e1";
+    const iconScale = settings.compassIconScale;
+    const strokeScale = Math.sqrt(iconScale);
     const margin = Math.min(
       settings.compassEdgeMarginPx,
       Math.max(8, Math.min(vp.width, vp.height) * 0.22)
@@ -247,10 +249,12 @@ export class RadarPass {
         const fPt = getCompassPoint(viewerFacing);
         const ca = Math.cos(viewerFacing);
         const sa = Math.sin(viewerFacing);
+        const tickTip = 7 * strokeScale;
+        const tickHalfW = 4.5 * strokeScale;
         ctx.beginPath();
-        ctx.moveTo(fPt.x + ca * 7, fPt.y + sa * 7);
-        ctx.lineTo(fPt.x - sa * 4.5, fPt.y + ca * 4.5);
-        ctx.lineTo(fPt.x + sa * 4.5, fPt.y - ca * 4.5);
+        ctx.moveTo(fPt.x + ca * tickTip, fPt.y + sa * tickTip);
+        ctx.lineTo(fPt.x - sa * tickHalfW, fPt.y + ca * tickHalfW);
+        ctx.lineTo(fPt.x + sa * tickHalfW, fPt.y - ca * tickHalfW);
         ctx.closePath();
         ctx.fillStyle = colorWithAlpha(viewerColor, 0.85 * baseOpacity);
         ctx.fill();
@@ -321,7 +325,7 @@ export class RadarPass {
         : 1.0;
       const isChar = entry.category === "character";
       const isBullet = entry.category === "bullet";
-      const pipRadius = (isBullet ? 4.5 : isChar ? 12.5 : 10) * scaleFactor;
+      const pipRadius = (isBullet ? 4.5 : isChar ? 12.5 : 10) * scaleFactor * iconScale;
       const pipColor = settings.showColor ? entry.color : "#cbd5e1";
       const useLostCharFlashStyle = isLostSight && isChar;
 
@@ -334,9 +338,9 @@ export class RadarPass {
         ctx.save();
         ctx.globalAlpha = alpha * (1 - pingPhase) * 0.75;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pipRadius + 3 + pingPhase * 8, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, pipRadius + (3 + pingPhase * 8) * iconScale, 0, Math.PI * 2);
         ctx.strokeStyle = settings.showColor ? pipColor : "#f8fafc";
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.6 * strokeScale;
         ctx.stroke();
         ctx.restore();
       }
@@ -345,17 +349,18 @@ export class RadarPass {
       if (!isBullet) {
         const ca = Math.cos(angle);
         const sa = Math.sin(angle);
-        const tipDist = pipRadius + 5;
-        const baseDist = pipRadius - 1;
+        const tipDist = pipRadius + 5 * iconScale;
+        const baseDist = pipRadius - 1 * iconScale;
+        const halfW = 4 * iconScale;
         ctx.beginPath();
         ctx.moveTo(pt.x + ca * tipDist, pt.y + sa * tipDist);
-        ctx.lineTo(pt.x + ca * baseDist - sa * 4, pt.y + sa * baseDist + ca * 4);
-        ctx.lineTo(pt.x + ca * baseDist + sa * 4, pt.y + sa * baseDist - ca * 4);
+        ctx.lineTo(pt.x + ca * baseDist - sa * halfW, pt.y + sa * baseDist + ca * halfW);
+        ctx.lineTo(pt.x + ca * baseDist + sa * halfW, pt.y + sa * baseDist - ca * halfW);
         ctx.closePath();
         ctx.fillStyle = pipColor;
         ctx.fill();
         if (useLostCharFlashStyle) {
-          ctx.lineWidth = 1;
+          ctx.lineWidth = 1 * strokeScale;
           ctx.strokeStyle = "#ffffff";
           ctx.stroke();
         }
@@ -371,7 +376,7 @@ export class RadarPass {
       } else if (settings.showColor) {
         ctx.fillStyle = pipColor;
         ctx.fill();
-        ctx.lineWidth = useLostCharFlashStyle ? 2.2 : isChar ? 2.0 : 1.5;
+        ctx.lineWidth = (useLostCharFlashStyle ? 2.2 : isChar ? 2.0 : 1.5) * strokeScale;
         ctx.strokeStyle = useLostCharFlashStyle
           ? "#ffffff"
           : lightPip
@@ -381,7 +386,7 @@ export class RadarPass {
       } else {
         ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
         ctx.fill();
-        ctx.lineWidth = useLostCharFlashStyle ? 2 : isChar ? 2.2 : 1.6;
+        ctx.lineWidth = (useLostCharFlashStyle ? 2 : isChar ? 2.2 : 1.6) * strokeScale;
         ctx.strokeStyle = useLostCharFlashStyle ? "#f8fafc" : pipColor;
         ctx.stroke();
       }
@@ -394,12 +399,12 @@ export class RadarPass {
         ctx.arc(
           pt.x,
           pt.y,
-          pipRadius + 2.8,
+          pipRadius + 2.8 * strokeScale,
           -Math.PI / 2,
           -Math.PI / 2 + Math.PI * 2 * entry.hpRatio
         );
         ctx.strokeStyle = hpColor;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2 * strokeScale;
         ctx.stroke();
       }
 
@@ -427,11 +432,15 @@ export class RadarPass {
       if (!isBullet && settings.showElevationIndicator) {
         const dz = entry.lastSeenZ - viewerZ;
         if (Math.abs(dz) > 0.65) {
-          ctx.font = "bold 8px sans-serif";
+          ctx.font = `bold ${Math.round(8 * clamp(iconScale, 0.85, 1.6))}px sans-serif`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillStyle = dz > 0 ? "#7dd3fc" : "#fdba74";
-          ctx.fillText(dz > 0 ? "▲" : "▼", pt.x, pt.y + (dz > 0 ? -pipRadius - 6 : pipRadius + 6));
+          ctx.fillText(
+            dz > 0 ? "▲" : "▼",
+            pt.x,
+            pt.y + (dz > 0 ? -pipRadius - 6 * strokeScale : pipRadius + 6 * strokeScale)
+          );
         }
       }
 
@@ -444,8 +453,8 @@ export class RadarPass {
         if (label) {
           const offsetY =
             settings.showElevationIndicator && entry.lastSeenZ - viewerZ < -0.65
-              ? pipRadius + 15
-              : pipRadius + 9;
+              ? pipRadius + 15 * strokeScale
+              : pipRadius + 9 * strokeScale;
           ctx.font = "bold 9px monospace";
           ctx.textAlign = "center";
           ctx.textBaseline = "top";
@@ -475,6 +484,8 @@ export class RadarPass {
     nowMs: number
   ): void {
     const viewerColor = settings.showColor ? resolveCharacterColor(viewer) : "#cbd5e1";
+    const iconScale = settings.mapIconScale;
+    const strokeScale = Math.sqrt(iconScale);
     const arenaW = Math.max(1, arena.width);
     const arenaH = Math.max(1, arena.height);
     const availW = vp.width * settings.mapScale;
@@ -636,7 +647,7 @@ export class RadarPass {
         const ghostAlpha = Math.pow(1 - progress, 1.8) * 0.7;
         if (settings.showEmoji && entry.category !== "bullet" && ghostAlpha > 0.05) {
           ctx.globalAlpha = settings.mapOpacity * ghostAlpha;
-          ctx.font = `${entry.category === "character" ? 13 : 11}px ${EMOJI_FONT}`;
+          ctx.font = `${Math.round((entry.category === "character" ? 13 : 11) * iconScale)}px ${EMOJI_FONT}`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText(entry.emoji, mx, my + 0.5);
@@ -672,7 +683,7 @@ export class RadarPass {
       const my = toMapY(entry.lastSeenY);
       const isChar = entry.category === "character";
       const isBullet = entry.category === "bullet";
-      const markerR = isBullet ? 3 : isChar ? 10 : 8;
+      const markerR = (isBullet ? 3 : isChar ? 10 : 8) * iconScale;
       const pipColor = settings.showColor ? entry.color : "#cbd5e1";
 
       ctx.save();
@@ -680,7 +691,7 @@ export class RadarPass {
         const fa = entry.facingAngle;
         ctx.beginPath();
         ctx.moveTo(mx, my);
-        ctx.arc(mx, my, markerR + 10, fa - 0.35, fa + 0.35);
+        ctx.arc(mx, my, markerR + 10 * iconScale, fa - 0.35, fa + 0.35);
         ctx.closePath();
         ctx.fillStyle = colorWithAlpha(pipColor, 0.35);
         ctx.fill();
@@ -695,13 +706,13 @@ export class RadarPass {
       } else if (settings.showColor) {
         ctx.fillStyle = pipColor;
         ctx.fill();
-        ctx.lineWidth = isChar ? 2.0 : 1.5;
+        ctx.lineWidth = (isChar ? 2.0 : 1.5) * strokeScale;
         ctx.strokeStyle = lightPip ? "rgba(15, 23, 42, 0.82)" : "#ffffff";
         ctx.stroke();
       } else {
         ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
         ctx.fill();
-        ctx.lineWidth = isChar ? 2 : 1.5;
+        ctx.lineWidth = (isChar ? 2 : 1.5) * strokeScale;
         ctx.strokeStyle = pipColor;
         ctx.stroke();
       }
@@ -710,9 +721,15 @@ export class RadarPass {
         const hpColor =
           entry.hpRatio > 0.5 ? "#22c55e" : entry.hpRatio > 0.25 ? "#f59e0b" : "#ef4444";
         ctx.beginPath();
-        ctx.arc(mx, my, markerR + 2.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * entry.hpRatio);
+        ctx.arc(
+          mx,
+          my,
+          markerR + 2.5 * strokeScale,
+          -Math.PI / 2,
+          -Math.PI / 2 + Math.PI * 2 * entry.hpRatio
+        );
         ctx.strokeStyle = hpColor;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2 * strokeScale;
         ctx.stroke();
       }
 
@@ -738,11 +755,11 @@ export class RadarPass {
       if (!isBullet && settings.showElevationIndicator) {
         const dz = entry.lastSeenZ - viewerZ;
         if (Math.abs(dz) > 0.65) {
-          ctx.font = "bold 8px sans-serif";
+          ctx.font = `bold ${Math.round(8 * clamp(iconScale, 0.85, 1.6))}px sans-serif`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillStyle = dz > 0 ? "#7dd3fc" : "#fdba74";
-          ctx.fillText(dz > 0 ? "▲" : "▼", mx, my - markerR - 5);
+          ctx.fillText(dz > 0 ? "▲" : "▼", mx, my - markerR - 5 * strokeScale);
         }
       }
 
@@ -767,10 +784,10 @@ export class RadarPass {
     }
 
     // 5. Viewer self marker (always crisp on top with modest flashing airbrush halo)
-    const selfR = settings.showEmoji ? 10 : 8.5;
+    const selfR = (settings.showEmoji ? 10 : 8.5) * iconScale;
     const pulseWave = 0.5 + 0.5 * Math.sin(nowMs * 0.0055);
     const pulse = Math.pow(pulseWave, 1.25);
-    const auraR = selfR + 10 + pulse * 8;
+    const auraR = selfR + (10 + pulse * 8) * iconScale;
     const coreAlpha = 0.16 + pulse * 0.52;
 
     const auraGrad = ctx.createRadialGradient(vx, vy, 0, vx, vy, auraR);
@@ -786,7 +803,7 @@ export class RadarPass {
     if (settings.showFacingDirection) {
       ctx.beginPath();
       ctx.moveTo(vx, vy);
-      ctx.arc(vx, vy, 26, viewerFacing - 0.38, viewerFacing + 0.38);
+      ctx.arc(vx, vy, 26 * iconScale, viewerFacing - 0.38, viewerFacing + 0.38);
       ctx.closePath();
       ctx.fillStyle = colorWithAlpha(viewerColor, 0.34);
       ctx.fill();
@@ -797,13 +814,13 @@ export class RadarPass {
     ctx.arc(vx, vy, selfR, 0, Math.PI * 2);
     ctx.fillStyle = viewerColor;
     ctx.fill();
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.4 * strokeScale;
     ctx.strokeStyle = viewerContrast;
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(vx, vy, selfR + 2.4, 0, Math.PI * 2);
-    ctx.lineWidth = 1.2;
+    ctx.arc(vx, vy, selfR + 2.4 * strokeScale, 0, Math.PI * 2);
+    ctx.lineWidth = 1.2 * strokeScale;
     ctx.strokeStyle = `rgba(255, 255, 255, ${(0.3 + pulse * 0.5).toFixed(3)})`;
     ctx.stroke();
 
@@ -814,7 +831,7 @@ export class RadarPass {
       ctx.fillText(resolveCharacterEmoji(viewer), vx, vy + 0.5);
     } else {
       ctx.beginPath();
-      ctx.arc(vx, vy, 2.6, 0, Math.PI * 2);
+      ctx.arc(vx, vy, 2.6 * iconScale, 0, Math.PI * 2);
       ctx.fillStyle = viewerContrast;
       ctx.fill();
     }

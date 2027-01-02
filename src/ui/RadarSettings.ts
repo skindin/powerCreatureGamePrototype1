@@ -38,6 +38,7 @@ export interface RadarSettings {
 
   // Compass Appearance
   compassRadiusPx: number;
+  compassIconScale: number;
   compassOpacity: number;
   compassEdgeMarginPx: number;
   compassShowRingOutline: boolean;
@@ -45,6 +46,7 @@ export interface RadarSettings {
   // Minimap Appearance
   mapOpacity: number;
   mapScale: number; // fraction of viewport
+  mapIconScale: number;
   mapShowWalls: boolean;
   mapShowWallHeights: boolean;
 }
@@ -86,6 +88,7 @@ export const DEFAULT_RADAR_SETTINGS: RadarSettings = {
 
   // Compass Appearance
   compassRadiusPx: 125,
+  compassIconScale: 1.0,
   compassOpacity: 0.85,
   compassEdgeMarginPx: 24,
   compassShowRingOutline: true,
@@ -93,6 +96,7 @@ export const DEFAULT_RADAR_SETTINGS: RadarSettings = {
   // Minimap Appearance
   mapOpacity: 0.55,
   mapScale: 0.78,
+  mapIconScale: 1.0,
   mapShowWalls: true,
   mapShowWallHeights: true,
 };
@@ -154,12 +158,14 @@ function sanitizeSettings(raw: Partial<RadarSettings> | null | undefined): Radar
     mapLostSightAffectsItems: bool(raw.mapLostSightAffectsItems, d.mapLostSightAffectsItems),
 
     compassRadiusPx: clampNum(raw.compassRadiusPx, d.compassRadiusPx, 50, 320),
+    compassIconScale: clampNum(raw.compassIconScale, d.compassIconScale, 0.5, 3.0),
     compassOpacity: clampNum(raw.compassOpacity, d.compassOpacity, 0.1, 1),
     compassEdgeMarginPx: clampNum(raw.compassEdgeMarginPx, d.compassEdgeMarginPx, 8, 96),
     compassShowRingOutline: bool(raw.compassShowRingOutline, d.compassShowRingOutline),
 
     mapOpacity: clampNum(raw.mapOpacity, d.mapOpacity, 0.1, 1),
     mapScale: clampNum(raw.mapScale, d.mapScale, 0.25, 0.96),
+    mapIconScale: clampNum(raw.mapIconScale, d.mapIconScale, 0.5, 3.0),
     mapShowWalls: bool(raw.mapShowWalls, d.mapShowWalls),
     mapShowWallHeights: bool(raw.mapShowWallHeights, d.mapShowWallHeights),
   };

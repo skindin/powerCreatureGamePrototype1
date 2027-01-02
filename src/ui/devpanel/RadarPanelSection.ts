@@ -220,6 +220,7 @@ export class RadarPanelSection {
       <div style="margin-bottom:8px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.18);">
         <div style="font-size:0.72rem;font-weight:700;color:#94a3b8;margin-bottom:2px;">Compass Appearance</div>
         ${rowSlider("compassRadiusPx", "Radius", s.compassRadiusPx, 60, 260, 5, "px")}
+        ${rowSlider("compassIconScale", "Icon Size Multiplier", s.compassIconScale, 0.5, 3.0, 0.05, "x")}
         ${rowSlider("compassOpacity", "Opacity", s.compassOpacity, 0.15, 1, 0.05, "")}
         ${rowSlider("compassEdgeMarginPx", "Edge Warp Margin", s.compassEdgeMarginPx, 10, 64, 2, "px")}
         <div style="margin-top:5px;">
@@ -231,6 +232,7 @@ export class RadarPanelSection {
         <div style="font-size:0.72rem;font-weight:700;color:#94a3b8;margin-bottom:2px;">Minimap Appearance</div>
         ${rowSlider("mapOpacity", "Overlay Opacity", s.mapOpacity, 0.1, 1, 0.05, "")}
         ${rowSlider("mapScale", "Overlay Size", s.mapScale, 0.3, 0.95, 0.02, "")}
+        ${rowSlider("mapIconScale", "Icon Size Multiplier", s.mapIconScale, 0.5, 3.0, 0.05, "x")}
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;margin-top:5px;">
           ${rowToggle("mapShowWalls", "Show Walls", s.mapShowWalls)}
           ${rowToggle("mapShowWallHeights", "Shade Heights", s.mapShowWallHeights)}
