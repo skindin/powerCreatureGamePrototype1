@@ -3564,26 +3564,123 @@ async function bootstrap(): Promise<void> {
   // Start background Railway live deployment notifier (never forces a reload)
   new DeployNotifier();
 
-  // Wire top-right mobile 3-state radar switch (Off -> Compass -> Map)
+  // Wire top-right mobile 3-state radar switch (Off -> Compass -> Map) with tap & drag-slide support
   const mobileRadarSwitch = document.getElementById("mobile-radar-switch-btn");
   if (mobileRadarSwitch) {
+    const MODES: readonly RadarDisplayMode[] = ["off", "compass", "map"];
+    const thumbEl = mobileRadarSwitch.querySelector<HTMLElement>(".mobile-radar-thumb");
+    const segBtns = Array.from(mobileRadarSwitch.querySelectorAll<HTMLButtonElement>("[data-radar-mode]"));
+    let activePointerId: number | null = null;
+    let startX = 0;
+    let hasDragged = false;
+    let downMode: RadarDisplayMode | null = null;
+
+    const getNotchMetrics = () => {
+      const firstSeg = segBtns[0];
+      const lastSeg = segBtns[segBtns.length - 1];
+      const segW = firstSeg?.offsetWidth || 36;
+      const minLeft = firstSeg && firstSeg.offsetLeft > 0 ? firstSeg.offsetLeft : 3;
+      const measuredSpan =
+        firstSeg && lastSeg && lastSeg.offsetLeft > firstSeg.offsetLeft
+          ? lastSeg.offsetLeft - firstSeg.offsetLeft
+          : 76;
+      return { minLeft, span: measuredSpan, segW };
+    };
+
+    const setThumbPx = (x: number) => {
+      if (!thumbEl) return;
+      thumbEl.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
+    };
+
     const syncRadarSwitch = () => {
       const mode = radarSettingsStore.getModeForPlayer("primary");
-      mobileRadarSwitch.querySelectorAll<HTMLButtonElement>("[data-radar-mode]").forEach((btn) => {
+      segBtns.forEach((btn) => {
         const isActive = btn.dataset.radarMode === mode;
         btn.classList.toggle("active", isActive);
         btn.setAttribute("aria-pressed", String(isActive));
       });
+      if (!hasDragged) {
+        const idx = Math.max(0, MODES.indexOf(mode));
+        const { minLeft, span } = getNotchMetrics();
+        const activeBtn = segBtns[idx];
+        const targetX =
+          activeBtn && activeBtn.offsetLeft > 0
+            ? activeBtn.offsetLeft - minLeft
+            : idx * (span / 2);
+        setThumbPx(targetX);
+      }
     };
-    mobileRadarSwitch.addEventListener("click", (e) => {
-      const target = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-radar-mode]");
-      if (target && target.dataset.radarMode) {
-        e.stopPropagation();
-        radarSettingsStore.setModeForPlayer(target.dataset.radarMode as RadarDisplayMode, "primary");
-      } else {
-        radarSettingsStore.cycleModeForPlayer("primary");
+
+    mobileRadarSwitch.addEventListener("touchstart", (e) => {
+      e.stopPropagation();
+    }, { passive: true });
+
+    mobileRadarSwitch.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      e.stopPropagation();
+      activePointerId = e.pointerId;
+      startX = e.clientX;
+      hasDragged = false;
+      const hitBtn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-radar-mode]");
+      downMode = (hitBtn?.dataset.radarMode as RadarDisplayMode | undefined) ?? null;
+      try {
+        mobileRadarSwitch.setPointerCapture(e.pointerId);
+      } catch {}
+    });
+
+    mobileRadarSwitch.addEventListener("pointermove", (e) => {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      e.stopPropagation();
+      const dx = e.clientX - startX;
+      if (!hasDragged && Math.abs(dx) >= 5) {
+        hasDragged = true;
+        mobileRadarSwitch.classList.add("dragging");
+      }
+      if (!hasDragged) return;
+
+      const rect = mobileRadarSwitch.getBoundingClientRect();
+      const { minLeft, span, segW } = getNotchMetrics();
+      const localX = e.clientX - rect.left - minLeft - segW * 0.5;
+      setThumbPx(Math.max(0, Math.min(span, localX)));
+
+      const frac = (e.clientX - rect.left) / Math.max(1, rect.width);
+      const idx = Math.max(0, Math.min(2, Math.floor(frac * 3)));
+      const nextMode = MODES[idx];
+      if (radarSettingsStore.getModeForPlayer("primary") !== nextMode) {
+        radarSettingsStore.setModeForPlayer(nextMode, "primary");
+        try {
+          navigator.vibrate?.(8);
+        } catch {}
       }
     });
+
+    const endDrag = (e: PointerEvent, canceled: boolean) => {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      e.stopPropagation();
+      try {
+        if (mobileRadarSwitch.hasPointerCapture(e.pointerId)) {
+          mobileRadarSwitch.releasePointerCapture(e.pointerId);
+        }
+      } catch {}
+      const didDrag = hasDragged;
+      const tapMode = downMode;
+      activePointerId = null;
+      hasDragged = false;
+      downMode = null;
+      mobileRadarSwitch.classList.remove("dragging");
+      if (!didDrag && !canceled) {
+        if (tapMode) {
+          radarSettingsStore.setModeForPlayer(tapMode, "primary");
+        } else {
+          radarSettingsStore.cycleModeForPlayer("primary");
+        }
+      }
+      syncRadarSwitch();
+    };
+
+    mobileRadarSwitch.addEventListener("pointerup", (e) => endDrag(e, false));
+    mobileRadarSwitch.addEventListener("pointercancel", (e) => endDrag(e, true));
+
     radarSettingsStore.subscribe(syncRadarSwitch);
     syncRadarSwitch();
   }

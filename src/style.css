@@ -8142,12 +8142,35 @@ html.pwa-standalone .canvas-top-left-hud {
   z-index: 100;
   align-items: center;
   box-sizing: border-box;
-  touch-action: manipulation;
+  touch-action: none;
   user-select: none;
   -webkit-user-select: none;
 }
 
+.mobile-radar-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  z-index: 1;
+  pointer-events: none;
+  box-sizing: border-box;
+  background: rgba(56, 189, 248, 0.28);
+  border: 1px solid rgba(56, 189, 248, 0.85);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.3);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.mobile-radar-switch.dragging .mobile-radar-thumb {
+  transition: none;
+}
+
 .mobile-radar-seg {
+  position: relative;
+  z-index: 2;
   width: 36px;
   height: 36px;
   border: 1px solid transparent;
@@ -8161,14 +8184,12 @@ html.pwa-standalone .canvas-top-left-hud {
   justify-content: center;
   cursor: pointer;
   padding: 0;
-  touch-action: manipulation;
+  touch-action: none;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition: color 0.14s ease;
 }
 
 .mobile-radar-seg.active {
-  background: rgba(56, 189, 248, 0.26);
-  border-color: rgba(56, 189, 248, 0.85);
   color: #f8fafc;
 }
 
