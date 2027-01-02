@@ -31,6 +31,7 @@ import { ControlBlockInheritance } from "../../input/schema/ControlBlockInherita
 import { bumpControlSchemaRevision } from "../../input/schema/ControlLegendBuilder.js";
 import { musicMixer } from "../../audio/MusicMixer.js";
 import { radarSettingsStore } from "../RadarSettings.js";
+import { sightSettingsStore } from "../../engine/sight/SightSettings.js";
 import { RadarPanelSection } from "./RadarPanelSection.js";
 
 /**
@@ -1010,8 +1011,12 @@ export class DevConfigPersistence {
       window.dispatchEvent(new CustomEvent("pcg-apply-view-settings", { detail: config.viewSettings }));
     }
 
-    if (config?.radarSettings !== undefined) {
-      radarSettingsStore.loadFromWorldConfig(config.radarSettings, { replaceAll: true });
+    if (config?.sightSettings !== undefined || config?.radarSettings !== undefined) {
+      sightSettingsStore.loadFromWorldConfig(config.sightSettings ?? null, {
+        replaceAll: true,
+        legacyRadarFallback: config.radarSettings as any,
+      });
+      radarSettingsStore.loadFromWorldConfig(config.radarSettings ?? null, { replaceAll: true });
       RadarPanelSection.render(panel);
     }
 
@@ -1328,7 +1333,8 @@ export class DevConfigPersistence {
 
     const delta: WorldConfigDelta = {
       clientVersion: (panel as any).currentConfigVersion ?? 1,
-      sections: ["radarSettings"],
+      sections: ["sightSettings", "radarSettings"],
+      sightSettings: sightSettingsStore.serializeForWorldConfig(),
       radarSettings: radarSettingsStore.serializeForWorldConfig(),
     };
 
@@ -1351,9 +1357,10 @@ export class DevConfigPersistence {
       if (res.version !== undefined) {
         (panel as any).currentConfigVersion = res.version;
       }
+      sightSettingsStore.markSavedToProject();
       radarSettingsStore.markSavedToProject();
       (panel as any).pollGitStatus?.();
-      panel.showSaveToast("💾 Compass & Minimap saved to project! Ready to Push Data in app header.");
+      panel.showSaveToast("💾 Sight, Compass & Minimap saved to project! Ready to Push Data in app header.");
       return { ok: true };
     } catch (err: any) {
       const msg = err?.message || String(err);
@@ -1479,6 +1486,10 @@ export class DevConfigPersistence {
       await musicMixer.loadFromWorldConfig(config.musicMixer ?? null, { replaceAll: true });
       panel.renderMusicMixerSection();
 
+      sightSettingsStore.loadFromWorldConfig(config.sightSettings ?? null, {
+        replaceAll: true,
+        legacyRadarFallback: config.radarSettings as any,
+      });
       radarSettingsStore.loadFromWorldConfig(config.radarSettings ?? null, { replaceAll: true });
       RadarPanelSection.render(panel);
 

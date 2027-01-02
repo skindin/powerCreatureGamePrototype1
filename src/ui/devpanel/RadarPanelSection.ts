@@ -4,8 +4,12 @@ import {
   radarSettingsStore,
   type RadarDisplayMode,
   type RadarSettings,
-  type RadarVisionMode,
 } from "../RadarSettings.js";
+import {
+  sightSettingsStore,
+  type SightSettings,
+  type SightVisionMode,
+} from "../../engine/sight/SightSettings.js";
 
 function modeLabel(mode: RadarDisplayMode): string {
   if (!radarSettingsStore.isAnyModeAllowed()) return "Disabled";
@@ -23,9 +27,10 @@ export class RadarPanelSection {
     if (!container) return;
 
     const s = radarSettingsStore.getSettings();
+    const sight = sightSettingsStore.getSettings();
     const mode = radarSettingsStore.getModeForPlayer("primary");
     const isOnlineLocked = Boolean((panel as any).isOnlineLocked);
-    const hasUnsaved = radarSettingsStore.hasUnsavedChanges();
+    const hasUnsaved = radarSettingsStore.hasUnsavedChanges() || sightSettingsStore.hasUnsavedChanges();
     const anyAllowed = radarSettingsStore.isAnyModeAllowed();
 
     const badge = panelEl.querySelector("#badge-radar-mode") as HTMLElement | null;
@@ -36,6 +41,13 @@ export class RadarPanelSection {
     const rowToggle = (key: keyof RadarSettings, label: string, checked: boolean) => `
       <label style="display:flex;align-items:center;gap:6px;font-size:0.74rem;color:#e2e8f0;cursor:pointer;">
         <input type="checkbox" data-radar-bool="${key}" ${checked ? "checked" : ""} />
+        <span>${label}</span>
+      </label>
+    `;
+
+    const rowSightToggle = (key: keyof SightSettings, label: string, checked: boolean) => `
+      <label style="display:flex;align-items:center;gap:6px;font-size:0.74rem;color:#e2e8f0;cursor:pointer;">
+        <input type="checkbox" data-sight-bool="${key}" ${checked ? "checked" : ""} />
         <span>${label}</span>
       </label>
     `;
@@ -52,13 +64,35 @@ export class RadarPanelSection {
       <div style="display:flex;flex-direction:column;gap:2px;margin-top:6px;">
         <div style="display:flex;justify-content:space-between;font-size:0.72rem;color:#cbd5e1;">
           <span>${label}</span>
-          <span data-radar-val="${key}" style="font-family:monospace;color:#38bdf8;font-weight:700;">${
-            key === "maxRange" && value === 0 ? "Unlimited" : `${Number(value.toFixed(2))}${suffix}`
-          }</span>
+          <span data-radar-val="${key}" style="font-family:monospace;color:#38bdf8;font-weight:700;">${Number(value.toFixed(2))}${suffix}</span>
         </div>
         <input type="range" data-radar-num="${key}" data-radar-suffix="${suffix}" min="${min}" max="${max}" step="${step}" value="${value}" style="width:100%;" />
       </div>
     `;
+
+    const rowSightSlider = (
+      key: keyof SightSettings,
+      label: string,
+      value: number,
+      min: number,
+      max: number,
+      step: number,
+      suffix: string
+    ) => {
+      const zeroLabel =
+        key === "maxRange" ? "Unlimited" : key === "alwaysVisibleRadius" ? "Strict LOS" : null;
+      return `
+      <div style="display:flex;flex-direction:column;gap:2px;margin-top:6px;">
+        <div style="display:flex;justify-content:space-between;font-size:0.72rem;color:#cbd5e1;">
+          <span>${label}</span>
+          <span data-sight-val="${key}" style="font-family:monospace;color:#a78bfa;font-weight:700;">${
+            zeroLabel && value === 0 ? zeroLabel : `${Number(value.toFixed(2))}${suffix}`
+          }</span>
+        </div>
+        <input type="range" data-sight-num="${key}" data-sight-suffix="${suffix}" min="${min}" max="${max}" step="${step}" value="${value}" style="width:100%;" />
+      </div>
+    `;
+    };
 
     container.innerHTML = `
       <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;padding:6px;border-radius:6px;background:rgba(15,23,42,0.7);border:1px solid rgba(148,163,184,0.22);">
@@ -115,16 +149,25 @@ export class RadarPanelSection {
           .join("")}
       </div>
 
-      <div style="margin-bottom:8px;">
-        <div style="font-size:0.72rem;font-weight:700;color:#94a3b8;margin-bottom:4px;">Vision Rules</div>
-        <select id="sel-radar-vision-mode" style="width:100%;font-size:0.74rem;padding:4px 6px;background:rgba(15,23,42,0.85);color:#f1f5f9;border:1px solid rgba(148,163,184,0.35);border-radius:6px;">
-          <option value="lineOfSight" ${s.visionMode === "lineOfSight" ? "selected" : ""}>3D Line of Sight</option>
-          <option value="rangeOnly" ${s.visionMode === "rangeOnly" ? "selected" : ""}>Range Only (Ignore Walls)</option>
-          <option value="seeEverything" ${s.visionMode === "seeEverything" ? "selected" : ""}>See Everything</option>
+      <div style="margin-bottom:8px;padding:6px 7px;border-radius:6px;background:rgba(30,27,75,0.45);border:1px solid rgba(167,139,250,0.35);">
+        <div style="font-size:0.72rem;font-weight:700;color:#c4b5fd;margin-bottom:4px;">👁️ Sight &amp; Fog-of-War (Server-Authoritative Online)</div>
+        <select id="sel-sight-vision-mode" style="width:100%;font-size:0.74rem;padding:4px 6px;background:rgba(15,23,42,0.85);color:#f1f5f9;border:1px solid rgba(167,139,250,0.45);border-radius:6px;">
+          <option value="lineOfSight" ${sight.visionMode === "lineOfSight" ? "selected" : ""}>3D Line of Sight</option>
+          <option value="rangeOnly" ${sight.visionMode === "rangeOnly" ? "selected" : ""}>Range Only (Ignore Walls)</option>
+          <option value="seeEverything" ${sight.visionMode === "seeEverything" ? "selected" : ""}>See Everything (Disable Culling)</option>
         </select>
-        ${rowSlider("maxRange", "Max Range (0 = Unlimited)", s.maxRange, 0, 50, 1, "m")}
+        ${rowSightSlider("maxRange", "Max Sight Range (0 = Unlimited)", sight.maxRange, 0, 100, 1, "m")}
+        ${rowSightSlider("alwaysVisibleRadius", "Always-Visible Bubble (0 = Strict)", sight.alwaysVisibleRadius, 0, 60, 1, "m")}
+        ${rowSightSlider("predictiveLookaheadSec", "Fast-Object Lookahead", sight.predictiveLookaheadSec, 0, 1.5, 0.05, "s")}
+        ${rowSightSlider("serverUpdateHz", "Server Sight Rate", sight.serverUpdateHz, 5, 60, 5, "Hz")}
         <div style="display:grid;grid-template-columns:1fr;gap:4px;margin-top:6px;">
-          ${rowToggle("losColliderSamples", "Any Collider Edge LOS (not center-only)", s.losColliderSamples)}
+          ${rowSightToggle("losColliderSamples", "Any Collider Edge LOS (not center-only)", sight.losColliderSamples)}
+        </div>
+      </div>
+
+      <div style="margin-bottom:6px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.18);">
+        <div style="font-size:0.72rem;font-weight:700;color:#94a3b8;margin-bottom:4px;">🧭 Compass &amp; Minimap Display</div>
+        <div style="display:grid;grid-template-columns:1fr;gap:4px;">
           ${rowToggle("showOnScreenTargetsOnCompass", "Show On-Screen Targets on Compass", s.showOnScreenTargetsOnCompass)}
           ${rowToggle("hideHeldBySelf", "Hide Item Held by Self", s.hideHeldBySelf)}
         </div>
@@ -239,9 +282,31 @@ export class RadarPanelSection {
       });
     });
 
-    const visionSel = container.querySelector("#sel-radar-vision-mode") as HTMLSelectElement | null;
-    visionSel?.addEventListener("change", () => {
-      radarSettingsStore.updateSettings({ visionMode: visionSel.value as RadarVisionMode });
+    const sightVisionSel = container.querySelector("#sel-sight-vision-mode") as HTMLSelectElement | null;
+    sightVisionSel?.addEventListener("change", () => {
+      sightSettingsStore.updateSettings({ visionMode: sightVisionSel.value as SightVisionMode });
+    });
+
+    container.querySelectorAll<HTMLInputElement>("[data-sight-bool]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const key = cb.dataset.sightBool as keyof SightSettings;
+        sightSettingsStore.updateSettings({ [key]: cb.checked } as Partial<SightSettings>);
+      });
+    });
+
+    container.querySelectorAll<HTMLInputElement>("[data-sight-num]").forEach((slider) => {
+      slider.addEventListener("input", () => {
+        const key = slider.dataset.sightNum as keyof SightSettings;
+        const suffix = slider.dataset.sightSuffix || "";
+        const val = Number(slider.value);
+        const valEl = container.querySelector(`[data-sight-val="${key}"]`) as HTMLElement | null;
+        if (valEl) {
+          const zeroLabel =
+            key === "maxRange" ? "Unlimited" : key === "alwaysVisibleRadius" ? "Strict LOS" : null;
+          valEl.textContent = zeroLabel && val === 0 ? zeroLabel : `${Number(val.toFixed(2))}${suffix}`;
+        }
+        sightSettingsStore.updateSettings({ [key]: val } as Partial<SightSettings>);
+      });
     });
 
     container.querySelectorAll<HTMLInputElement>("[data-radar-bool]").forEach((cb) => {
@@ -258,7 +323,7 @@ export class RadarPanelSection {
         const val = Number(slider.value);
         const valEl = container.querySelector(`[data-radar-val="${key}"]`) as HTMLElement | null;
         if (valEl) {
-          valEl.textContent = key === "maxRange" && val === 0 ? "Unlimited" : `${Number(val.toFixed(2))}${suffix}`;
+          valEl.textContent = `${Number(val.toFixed(2))}${suffix}`;
         }
         radarSettingsStore.updateSettings({ [key]: val } as Partial<RadarSettings>);
       });
@@ -266,6 +331,7 @@ export class RadarPanelSection {
 
     const resetBtn = container.querySelector("#btn-radar-reset-defaults") as HTMLButtonElement | null;
     resetBtn?.addEventListener("click", () => {
+      sightSettingsStore.resetSettings();
       radarSettingsStore.resetSettings();
     });
   }
@@ -275,19 +341,23 @@ export class RadarPanelSection {
     RadarPanelSection.boundPanels.add(panel);
 
     const panelEl = (panel as any).container as HTMLElement;
-    radarSettingsStore.subscribe(() => {
+    const handleStoreUpdate = () => {
       const badge = panelEl.querySelector("#badge-radar-mode") as HTMLElement | null;
       if (badge) {
         badge.textContent = modeLabel(radarSettingsStore.getModeForPlayer("primary"));
       }
       const body = panelEl.querySelector("#collapse-body-radar-settings") as HTMLElement | null;
-      // Avoid tearing down a slider mid-drag: only re-render when the active element is not a radar slider
+      // Avoid tearing down a slider mid-drag: only re-render when the active element is not a radar/sight slider
       const active = document.activeElement as HTMLInputElement | null;
-      const draggingSlider = Boolean(active && active.dataset?.radarNum && body?.contains(active));
+      const draggingSlider = Boolean(
+        active && (active.dataset?.radarNum || active.dataset?.sightNum) && body?.contains(active)
+      );
       if (!draggingSlider && body && body.style.display !== "none") {
         RadarPanelSection.render(panel);
       }
-    });
+    };
+    radarSettingsStore.subscribe(handleStoreUpdate);
+    sightSettingsStore.subscribe(handleStoreUpdate);
 
     RadarPanelSection.render(panel);
   }

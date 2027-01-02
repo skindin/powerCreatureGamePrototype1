@@ -486,6 +486,7 @@ export class OnlineSessionManager {
       const activePlayers = Array.from(this.gameLoop.playerManager?.players.values() || []);
       for (const ch of charsToReset) {
         (ch as any)._isInOnlineMode = false;
+        (ch as any)._serverVisibilityState = undefined;
         (ch as any).awaitingServerSpawnConfirm = false;
         (ch as any).isAwaitingInitialServerAdd = false;
         const isUnassignedBase =
@@ -500,6 +501,7 @@ export class OnlineSessionManager {
       }
       for (const obj of this.gameLoop.objects) {
         (obj as any)._isInOnlineMode = false;
+        (obj as any)._serverVisibilityState = undefined;
         if (obj.healthModule) {
           obj.healthModule.isServerAuthoritativeOnly = false;
         }
@@ -1861,13 +1863,21 @@ export class OnlineSessionManager {
     if (!this.gameLoop) return;
 
     // 1. Sync characters in playerManager
+    const outOfViewCharSet = new Set<string>(snapshot.outOfViewCharIds || []);
+    const prestreamCharSet = new Set<string>(snapshot.prestreamCharIds || []);
     if (Array.isArray(snapshot.characters)) {
       const activeCharIds = new Set<string>();
+      for (const hid of outOfViewCharSet) {
+        activeCharIds.add(hid);
+        RemotePlayerNetReconciler.markRemoteCharacterOutOfView(this.gameLoop, hid);
+      }
       for (const c of snapshot.characters) {
         activeCharIds.add(c.id);
         const isDummy = c.isDummy || c.role === "dummy" || c.id === "dummy-1" || c.controllerType === "none";
         const isLocal = c.id === this.client.clientId || (this.client.clientId !== null && c.id.startsWith(`${this.client.clientId}:`));
+        const nextVis: "visible" | "prestream" = prestreamCharSet.has(c.id) ? "prestream" : "visible";
         if (isDummy) {
+          RemotePlayerNetReconciler.applyRemoteVisibilitySnapIfReentered(this.gameLoop, c, nextVis);
           RemotePlayerNetReconciler.syncDummyCharacter(this.gameLoop, c);
         } else if (!isLocal) {
           // Never let a delayed alive snapshot resurrect a player that is choosing its next creature
@@ -1877,7 +1887,15 @@ export class OnlineSessionManager {
           if (isStaleAlive) {
             RemotePlayerNetReconciler.removeHiddenRemoteCharacter(this.gameLoop, c.id);
           } else {
+            const existingRem = this.gameLoop.playerManager.remotePlayers.get(c.id);
+            const wasOutOfView = (existingRem as any)?._serverVisibilityState === "outOfView";
             RemotePlayerNetReconciler.syncRemoteCharacterState(this.gameLoop, c, snapshot.sentAt);
+            if (wasOutOfView) {
+              RemotePlayerNetReconciler.applyRemoteVisibilitySnapIfReentered(this.gameLoop, c, nextVis);
+            } else {
+              const syncedRem = this.gameLoop.playerManager.remotePlayers.get(c.id);
+              if (syncedRem) (syncedRem as any)._serverVisibilityState = nextVis;
+            }
           }
         } else {
           LocalPlayerNetReconciler.reconcileLocalCharacterStats(this.gameLoop, this.client, c);
@@ -1887,8 +1905,10 @@ export class OnlineSessionManager {
       // Remove disconnected remote players
       RemotePlayerNetReconciler.pruneDisconnectedRemotePlayers(this.gameLoop, activeCharIds);
 
-      // Update Roster chips UI
-      this.updateRosterUI(snapshot.characters);
+      // Update Roster chips UI using full position-free server roster when available
+      this.updateRosterUI(
+        snapshot.roster && snapshot.roster.length > 0 ? snapshot.roster : snapshot.characters
+      );
     }
 
     if (snapshot.leaderboard !== undefined) {
@@ -1910,7 +1930,11 @@ export class OnlineSessionManager {
         this.client.clientId || undefined,
         snapshot.seq,
         this.client.pingMs || 0,
-        ackedClientTicks
+        ackedClientTicks,
+        {
+          outOfViewObjectIds: snapshot.outOfViewObjectIds,
+          prestreamObjectIds: snapshot.prestreamObjectIds,
+        }
       );
     }
 

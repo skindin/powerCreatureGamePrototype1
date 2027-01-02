@@ -35,6 +35,7 @@ import { quarryPreset, createQuarryStones } from "../engine/maps/QuarryMap.js";
 import { Character } from "../character/Character.js";
 import type { ControlSchema, GamepadStickLerpSettings } from "../input/schema/ControlSchemaTypes.js";
 import type { RadarSettings } from "../ui/RadarSettings.js";
+import type { SightSettings } from "../engine/sight/SightSettings.js";
 
 export interface SerializedGameObjectConfig {
   id: string;
@@ -536,6 +537,7 @@ export interface SerializedMusicMixerConfig {
 }
 
 export type SerializedRadarSettingsConfig = Partial<RadarSettings>;
+export type SerializedSightSettingsConfig = Partial<SightSettings>;
 
 export interface WorldConfig {
   version: number;
@@ -555,6 +557,7 @@ export interface WorldConfig {
   viewSettings?: SerializedViewSettingsConfig;
   gamepadStickLerp?: GamepadStickLerpSettings;
   musicMixer?: SerializedMusicMixerConfig;
+  sightSettings?: SerializedSightSettingsConfig;
   radarSettings?: SerializedRadarSettingsConfig;
   player?: SerializedCharacterConfig;
   objects: SerializedGameObjectConfig[];
@@ -564,12 +567,13 @@ export interface WorldConfig {
 
 export interface WorldConfigDelta {
   clientVersion: number;
-  sections: ("arena" | "globalPhysics" | "viewSettings" | "gamepadStickLerp" | "musicMixer" | "radarSettings" | "player" | "objects" | "prefabs" | "spawners")[];
+  sections: ("arena" | "globalPhysics" | "viewSettings" | "gamepadStickLerp" | "musicMixer" | "sightSettings" | "radarSettings" | "player" | "objects" | "prefabs" | "spawners")[];
   arena?: Partial<WorldConfig["arena"]>;
   globalPhysics?: Partial<WorldConfig["globalPhysics"]>;
   viewSettings?: Partial<SerializedViewSettingsConfig>;
   gamepadStickLerp?: GamepadStickLerpSettings;
   musicMixer?: SerializedMusicMixerConfig;
+  sightSettings?: SerializedSightSettingsConfig;
   radarSettings?: SerializedRadarSettingsConfig;
   player?: SerializedCharacterConfig;
   objectsDelta?: {
@@ -2387,6 +2391,7 @@ export function mergeWorldConfigDelta(base: WorldConfig, delta: WorldConfigDelta
     viewSettings: base.viewSettings ? { ...base.viewSettings } : undefined,
     gamepadStickLerp: base.gamepadStickLerp ? JSON.parse(JSON.stringify(base.gamepadStickLerp)) : undefined,
     musicMixer: base.musicMixer ? JSON.parse(JSON.stringify(base.musicMixer)) : undefined,
+    sightSettings: base.sightSettings ? { ...base.sightSettings } : undefined,
     radarSettings: base.radarSettings ? { ...base.radarSettings } : undefined,
     player: base.player ? { ...base.player } : undefined,
     objects: [...base.objects],
@@ -2416,6 +2421,11 @@ export function mergeWorldConfigDelta(base: WorldConfig, delta: WorldConfigDelta
       updated.gamepadStickLerp = {
         ...(updated.gamepadStickLerp || {}),
         ...delta.gamepadStickLerp,
+      };
+    } else if (section === "sightSettings" && delta.sightSettings) {
+      updated.sightSettings = {
+        ...(updated.sightSettings || {}),
+        ...delta.sightSettings,
       };
     } else if (section === "radarSettings" && delta.radarSettings) {
       updated.radarSettings = {

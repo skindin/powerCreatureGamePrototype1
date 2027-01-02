@@ -4,8 +4,10 @@ import type { Bullet } from "../bullet/BulletManager.js";
 import type { GameObject } from "../GameObject.js";
 import type { CanvasViewport } from "../../ui/InputManager.js";
 import { radarSettingsStore, type RadarSettings } from "../../ui/RadarSettings.js";
+import { sightSettingsStore } from "../sight/SightSettings.js";
 import {
   RadarTracker,
+  type RadarVisibilityContext,
   type RemoteCharacterOverrides,
   type TrackedRadarEntry,
 } from "../radar/RadarTracker.js";
@@ -63,7 +65,8 @@ export class RadarPass {
     bullets: Bullet[],
     hoverAltitudeScale: number,
     isSplitScreen: boolean,
-    remoteOverrides?: RemoteCharacterOverrides
+    remoteOverrides?: RemoteCharacterOverrides,
+    visibilityContext?: RadarVisibilityContext
   ): void {
     const playerKey = isSplitScreen ? viewer.playerId || viewer.id : "primary";
     const mode = radarSettingsStore.getModeForPlayer(playerKey);
@@ -89,7 +92,8 @@ export class RadarPass {
       arena,
       settings,
       nowMs,
-      remoteOverrides
+      remoteOverrides,
+      visibilityContext
     );
 
     ctx.save();
@@ -595,10 +599,11 @@ export class RadarPass {
     // 3. Range circle when range-limited
     const vx = toMapX(viewerX);
     const vy = toMapY(viewerY);
-    if (settings.visionMode !== "seeEverything" && settings.maxRange > 0) {
+    const sightSettings = sightSettingsStore.getSettings();
+    if (sightSettings.visionMode !== "seeEverything" && sightSettings.maxRange > 0) {
       ctx.save();
       ctx.beginPath();
-      ctx.arc(vx, vy, settings.maxRange * mapPxPerUnit, 0, Math.PI * 2);
+      ctx.arc(vx, vy, sightSettings.maxRange * mapPxPerUnit, 0, Math.PI * 2);
       ctx.setLineDash([5, 5]);
       ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
       ctx.lineWidth = 1.25;

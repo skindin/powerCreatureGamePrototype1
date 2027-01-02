@@ -675,6 +675,9 @@ function autoTunnelPlugin(): Plugin {
               ...(delta.musicMixer !== undefined
                 ? { musicMixer: delta.musicMixer }
                 : (currentConfig.musicMixer !== undefined ? { musicMixer: currentConfig.musicMixer } : {})),
+              ...(delta.sightSettings !== undefined
+                ? { sightSettings: delta.sightSettings }
+                : (currentConfig.sightSettings !== undefined ? { sightSettings: currentConfig.sightSettings } : {})),
               ...(delta.radarSettings !== undefined
                 ? { radarSettings: delta.radarSettings }
                 : (currentConfig.radarSettings !== undefined ? { radarSettings: currentConfig.radarSettings } : {})),

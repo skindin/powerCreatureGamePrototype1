@@ -24,6 +24,7 @@ import { OfflineModeController } from "./ui/OfflineModeController.js";
 import { EnergyHud } from "./ui/EnergyHud.js";
 import { TouchControlsOverlay } from "./ui/touch/TouchControlsOverlay.js";
 import { radarSettingsStore, type RadarDisplayMode } from "./ui/RadarSettings.js";
+import { sightSettingsStore } from "./engine/sight/SightSettings.js";
 import QRCode from "qrcode";
 import { quarryPreset, QUARRY_DUMMY_SPAWN, createQuarryStones } from "./engine/maps/QuarryMap.js";
 import {
@@ -120,6 +121,9 @@ async function bootstrap(): Promise<void> {
   }
   loadGlobalGamepadStickLerpFromWorldConfig(worldConfig);
   void musicMixer.loadFromWorldConfig(worldConfig.musicMixer);
+  sightSettingsStore.loadFromWorldConfig(worldConfig.sightSettings, {
+    legacyRadarFallback: worldConfig.radarSettings,
+  });
   radarSettingsStore.loadFromWorldConfig(worldConfig.radarSettings);
 
   // 1. Initialize Arena from cached local map (defaults to Quarry / worldConfig)

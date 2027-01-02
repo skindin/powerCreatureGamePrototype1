@@ -18,6 +18,7 @@ import { quarryPreset, QUARRY_DUMMY_SPAWN, createQuarryStones } from "../../engi
 import type { GameMapDefinition } from "../../engine/maps/MapRegistry.js";
 import { HealthModule } from "../../character/HealthModule.js";
 import { WorldConfig, deserializeGameObject, applyCharacterConfig } from "../../config/WorldConfig.js";
+import { sanitizeSightSettings } from "../../engine/sight/SightSettings.js";
 
 export class ServerWorldInitializer {
   /**
@@ -307,6 +308,17 @@ export class ServerWorldInitializer {
         sim.collisionMode = config.globalPhysics.collisionMode;
       }
     }
+
+    const legacySight =
+      !config.sightSettings && config.radarSettings
+        ? {
+          visionMode: (config.radarSettings as any).visionMode,
+          maxRange: (config.radarSettings as any).maxRange,
+          losColliderSamples: (config.radarSettings as any).losColliderSamples,
+        }
+        : null;
+    sim.sightSettings = sanitizeSightSettings(config.sightSettings ?? legacySight);
+    sim.visibilityManager.invalidateAll();
 
     // Preserve existing players, or spawn defaults deterministically at quarry spawn points
     if (sim.characters.size === 0) {

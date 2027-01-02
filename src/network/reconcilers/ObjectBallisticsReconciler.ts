@@ -47,7 +47,8 @@ export class ObjectBallisticsReconciler {
     localClientId?: string,
     serverSeq?: number,
     pingMs?: number,
-    ackedClientTicks?: Record<string, number>
+    ackedClientTicks?: Record<string, number>,
+    visibilityInfo?: { outOfViewObjectIds?: string[]; prestreamObjectIds?: string[] }
   ): void {
     if (!gameLoop.enableAuthoritativeObjectSync) return;
     if (!serverObjects) return;
@@ -94,6 +95,35 @@ export class ObjectBallisticsReconciler {
     }
     const localHistFrame =
       localAckedTick !== undefined ? gameLoop.historyBuffer.get(localAckedTick) : null;
+
+    const prestreamSet = new Set<string>(visibilityInfo?.prestreamObjectIds || []);
+    if (visibilityInfo?.outOfViewObjectIds && visibilityInfo.outOfViewObjectIds.length > 0) {
+      for (const oid of visibilityInfo.outOfViewObjectIds) {
+        const hiddenObj = gameLoop.objects.find((o) => o.id === oid);
+        if (!hiddenObj) continue;
+        const heldByLocal = localPlayerChars.some(
+          (lc) =>
+            lc.heldObject === hiddenObj ||
+            lc.grappledTarget === hiddenObj ||
+            lc.telekineticTarget === hiddenObj ||
+            hiddenObj.heldBy === lc ||
+            (hiddenObj as any).grappledBy === lc ||
+            (hiddenObj as any).telekinesedBy === lc
+        );
+        if (heldByLocal) continue;
+        (hiddenObj as any)._serverVisibilityState = "outOfView";
+        hiddenObj.velocity.x = 0;
+        hiddenObj.velocity.y = 0;
+        hiddenObj.verticalVelocity = 0;
+        hiddenObj.isInFlight = false;
+        hiddenObj.isSleeping = true;
+        if (hiddenObj.rollModule) {
+          hiddenObj.rollModule.angularVelocity.x = 0;
+          hiddenObj.rollModule.angularVelocity.y = 0;
+          hiddenObj.rollModule.angularVelocity.z = 0;
+        }
+      }
+    }
 
     let maxDrift = 0;
 
@@ -309,6 +339,30 @@ export class ObjectBallisticsReconciler {
 
       // 2. If dragged by user mouse in editor, user drag governs
       if (gameLoop.inputManager?.draggedEntity === localObj) continue;
+
+      // 2b. Track server visibility transitions; hard-snap when re-entering view from outOfView
+      const prevVisState = (localObj as any)._serverVisibilityState as string | undefined;
+      const nextVisState = prestreamSet.has(sObj.id) ? "prestream" : "visible";
+      (localObj as any)._serverVisibilityState = nextVisState;
+      if (prevVisState === "outOfView" && !isControlledByAnyLocalPlayer) {
+        localObj.position.x = sObj.x;
+        localObj.position.y = sObj.y;
+        localObj.position.z = sObj.z;
+        localObj.velocity.x = sObj.vx;
+        localObj.velocity.y = sObj.vy;
+        localObj.verticalVelocity = sObj.vz ?? 0;
+        localObj.supportingSurfaceHeight = sObj.surfaceZ ?? 0;
+        localObj.isInFlight = Boolean(sObj.isInFlight);
+        localObj.isSleeping = Boolean(sObj.isSleeping);
+        localObj.visualOffset = { x: 0, y: 0 };
+        this.syncRollOrientation(localObj, sObj);
+        if (localObj.rollModule) {
+          if (sObj.angX !== undefined) localObj.rollModule.angularVelocity.x = sObj.angX;
+          if (sObj.angY !== undefined) localObj.rollModule.angularVelocity.y = sObj.angY;
+          if (sObj.angZ !== undefined) localObj.rollModule.angularVelocity.z = sObj.angZ;
+        }
+        continue;
+      }
 
       // 3. Remote Player Holding / Releasing Synchronizer:
       const isHeldByMyClient = Boolean(

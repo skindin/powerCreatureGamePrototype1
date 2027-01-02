@@ -21,6 +21,8 @@ import {
 } from "./AuthoritativeSnapshotManager.js";
 import { ContestedGrabResult } from "./ContestedGrabArbiter.js";
 import { ServerTelemetryBroadcaster } from "./ServerTelemetryBroadcaster.js";
+import { ServerVisibilityManager } from "./ServerVisibilityManager.js";
+import { DEFAULT_SIGHT_SETTINGS, type SightSettings } from "../engine/sight/SightSettings.js";
 import { WorldConfig } from "../config/WorldConfig.js";
 import { ServerWorldInitializer } from "./sync/ServerWorldInitializer.js";
 import { ServerEventQueueManager } from "./sync/ServerEventQueueManager.js";
@@ -56,6 +58,8 @@ export class ServerGameSimulation {
   public currentTick: number = 0;
   public fixedDt: number = 1 / 60;
   public collisionMode: "dynamic" | "discrete" | "continuous" | "naive" = "dynamic";
+  public sightSettings: SightSettings = { ...DEFAULT_SIGHT_SETTINGS };
+  public visibilityManager: ServerVisibilityManager = new ServerVisibilityManager();
 
   // Background scene spawner manager (authoritative item dispensing on server)
   public sceneSpawnerManager: SceneSpawnerManager;
@@ -469,8 +473,8 @@ export class ServerGameSimulation {
     const top = ranked.slice(0, topCount);
     const extraSelf = forClientId
       ? ranked
-          .slice(topCount)
-          .filter((e) => e.id === forClientId || e.id.startsWith(`${forClientId}:`))
+        .slice(topCount)
+        .filter((e) => e.id === forClientId || e.id.startsWith(`${forClientId}:`))
       : [];
     return [...top, ...extraSelf];
   }
@@ -1448,6 +1452,16 @@ export class ServerGameSimulation {
   }
 
   public getGhostSnapshot(rttMs: number = 0, forPlayerId?: string): GhostSnapshot {
+    const visibilityFilter = forPlayerId
+      ? this.visibilityManager.evaluateForRecipient(
+        forPlayerId,
+        this.currentTick,
+        this.allCharacters,
+        this.objects,
+        this.arena,
+        this.sightSettings
+      )
+      : undefined;
     return ServerTelemetryBroadcaster.createGhostSnapshot(
       this.currentTick,
       this.allCharacters,
@@ -1464,7 +1478,8 @@ export class ServerGameSimulation {
       this.prefabManager,
       this.getActiveBulletShotEvents(),
       this.getActiveGrappleEvents(forPlayerId),
-      this.getLeaderboard(10, forPlayerId)
+      this.getLeaderboard(10, forPlayerId),
+      visibilityFilter
     );
   }
 }

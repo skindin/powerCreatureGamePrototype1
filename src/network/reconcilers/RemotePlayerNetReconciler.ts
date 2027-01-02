@@ -215,6 +215,61 @@ export class RemotePlayerNetReconciler {
     }
   }
 
+  public static markRemoteCharacterOutOfView(gameLoop: GameLoop, charId: string): void {
+    const ch =
+      gameLoop.playerManager.remotePlayers.get(charId) ??
+      gameLoop.allCharacters.find(
+        (ac) => ac.id === charId || ac.playerId === charId || ac.serverCharId === charId
+      );
+    if (!ch) return;
+    const isLocal = Array.from(gameLoop.players.values()).some((p) => p.character === ch);
+    if (isLocal) return;
+    (ch as any)._serverVisibilityState = "outOfView";
+    ch.velocity.x = 0;
+    ch.velocity.y = 0;
+    ch.verticalVelocity = 0;
+    ch.isLaserAiming = false;
+    ch.isLaserFiring = false;
+    if (ch.laserModule) {
+      ch.laserModule.isFiring = false;
+      ch.laserModule.isAiming = false;
+    }
+    if (ch.flightModule) {
+      ch.flightModule.isActivelyFlying = false;
+    }
+    gameLoop.interpolator.clearEntity(charId);
+    if (ch.playerId) gameLoop.interpolator.clearEntity(ch.playerId);
+    if (ch.serverCharId) gameLoop.interpolator.clearEntity(ch.serverCharId);
+  }
+
+  public static applyRemoteVisibilitySnapIfReentered(
+    gameLoop: GameLoop,
+    c: GhostEntityState,
+    state: "visible" | "prestream"
+  ): void {
+    const ch =
+      gameLoop.playerManager.remotePlayers.get(c.id) ??
+      gameLoop.allCharacters.find(
+        (ac) => ac.id === c.id || ac.playerId === c.id || ac.serverCharId === c.id
+      );
+    if (!ch) return;
+    const prev = (ch as any)._serverVisibilityState as string | undefined;
+    (ch as any)._serverVisibilityState = state;
+    if (prev === "outOfView") {
+      ch.position.x = c.x;
+      ch.position.y = c.y;
+      ch.position.z = c.z;
+      ch.velocity.x = c.vx;
+      ch.velocity.y = c.vy;
+      ch.verticalVelocity = c.vz ?? 0;
+      if (c.facingAngle !== undefined) ch.facingAngle = c.facingAngle;
+      ch.visualOffset = { x: 0, y: 0 };
+      gameLoop.interpolator.clearEntity(c.id);
+      if (ch.playerId) gameLoop.interpolator.clearEntity(ch.playerId);
+      if (ch.serverCharId) gameLoop.interpolator.clearEntity(ch.serverCharId);
+    }
+  }
+
   /**
    * Fully removes a remote character that is dead / choosing its next creature so it does not exist
    * on this client at all (no rendering, collisions, targeting, grabs, or stale interpolation).
@@ -651,9 +706,11 @@ export class RemotePlayerNetReconciler {
     snapshot: GhostSnapshot,
     ghostChars: GhostEntityState[]
   ): void {
+    const outOfViewSet = new Set<string>(snapshot.outOfViewCharIds || []);
     const samples: any[] = [];
     for (const gc of ghostChars) {
       if (gc.isDying || gc.isAwaitingCharacterSelect) continue;
+      if (outOfViewSet.has(gc.id)) continue;
       samples.push({
         id: gc.id,
         x: gc.x,

@@ -742,21 +742,32 @@ export class UniversalRoomManager {
     if (event.state === "spawned") {
       const sChar = this.simulation.characters.get(event.charId);
       if (!sChar || sChar.isDying || (sChar as any).isAwaitingCharacterSelect) return;
-      // Reuse the exact sanitized per-recipient character serializer (private energy stripped for non-owners)
-      const snap = ServerTelemetryBroadcaster.createGhostSnapshot(
-        this.simulation.currentTick,
-        this.simulation.allCharacters,
-        this.simulation.characters,
-        [],
-        this.simulation.arena,
-        new Map(),
-        [],
-        [],
-        client.lastPingMs || 0,
-        clientId
-      );
-      const charState = snap.characters?.find((c) => c.id === event.charId);
-      if (charState) payloadEvent = { ...event, character: charState };
+      const canSeeSpawn =
+        this.simulation.sightSettings.visionMode === "seeEverything" ||
+        this.simulation.visibilityManager.isCharVisibleToRecipient(
+          clientId,
+          event.charId,
+          this.simulation.allCharacters,
+          this.simulation.arena,
+          this.simulation.sightSettings
+        );
+      if (canSeeSpawn) {
+        // Reuse the exact sanitized per-recipient character serializer (private energy stripped for non-owners)
+        const snap = ServerTelemetryBroadcaster.createGhostSnapshot(
+          this.simulation.currentTick,
+          this.simulation.allCharacters,
+          this.simulation.characters,
+          [],
+          this.simulation.arena,
+          new Map(),
+          [],
+          [],
+          client.lastPingMs || 0,
+          clientId
+        );
+        const charState = snap.characters?.find((c) => c.id === event.charId);
+        if (charState) payloadEvent = { ...event, character: charState };
+      }
     }
     try {
       client.ws.send(JSON.stringify({ type: "character_presence", event: payloadEvent }));
@@ -2126,6 +2137,7 @@ export class UniversalRoomManager {
   public handleDisconnection(clientId: string): void {
     const client = this.clients.get(clientId);
     if (!client) return;
+    this.simulation.visibilityManager.removeClient(clientId);
 
     const prevHostId = this.getRoomHostClient()?.id ?? null;
     const removedCharIds: string[] = [];

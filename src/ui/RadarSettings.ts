@@ -1,5 +1,4 @@
 export type RadarDisplayMode = "off" | "compass" | "map";
-export type RadarVisionMode = "lineOfSight" | "rangeOnly" | "seeEverything";
 export type RadarDetailPreset = "minimal" | "standard" | "full";
 
 export interface RadarSettings {
@@ -8,10 +7,7 @@ export interface RadarSettings {
   allowMap: boolean;
   defaultMode: RadarDisplayMode;
 
-  // Vision & LOS
-  visionMode: RadarVisionMode;
-  maxRange: number; // 0 = unlimited
-  losColliderSamples: boolean; // true = any part of target collider, false = center-only
+  // Compass Display Filtering
   showOnScreenTargetsOnCompass: boolean;
   hideHeldBySelf: boolean;
 
@@ -59,10 +55,7 @@ export const DEFAULT_RADAR_SETTINGS: RadarSettings = {
   allowMap: true,
   defaultMode: "compass",
 
-  // Vision & LOS
-  visionMode: "lineOfSight",
-  maxRange: 0,
-  losColliderSamples: true,
+  // Compass Display Filtering
   showOnScreenTargetsOnCompass: true,
   hideHeldBySelf: true,
 
@@ -112,10 +105,6 @@ function isValidMode(v: unknown): v is RadarDisplayMode {
   return v === "off" || v === "compass" || v === "map";
 }
 
-function isValidVisionMode(v: unknown): v is RadarVisionMode {
-  return v === "lineOfSight" || v === "rangeOnly" || v === "seeEverything";
-}
-
 function clampNum(v: unknown, fallback: number, min: number, max: number): number {
   const n = typeof v === "number" ? v : Number(v);
   if (!Number.isFinite(n)) return fallback;
@@ -139,9 +128,6 @@ function sanitizeSettings(raw: Partial<RadarSettings> | null | undefined): Radar
     allowMap,
     defaultMode,
 
-    visionMode: isValidVisionMode(raw.visionMode) ? raw.visionMode : d.visionMode,
-    maxRange: clampNum(raw.maxRange, d.maxRange, 0, 80),
-    losColliderSamples: bool(raw.losColliderSamples, d.losColliderSamples),
     showOnScreenTargetsOnCompass: bool(raw.showOnScreenTargetsOnCompass, d.showOnScreenTargetsOnCompass),
     hideHeldBySelf: bool(raw.hideHeldBySelf, d.hideHeldBySelf),
 

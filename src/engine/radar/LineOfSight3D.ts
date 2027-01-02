@@ -34,11 +34,13 @@ export class LineOfSight3D {
     const endC = Math.floor(x1 / ts);
     const endR = Math.floor(y1 / ts);
 
+    const tileGrid = arena.tileGrid;
     const getWallHeightAtCell = (cc: number, rr: number): number => {
       if (cc < 0 || cc >= cols || rr < 0 || rr >= rows) return 0;
+      const row = tileGrid[rr];
+      if (!row || row[cc] === 0) return 0;
       const w = arena.getWallAt((cc + 0.5) * ts, (rr + 0.5) * ts);
-      if (w) return w.wallHeight;
-      return arena.hasWall(cc, rr) ? arena.wallHeight : 0;
+      return w ? w.wallHeight : arena.wallHeight;
     };
 
     // Fast path when both endpoints sit in the same grid cell

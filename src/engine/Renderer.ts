@@ -9,6 +9,10 @@ import { WallRoofPass } from "./rendering/WallRoofPass.js";
 import { EntityPass } from "./rendering/EntityPass.js";
 import { HudOverlayPass } from "./rendering/HudOverlayPass.js";
 import { RadarPass } from "./rendering/RadarPass.js";
+import type { RadarVisibilityContext } from "./radar/RadarTracker.js";
+import { evaluateWorldVisibility, type WorldVisibilityEvaluation } from "./sight/SightEvaluator.js";
+import { sightSettingsStore } from "./sight/SightSettings.js";
+import { radarSettingsStore } from "../ui/RadarSettings.js";
 import { prefabManager } from "./prefab/PrefabManager.js";
 import { BulletManager } from "./bullet/BulletManager.js";
 import { RollMovementCapability } from "../character/capabilities/RollMovementCapability.js";
@@ -93,6 +97,7 @@ export class Renderer {
   public cameraSmoothedPositions: Map<string, { x: number; y: number }> = new Map();
   private cameraLookAheadOffsets: Map<string, { x: number; y: number; vx: number; vy: number; lastTimeMs: number }> = new Map();
   public isEditCameraActive: boolean = false;
+  public isOnlineMode: boolean = false;
   public editCameraPos: { x: number; y: number } | null = null;
   private lastComputedCameraCenter: { x: number; y: number } = { x: 0, y: 0 };
 
@@ -472,10 +477,67 @@ export class Renderer {
     ctx.save();
     ctx.translate(vp.offsetX, vp.offsetY);
 
+    let localSightEval: WorldVisibilityEvaluation | null = null;
+    let sceneChars = characters;
+    let sceneObjs = objects;
+    if (!isEditMode && hero) {
+      if (this.isOnlineMode) {
+        sceneChars = characters.filter((c) => {
+          if (c === hero) return true;
+          const sv = (c as any)._serverVisibilityState;
+          return sv !== "outOfView" && sv !== "prestream";
+        });
+        sceneObjs = objects.filter((o) => {
+          const sv = (o as any)._serverVisibilityState;
+          return sv !== "outOfView" && sv !== "prestream";
+        });
+      } else {
+        const sightSettings = sightSettingsStore.getSettings();
+        const radarMode = radarSettingsStore.getModeForPlayer("primary");
+        const camHalfDiag = Math.hypot(vp.width / Math.max(1, vp.scale), vp.height / Math.max(1, vp.scale)) * 0.5;
+        const needLocalSight =
+          radarMode !== "off" ||
+          (sightSettings.visionMode !== "seeEverything" &&
+            sightSettings.alwaysVisibleRadius < camHalfDiag + 2.5);
+        if (needLocalSight && sightSettings.visionMode !== "seeEverything") {
+          const viewerRadius = hero.hasCollider ? hero.colliderRadius : (hero.colliderModule?.radius ?? 0.35);
+          const heroId = hero.playerId || hero.id || "player";
+          localSightEval = evaluateWorldVisibility(
+            [
+              {
+                id: heroId,
+                x: hero.position.x,
+                y: hero.position.y,
+                z: hero.position.z,
+                vx: hero.velocity?.x ?? 0,
+                vy: hero.velocity?.y ?? 0,
+                vz: hero.hasVerticalVelocity ? hero.verticalVelocity : 0,
+                radius: viewerRadius,
+              },
+            ],
+            new Set([heroId, hero.id]),
+            characters,
+            objects,
+            arena,
+            sightSettings,
+            { enablePredictiveLookahead: false, remoteOverrides }
+          );
+          if (localSightEval.active) {
+            sceneChars = characters.filter((c) => {
+              if (c === hero) return true;
+              const cid = c.playerId || c.id || "player";
+              return !localSightEval!.outOfViewCharIds.has(cid);
+            });
+            sceneObjs = objects.filter((o) => !localSightEval!.outOfViewObjectIds.has(o.id));
+          }
+        }
+      }
+    }
+
     this.renderArenaScene(
       arena,
-      characters,
-      objects,
+      sceneChars,
+      sceneObjs,
       vp.scale,
       selectedEntity,
       isEditMode,
@@ -507,6 +569,9 @@ export class Renderer {
       this.drawTouchSwitchStageIndicator(hero, vp);
     }
     if (!isEditMode && hero && !hero.isDying && !(hero as any).isAwaitingCharacterSelect) {
+      const visCtx: RadarVisibilityContext = this.isOnlineMode
+        ? { mode: "server" }
+        : { mode: "local", evaluation: localSightEval, sightSettings: sightSettingsStore.getSettings() };
       this.radarPass.render(
         ctx,
         arena,
@@ -517,7 +582,8 @@ export class Renderer {
         BulletManager.getInstance().bullets,
         this.getHoverScale(),
         false,
-        remoteOverrides
+        remoteOverrides,
+        visCtx
       );
     }
 
@@ -620,6 +686,9 @@ export class Renderer {
           this.drawTouchSwitchStageIndicator(pv.character, vp);
         }
         if (!isEditMode && !pv.character.isDying && !(pv.character as any).isAwaitingCharacterSelect) {
+          const visCtx: RadarVisibilityContext = this.isOnlineMode
+            ? { mode: "server" }
+            : { mode: "local", sightSettings: sightSettingsStore.getSettings() };
           this.radarPass.render(
             ctx,
             arena,
@@ -630,7 +699,8 @@ export class Renderer {
             BulletManager.getInstance().bullets,
             this.getHoverScale(),
             true,
-            remoteOverrides
+            remoteOverrides,
+            visCtx
           );
         }
       }
@@ -735,6 +805,9 @@ export class Renderer {
             this.drawTouchSwitchStageIndicator(pv.character, vp);
           }
           if (!isEditMode && !pv.character.isDying && !(pv.character as any).isAwaitingCharacterSelect) {
+            const visCtx: RadarVisibilityContext = this.isOnlineMode
+              ? { mode: "server" }
+              : { mode: "local", sightSettings: sightSettingsStore.getSettings() };
             this.radarPass.render(
               ctx,
               arena,
@@ -745,7 +818,8 @@ export class Renderer {
               BulletManager.getInstance().bullets,
               this.getHoverScale(),
               true,
-              remoteOverrides
+              remoteOverrides,
+              visCtx
             );
           }
 

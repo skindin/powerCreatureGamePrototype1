@@ -42,6 +42,11 @@ function stripUndefined(obj: Record<string, any>): Record<string, any> {
 export class SnapshotDeltaEncoder {
   private prevObjects = new Map<string, Record<string, any>>();
   private prevCharacters = new Map<string, Record<string, any>>();
+  private prevOutOfViewCharSig = "";
+  private prevPrestreamCharSig = "";
+  private prevOutOfViewObjectSig = "";
+  private prevPrestreamObjectSig = "";
+  private prevRosterSig = "";
   private deltaSeq = 0;
   private framesSinceKeyframe = 0;
   private readonly keyframeInterval: number;
@@ -53,6 +58,11 @@ export class SnapshotDeltaEncoder {
   public reset(): void {
     this.prevObjects.clear();
     this.prevCharacters.clear();
+    this.prevOutOfViewCharSig = "";
+    this.prevPrestreamCharSig = "";
+    this.prevOutOfViewObjectSig = "";
+    this.prevPrestreamObjectSig = "";
+    this.prevRosterSig = "";
     this.deltaSeq = 0;
     this.framesSinceKeyframe = 0;
   }
@@ -98,6 +108,29 @@ export class SnapshotDeltaEncoder {
     if (snapshot.clockSync !== undefined) {
       wire.clockSync = snapshot.clockSync;
     }
+
+    const encodeCachedList = (
+      field: "outOfViewCharIds" | "prestreamCharIds" | "outOfViewObjectIds" | "prestreamObjectIds" | "roster",
+      prevSig: string
+    ): string => {
+      const val = snapshot[field];
+      const nextList = Array.isArray(val) ? val : [];
+      const sig = JSON.stringify(nextList);
+      if (isFull) {
+        if (nextList.length > 0) wire[field] = nextList;
+        return sig;
+      }
+      if (sig !== prevSig) {
+        wire[field] = nextList;
+      }
+      return sig;
+    };
+
+    this.prevOutOfViewCharSig = encodeCachedList("outOfViewCharIds", this.prevOutOfViewCharSig);
+    this.prevPrestreamCharSig = encodeCachedList("prestreamCharIds", this.prevPrestreamCharSig);
+    this.prevOutOfViewObjectSig = encodeCachedList("outOfViewObjectIds", this.prevOutOfViewObjectSig);
+    this.prevPrestreamObjectSig = encodeCachedList("prestreamObjectIds", this.prevPrestreamObjectSig);
+    this.prevRosterSig = encodeCachedList("roster", this.prevRosterSig);
 
     const objectsList = Array.isArray(snapshot.objects) ? snapshot.objects : [];
     const charactersList = Array.isArray(snapshot.characters) ? snapshot.characters : [];
@@ -203,12 +236,22 @@ export class SnapshotDeltaEncoder {
 export class SnapshotDeltaDecoder {
   private objectsById = new Map<string, Record<string, any>>();
   private charactersById = new Map<string, Record<string, any>>();
+  private outOfViewCharIds: string[] = [];
+  private prestreamCharIds: string[] = [];
+  private outOfViewObjectIds: string[] = [];
+  private prestreamObjectIds: string[] = [];
+  private roster: Record<string, any>[] = [];
   private lastDeltaSeq = 0;
   private initialized = false;
 
   public reset(): void {
     this.objectsById.clear();
     this.charactersById.clear();
+    this.outOfViewCharIds = [];
+    this.prestreamCharIds = [];
+    this.outOfViewObjectIds = [];
+    this.prestreamObjectIds = [];
+    this.roster = [];
     this.lastDeltaSeq = 0;
     this.initialized = false;
   }
@@ -226,6 +269,11 @@ export class SnapshotDeltaDecoder {
     if (snapshot.deltaMode === "full") {
       this.objectsById.clear();
       this.charactersById.clear();
+      this.outOfViewCharIds = Array.isArray(snapshot.outOfViewCharIds) ? [...snapshot.outOfViewCharIds] : [];
+      this.prestreamCharIds = Array.isArray(snapshot.prestreamCharIds) ? [...snapshot.prestreamCharIds] : [];
+      this.outOfViewObjectIds = Array.isArray(snapshot.outOfViewObjectIds) ? [...snapshot.outOfViewObjectIds] : [];
+      this.prestreamObjectIds = Array.isArray(snapshot.prestreamObjectIds) ? [...snapshot.prestreamObjectIds] : [];
+      this.roster = Array.isArray(snapshot.roster) ? snapshot.roster.map((r: any) => ({ ...r })) : [];
 
       if (Array.isArray(snapshot.objects)) {
         for (const ent of snapshot.objects) {
@@ -267,6 +315,22 @@ export class SnapshotDeltaDecoder {
         this.applyPatches(snapshot.characters, this.charactersById);
       }
 
+      if (Array.isArray(snapshot.outOfViewCharIds)) {
+        this.outOfViewCharIds = [...snapshot.outOfViewCharIds];
+      }
+      if (Array.isArray(snapshot.prestreamCharIds)) {
+        this.prestreamCharIds = [...snapshot.prestreamCharIds];
+      }
+      if (Array.isArray(snapshot.outOfViewObjectIds)) {
+        this.outOfViewObjectIds = [...snapshot.outOfViewObjectIds];
+      }
+      if (Array.isArray(snapshot.prestreamObjectIds)) {
+        this.prestreamObjectIds = [...snapshot.prestreamObjectIds];
+      }
+      if (Array.isArray(snapshot.roster)) {
+        this.roster = snapshot.roster.map((r: any) => ({ ...r }));
+      }
+
       this.lastDeltaSeq = snapshot.deltaSeq;
     } else {
       return false;
@@ -275,6 +339,13 @@ export class SnapshotDeltaDecoder {
     snapshot.objects = Array.from(this.objectsById.values(), (o) => ({ ...o }));
     snapshot.characters = Array.from(this.charactersById.values(), (c) => ({ ...c }));
     snapshot.character = snapshot.characters[0];
+    snapshot.outOfViewCharIds = [...this.outOfViewCharIds];
+    snapshot.prestreamCharIds = [...this.prestreamCharIds];
+    snapshot.outOfViewObjectIds = [...this.outOfViewObjectIds];
+    snapshot.prestreamObjectIds = [...this.prestreamObjectIds];
+    if (this.roster.length > 0) {
+      snapshot.roster = this.roster.map((r) => ({ ...r }));
+    }
 
     if (!Array.isArray(snapshot.ackActionIds)) {
       snapshot.ackActionIds = [];

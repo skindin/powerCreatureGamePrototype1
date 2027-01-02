@@ -190,6 +190,16 @@ export interface LeaderboardEntry {
   kills: number;
 }
 
+export interface RosterEntry {
+  id: string;
+  name?: string;
+  color?: string;
+  playerNumber?: number;
+  isDummy?: boolean;
+  role?: string;
+  isDying?: boolean;
+}
+
 import { ClockSyncPacket } from "../server/ServerJitterBuffer.js";
 import {
   AuthoritativeWorldSnapshot,
@@ -213,6 +223,11 @@ export interface GhostSnapshot {
   bulletShotEvents?: BulletShotEvent[];
   grappleStateEvents?: GrappleStateEvent[];
   leaderboard?: LeaderboardEntry[];
+  outOfViewCharIds?: string[];
+  prestreamCharIds?: string[];
+  outOfViewObjectIds?: string[];
+  prestreamObjectIds?: string[];
+  roster?: RosterEntry[];
   clockSync?: ClockSyncPacket;
   worldSnapshot?: AuthoritativeWorldSnapshot;
 }

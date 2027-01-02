@@ -3,7 +3,12 @@ import type { Arena } from "../Arena.js";
 import type { Bullet } from "../bullet/BulletManager.js";
 import type { GameObject, Vector3D } from "../GameObject.js";
 import type { RadarSettings } from "../../ui/RadarSettings.js";
-import { LineOfSight3D } from "./LineOfSight3D.js";
+import { canViewerSeeTarget, type WorldVisibilityEvaluation } from "../sight/SightEvaluator.js";
+import { sightSettingsStore, type SightSettings } from "../sight/SightSettings.js";
+
+export type RadarVisibilityContext =
+  | { mode: "server" }
+  | { mode: "local"; evaluation?: WorldVisibilityEvaluation | null; sightSettings?: SightSettings };
 
 export type RadarEntityCategory = "character" | "food" | "medpack" | "gun" | "item" | "bullet";
 
@@ -106,10 +111,17 @@ export class RadarTracker {
     arena: Arena,
     settings: RadarSettings,
     nowMs: number,
-    remoteOverrides?: RemoteCharacterOverrides
+    remoteOverrides?: RemoteCharacterOverrides,
+    visibilityContext?: RadarVisibilityContext
   ): TrackedRadarEntry[] {
     const viewerKey = viewer.playerId || viewer.id;
     const entries = this.getViewerMap(viewerKey);
+    const isServerAuth = visibilityContext?.mode === "server";
+    const localEval = visibilityContext?.mode === "local" ? visibilityContext.evaluation : null;
+    const sightSettings =
+      visibilityContext?.mode === "local" && visibilityContext.sightSettings
+        ? visibilityContext.sightSettings
+        : sightSettingsStore.getSettings();
 
     const getOverride = (ch: Character) =>
       remoteOverrides?.get(ch.playerId) ??
@@ -121,28 +133,35 @@ export class RadarTracker {
       ? { x: viewerOverride.x, y: viewerOverride.y, z: viewerOverride.z }
       : viewer.position;
     const viewerRadius = getEntityRadius(viewer);
+    const viewerSight = {
+      id: viewerKey,
+      x: viewerPos.x,
+      y: viewerPos.y,
+      z: viewerPos.z,
+      vx: viewer.velocity?.x ?? 0,
+      vy: viewer.velocity?.y ?? 0,
+      vz: viewer.hasVerticalVelocity ? viewer.verticalVelocity : 0,
+      radius: viewerRadius,
+    };
 
     const aliveIds = new Set<string>();
     const visibleThisTick = new Set<string>();
 
-    const checkRangeAndLos = (targetPos: Vector3D, targetRadius: number): boolean => {
-      if (settings.visionMode === "seeEverything") return true;
-      if (settings.maxRange > 0) {
-        const dist = Math.hypot(
-          targetPos.x - viewerPos.x,
-          targetPos.y - viewerPos.y,
-          targetPos.z - viewerPos.z
-        );
-        if (dist > settings.maxRange) return false;
-      }
-      if (settings.visionMode === "rangeOnly") return true;
-      return LineOfSight3D.canSeeObject3D(
-        viewerPos,
-        viewerRadius,
-        targetPos,
-        targetRadius,
+    const checkLocalRangeAndLos = (targetId: string, targetPos: Vector3D, targetRadius: number): boolean => {
+      return canViewerSeeTarget(
+        viewerSight,
+        {
+          id: targetId,
+          x: targetPos.x,
+          y: targetPos.y,
+          z: targetPos.z,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          radius: targetRadius,
+        },
         arena,
-        settings.losColliderSamples
+        sightSettings
       );
     };
 
@@ -203,7 +222,17 @@ export class RadarTracker {
         const ov = getOverride(ch);
         const pos: Vector3D = ov ? { x: ov.x, y: ov.y, z: ov.z } : ch.position;
         const radius = getEntityRadius(ch);
-        if (!checkRangeAndLos(pos, radius)) continue;
+        let isVis = true;
+        if (isServerAuth) {
+          const sv = (ch as any)._serverVisibilityState;
+          isVis = sv !== "outOfView" && sv !== "prestream";
+        } else if (localEval?.active) {
+          const cid = ch.playerId || ch.id;
+          isVis = localEval.visibleCharIds.has(cid) || localEval.visibleCharIds.has(ch.id);
+        } else {
+          isVis = checkLocalRangeAndLos(ch.id, pos, radius);
+        }
+        if (!isVis) continue;
         let hpRatio: number | null = null;
         if (ch.healthModule && ch.healthModule.enabled) {
           const maxHp = Math.max(1, ch.healthModule.getMaxHp(ch.properties));
@@ -238,7 +267,16 @@ export class RadarTracker {
       const id = `obj:${obj.id}`;
       aliveIds.add(id);
       const radius = getEntityRadius(obj);
-      if (!checkRangeAndLos(obj.position, radius)) continue;
+      let isVis = true;
+      if (isServerAuth) {
+        const sv = (obj as any)._serverVisibilityState;
+        isVis = sv !== "outOfView" && sv !== "prestream";
+      } else if (localEval?.active) {
+        isVis = localEval.visibleObjectIds.has(obj.id);
+      } else {
+        isVis = checkLocalRangeAndLos(obj.id, obj.position, radius);
+      }
+      if (!isVis) continue;
       upsertVisible(
         id,
         info.category,
@@ -260,7 +298,14 @@ export class RadarTracker {
         aliveIds.add(id);
         const pos: Vector3D = { x: b.x, y: b.y, z: b.z };
         const radius = 0.1;
-        if (!checkRangeAndLos(pos, radius)) continue;
+        if (isServerAuth) {
+          if (sightSettings.maxRange > 0) {
+            const dist = Math.hypot(pos.x - viewerPos.x, pos.y - viewerPos.y, pos.z - viewerPos.z);
+            if (dist > sightSettings.maxRange) continue;
+          }
+        } else if (!checkLocalRangeAndLos(id, pos, radius)) {
+          continue;
+        }
         upsertVisible(
           id,
           "bullet",

@@ -573,6 +573,7 @@ export class GameLoop {
         if (char.isDummy || char.characterModule?.role === "dummy") continue;
         const isLocalChar = Array.from(this.playerManager.players.values()).some((p) => p.character === char);
         if (isLocalChar && !this.splitClientSimsEnabled) continue;
+        if ((char as any)._serverVisibilityState === "outOfView") continue;
         if (this.shouldSkipRemoteRenderOverride(char, now)) continue;
         const interp =
           this.interpolator.getInterpolatedState(char.playerId, now, rttMs) ??
@@ -593,6 +594,7 @@ export class GameLoop {
       }
 
       const renderGhostData = this.activeMode === "online" ? null : ghostData;
+      this.renderer.isOnlineMode = this.activeMode === "online";
 
       this.renderer.renderSplitScreen(
         this.arena,
@@ -623,6 +625,7 @@ export class GameLoop {
         if (char.isDummy || char.characterModule?.role === "dummy") continue;
         const isLocalChar = Array.from(this.playerManager.players.values()).some((p) => p.character === char);
         if (isLocalChar) continue;
+        if ((char as any)._serverVisibilityState === "outOfView") continue;
         if (this.shouldSkipRemoteRenderOverride(char, now)) continue;
         const interp =
           this.interpolator.getInterpolatedState(char.playerId, now, rttMs) ??
@@ -643,6 +646,7 @@ export class GameLoop {
       }
 
       const renderGhostData = this.activeMode === "online" ? null : ghostData;
+      this.renderer.isOnlineMode = this.activeMode === "online";
 
       this.renderer.render(
         this.arena,
@@ -997,6 +1001,7 @@ export class GameLoop {
         }
       }
       if (input.draggedEntity === obj) continue;
+      if (isOnlineModeActive && (obj as any)._serverVisibilityState === "outOfView") continue;
       obj.updatePosition(dt, this.arena);
       // Process health logic on objects that are not characters
       if (obj.healthModule && obj.healthModule.enabled && !obj.isCharacter) {
@@ -1007,6 +1012,7 @@ export class GameLoop {
     // 3b. Process Damage Aura emitters across all entities
     const allEntities = [...this.allCharacters, ...this.objects];
     for (const ent of allEntities) {
+      if (isOnlineModeActive && (ent as any)._serverVisibilityState === "outOfView") continue;
       if (ent.damageAuraModule && ent.damageAuraModule.enabled) {
         ent.damageAuraModule.update(dt, ent, this.arena);
       }
@@ -1031,11 +1037,17 @@ export class GameLoop {
     BulletManager.getInstance().update(dt, this.arena, this.allCharacters, this.objects);
 
     // 3e. Continuous swept grab interception (catches fast objects passing through reach mid-tick before collision impact)
-    this.playerManager.processContinuousSweptGrabs(this.objects, this.devPanel.isEditMode);
+    const activeObjects = isOnlineModeActive
+      ? this.objects.filter((o) => (o as any)._serverVisibilityState !== "outOfView")
+      : this.objects;
+    this.playerManager.processContinuousSweptGrabs(activeObjects, this.devPanel.isEditMode);
 
     // 4. Resolve collisions across all characters and objects via CollisionResolver
+    const collidableEntities = isOnlineModeActive
+      ? [...this.allCharacters, ...this.objects].filter((e) => (e as any)._serverVisibilityState !== "outOfView")
+      : [...this.allCharacters, ...this.objects];
     CollisionResolver.resolveEntityCollisions(
-      [...this.allCharacters, ...this.objects],
+      collidableEntities,
       this.arena,
       dt,
       input.draggedEntity,
@@ -1086,7 +1098,8 @@ export class GameLoop {
     localClientId?: string,
     serverSeq?: number,
     pingMs?: number,
-    ackedClientTicks?: Record<string, number>
+    ackedClientTicks?: Record<string, number>,
+    visibilityInfo?: { outOfViewObjectIds?: string[]; prestreamObjectIds?: string[] }
   ): void {
     ObjectBallisticsReconciler.syncAuthoritativeObjects(
       this,
@@ -1094,7 +1107,8 @@ export class GameLoop {
       localClientId,
       serverSeq,
       pingMs,
-      ackedClientTicks
+      ackedClientTicks,
+      visibilityInfo
     );
   }
 

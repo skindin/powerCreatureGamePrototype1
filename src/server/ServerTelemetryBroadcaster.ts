@@ -5,6 +5,7 @@ import { GhostSnapshot, GhostEntityState } from "../network/RelayClient.js";
 import { AuthoritativeWorldSnapshot } from "./AuthoritativeSnapshotManager.js";
 import { ClockSyncPacket } from "./ServerJitterBuffer.js";
 import { ServerGameSimulation } from "./ServerGameSimulation.js";
+import type { RecipientVisibilityResult } from "./ServerVisibilityManager.js";
 import { prefabManager as defaultPrefabManager, PrefabManager } from "../engine/prefab/PrefabManager.js";
 
 /**
@@ -35,7 +36,8 @@ export class ServerTelemetryBroadcaster {
     prefabManagerInstance?: PrefabManager,
     bulletShotEvents?: import("../network/RelayClient.js").BulletShotEvent[],
     grappleStateEvents?: import("../network/RelayClient.js").GrappleStateEvent[],
-    leaderboard?: import("../network/RelayClient.js").LeaderboardEntry[]
+    leaderboard?: import("../network/RelayClient.js").LeaderboardEntry[],
+    visibilityFilter?: RecipientVisibilityResult
   ): GhostSnapshot {
     const primaryChar = charactersMap.get("keyboard") || allCharacters[0];
     const targetPId = forPlayerId || (primaryChar ? primaryChar.playerId : "keyboard");
@@ -80,7 +82,11 @@ export class ServerTelemetryBroadcaster {
       return ent.id;
     };
 
-    const ghostObjects: GhostEntityState[] = objects.map((obj) => {
+    const visibleObjects = visibilityFilter?.active
+      ? objects.filter((obj) => !visibilityFilter.outOfViewObjectIds.has(obj.id))
+      : objects;
+
+    const ghostObjects: GhostEntityState[] = visibleObjects.map((obj) => {
       const holder = (obj.heldBy instanceof Character ? obj.heldBy : null) || allCharacters.find((c) => c.heldObject === obj);
       const grappler =
         ((obj as any).grappledBy instanceof Character ? ((obj as any).grappledBy as Character) : null) ||
@@ -238,7 +244,11 @@ export class ServerTelemetryBroadcaster {
       return baseState;
     });
 
-    const ghostCharacters: GhostEntityState[] = allCharacters.map((c) => {
+    const visibleCharacters = visibilityFilter?.active
+      ? allCharacters.filter((c) => !visibilityFilter.outOfViewCharIds.has(c.playerId || c.id || "player"))
+      : allCharacters;
+
+    const ghostCharacters: GhostEntityState[] = visibleCharacters.map((c) => {
       const mainBus = c.getEnergyBus("bus_main") || c.energyBusses.values().next().value;
       // Privacy constraint: Energy, stamina, and wattage are private to each client's owned characters.
       // Other remote clients must not receive private energy/stamina telemetry for other players.
@@ -365,6 +375,11 @@ export class ServerTelemetryBroadcaster {
       bulletShotEvents: bulletShotEvents && bulletShotEvents.length > 0 ? [...bulletShotEvents] : undefined,
       grappleStateEvents: grappleStateEvents && grappleStateEvents.length > 0 ? [...grappleStateEvents] : undefined,
       leaderboard: leaderboard !== undefined ? [...leaderboard] : undefined,
+      outOfViewCharIds: visibilityFilter?.active ? Array.from(visibilityFilter.outOfViewCharIds) : undefined,
+      prestreamCharIds: visibilityFilter?.active ? Array.from(visibilityFilter.prestreamCharIds) : undefined,
+      outOfViewObjectIds: visibilityFilter?.active ? Array.from(visibilityFilter.outOfViewObjectIds) : undefined,
+      prestreamObjectIds: visibilityFilter?.active ? Array.from(visibilityFilter.prestreamObjectIds) : undefined,
+      roster: visibilityFilter ? visibilityFilter.roster : undefined,
       clockSync,
     };
   }
