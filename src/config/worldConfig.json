@@ -1,6 +1,6 @@
 {
-  "version": 358,
-  "lastSaved": "2027-01-02T05:56:00.846Z",
+  "version": 359,
+  "lastSaved": "2027-01-02T05:59:28.606Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -1089,11 +1089,13 @@
     "mapLostSightExpandSpeed": 3.5,
     "mapLostSightAffectsItems": true,
     "compassRadiusPx": 220,
+    "compassIconScale": 1.7,
     "compassOpacity": 0.85,
     "compassEdgeMarginPx": 24,
-    "compassShowRingOutline": false,
+    "compassShowRingOutline": true,
     "mapOpacity": 0.55,
     "mapScale": 0.78,
+    "mapIconScale": 1,
     "mapShowWalls": true,
     "mapShowWallHeights": true
   },
