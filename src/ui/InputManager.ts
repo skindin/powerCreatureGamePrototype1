@@ -196,11 +196,13 @@ export class InputManager {
   public isGameRunning?: () => boolean;
   public onGamepadMenuPressed?: (slotIndex: number) => void;
   public onGamepadControlMapPressed?: (slotIndex: number) => void;
+  public onGamepadDpadUpPressed?: (slotIndex: number) => void;
   public isControllerMenuBlockingInput?: (slotIndex?: number) => boolean;
   public isKeyboardMenuBlockingInput?: () => boolean;
   public isGamepadCancelSuppressed?: (slotIndex: number) => boolean;
   private prevMenuButtons: Map<number, boolean> = new Map();
   private prevSelectButtons: Map<number, boolean> = new Map();
+  private prevDpadUpButtons: Map<number, boolean> = new Map();
   private pendingSuppressedButtonsBySlot: Map<number, Set<number>> = new Map();
   private suppressedKeysUntilRelease: Set<string> = new Set();
 
@@ -849,7 +851,7 @@ export class InputManager {
           } else {
             try {
               keyboard.unlock();
-            } catch {}
+            } catch { }
           }
         });
       }
@@ -1035,7 +1037,7 @@ export class InputManager {
         this.hasGameViewFocus = false;
         this.isEditPanning = false;
         this.isRightMouseDown = false;
-      this.isMiddleMouseDown = false;
+        this.isMiddleMouseDown = false;
         this.isAwaitingUnlock = false;
         this.unhideCursor();
         this.lockedAimPos = null;
@@ -1904,6 +1906,7 @@ export class InputManager {
       if (!gp || !gp.connected) {
         this.prevMenuButtons.delete(i);
         this.prevSelectButtons.delete(i);
+        this.prevDpadUpButtons.delete(i);
         continue;
       }
       const b9 = gp.buttons[9];
@@ -1920,6 +1923,13 @@ export class InputManager {
       const prevSelect = this.prevSelectButtons.get(i) === true;
       this.prevSelectButtons.set(i, selectDown);
 
+      const b12 = gp.buttons[12];
+      const dpadUpDown = b12
+        ? (typeof b12 === "object" ? b12.pressed || b12.value > 0.35 : (b12 as unknown as number) > 0.35)
+        : false;
+      const prevDpadUp = this.prevDpadUpButtons.get(i) === true;
+      this.prevDpadUpButtons.set(i, dpadUpDown);
+
       if (!focused) continue;
       const blocking = Boolean(this.isControllerMenuBlockingInput?.(i));
       if (menuDown && !prevMenu && !blocking) {
@@ -1929,6 +1939,10 @@ export class InputManager {
       if (selectDown && !prevSelect && !blocking) {
         this.activeInputDevice = "gamepad";
         this.onGamepadControlMapPressed?.(i);
+      }
+      if (dpadUpDown && !prevDpadUp && !blocking) {
+        this.activeInputDevice = "gamepad";
+        this.onGamepadDpadUpPressed?.(i);
       }
     }
   }
@@ -1956,6 +1970,7 @@ export class InputManager {
       if (!gp || !gp.connected) {
         this.prevMenuButtons.delete(i);
         this.prevSelectButtons.delete(i);
+        this.prevDpadUpButtons.delete(i);
         const existingSlot = this.gamepadSlots.get(i);
         if (existingSlot && existingSlot.connected) {
           existingSlot.connected = false;
@@ -2056,6 +2071,11 @@ export class InputManager {
       const prevSelectButtonDown = this.prevSelectButtons.get(i) === true;
       this.prevSelectButtons.set(i, selectButtonDown);
 
+      // Controller D-Pad Up button (Standard Gamepad API button index 12) cycles Compass / Minimap / Off
+      const dpadUpButtonDown = isRawButtonPressed(12, 0.35);
+      const prevDpadUpButtonDown = this.prevDpadUpButtons.get(i) === true;
+      this.prevDpadUpButtons.set(i, dpadUpButtonDown);
+
       // Completely ignore controller input when the browser window is not focused or hidden
       if (!windowFocused) {
         latchAllCurrentlyPressedButtons();
@@ -2072,6 +2092,10 @@ export class InputManager {
       if (selectButtonDown && !prevSelectButtonDown && !wasMenuBlocking) {
         this.activeInputDevice = "gamepad";
         this.onGamepadControlMapPressed?.(i);
+      }
+      if (dpadUpButtonDown && !prevDpadUpButtonDown && !wasMenuBlocking) {
+        this.activeInputDevice = "gamepad";
+        this.onGamepadDpadUpPressed?.(i);
       }
       if (wasMenuBlocking || Boolean(this.isControllerMenuBlockingInput?.(i))) {
         latchAllCurrentlyPressedButtons();
@@ -2171,7 +2195,7 @@ export class InputManager {
       //   Odd indices (17, 19, 21...) = M1 / M3 (Right side paddles)
       //   Even indices (18, 20, 22...) = M2 / M4 (Left side paddles)
       //   Button 16 is also M1 if present.
-                  let extendedRightPaddle = false;
+      let extendedRightPaddle = false;
       let extendedPrevRightPaddle = false;
 
       const numButtons = gp.buttons.length;
@@ -2183,7 +2207,7 @@ export class InputManager {
         // Button 16 = M1 (Right Paddle / Jump), Button 17 = M2 (Left Paddle / Sprint)
         if (isButtonPressed(16)) extendedRightPaddle = true;
         if (isPrevPressed(16)) extendedPrevRightPaddle = true;
-                      } else if (numButtons > 18) {
+      } else if (numButtons > 18) {
         for (let bIdx = 16; bIdx < numButtons; bIdx++) {
           if (bIdx === 16) {
             // Button 16 on 19+ pads can be M1
@@ -2197,7 +2221,7 @@ export class InputManager {
             if (isPrevPressed(bIdx)) extendedPrevRightPaddle = true;
           } else {
             // 18, 20, 22... = M2 / M4 (Left side paddles -> Sprint)
-                                  }
+          }
         }
       }
 

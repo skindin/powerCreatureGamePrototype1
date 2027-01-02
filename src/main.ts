@@ -23,6 +23,7 @@ import { PwaInstallPrompt } from "./ui/PwaInstallPrompt.js";
 import { OfflineModeController } from "./ui/OfflineModeController.js";
 import { EnergyHud } from "./ui/EnergyHud.js";
 import { TouchControlsOverlay } from "./ui/touch/TouchControlsOverlay.js";
+import { radarSettingsStore, type RadarDisplayMode } from "./ui/RadarSettings.js";
 import QRCode from "qrcode";
 import { quarryPreset, QUARRY_DUMMY_SPAWN, createQuarryStones } from "./engine/maps/QuarryMap.js";
 import {
@@ -2053,6 +2054,17 @@ async function bootstrap(): Promise<void> {
     openQuickMenuForGamepad(slotIndex);
   };
 
+  // Controller D-Pad Up (button 12) cycles Compass -> Minimap -> Off (per player in split-screen)
+  inputManager.onGamepadDpadUpPressed = (slotIndex: number) => {
+    if (CharacterSelectModal.getInstance().isOpenForGamepad(slotIndex)) return;
+    const playersMap = gameLoop.playerManager.players;
+    const isSplit = playersMap.size > 1;
+    const gpKey = `gamepad-${slotIndex}`;
+    const entry = playersMap.get(gpKey);
+    const playerKey = isSplit && entry?.character ? (entry.character.playerId || entry.character.id) : "primary";
+    radarSettingsStore.cycleModeForPlayer(playerKey);
+  };
+
   // Controller Left Center / View / Back button (button 8) toggles per-viewport Graphical Control Map
   inputManager.onGamepadControlMapPressed = (slotIndex: number) => {
     if (CharacterSelectModal.getInstance().isOpenForGamepad(slotIndex)) return;
@@ -3257,7 +3269,7 @@ async function bootstrap(): Promise<void> {
       !e.altKey &&
       !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement)
     ) {
-      if (activeGameMode === "boomerang") {
+      if (e.shiftKey && activeGameMode === "boomerang") {
         if (relayHud?.classList.contains("hidden")) {
           toggleRelayHudVisibility(true);
         } else if (!relayHudCard?.classList.contains("collapsed")) {
@@ -3265,6 +3277,8 @@ async function bootstrap(): Promise<void> {
         } else {
           toggleRelayHudVisibility(false);
         }
+      } else if (!e.shiftKey) {
+        radarSettingsStore.cycleModeForPlayer("primary");
       }
     }
 
@@ -3549,6 +3563,30 @@ async function bootstrap(): Promise<void> {
 
   // Start background Railway live deployment notifier (never forces a reload)
   new DeployNotifier();
+
+  // Wire top-right mobile 3-state radar switch (Off -> Compass -> Map)
+  const mobileRadarSwitch = document.getElementById("mobile-radar-switch-btn");
+  if (mobileRadarSwitch) {
+    const syncRadarSwitch = () => {
+      const mode = radarSettingsStore.getModeForPlayer("primary");
+      mobileRadarSwitch.querySelectorAll<HTMLButtonElement>("[data-radar-mode]").forEach((btn) => {
+        const isActive = btn.dataset.radarMode === mode;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-pressed", String(isActive));
+      });
+    };
+    mobileRadarSwitch.addEventListener("click", (e) => {
+      const target = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-radar-mode]");
+      if (target && target.dataset.radarMode) {
+        e.stopPropagation();
+        radarSettingsStore.setModeForPlayer(target.dataset.radarMode as RadarDisplayMode, "primary");
+      } else {
+        radarSettingsStore.cycleModeForPlayer("primary");
+      }
+    });
+    radarSettingsStore.subscribe(syncRadarSwitch);
+    syncRadarSwitch();
+  }
 
   console.log("🚀 Power Creature Game Prototype 1 (Phase 1.1) running!");
 }

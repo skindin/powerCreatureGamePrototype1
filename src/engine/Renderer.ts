@@ -8,6 +8,7 @@ import { ShadowPass } from "./rendering/ShadowPass.js";
 import { WallRoofPass } from "./rendering/WallRoofPass.js";
 import { EntityPass } from "./rendering/EntityPass.js";
 import { HudOverlayPass } from "./rendering/HudOverlayPass.js";
+import { RadarPass } from "./rendering/RadarPass.js";
 import { prefabManager } from "./prefab/PrefabManager.js";
 import { BulletManager } from "./bullet/BulletManager.js";
 import { RollMovementCapability } from "../character/capabilities/RollMovementCapability.js";
@@ -88,6 +89,7 @@ export class Renderer {
   private ctx: CanvasRenderingContext2D;
   private trajectoryRenderer: TrajectoryRenderer;
   private laserRenderer: LaserRenderer;
+  private radarPass: RadarPass = new RadarPass();
   public cameraSmoothedPositions: Map<string, { x: number; y: number }> = new Map();
   private cameraLookAheadOffsets: Map<string, { x: number; y: number; vx: number; vy: number; lastTimeMs: number }> = new Map();
   public isEditCameraActive: boolean = false;
@@ -504,6 +506,20 @@ export class Renderer {
     ) {
       this.drawTouchSwitchStageIndicator(hero, vp);
     }
+    if (!isEditMode && hero && !hero.isDying && !(hero as any).isAwaitingCharacterSelect) {
+      this.radarPass.render(
+        ctx,
+        arena,
+        hero,
+        characters,
+        objects,
+        vp,
+        BulletManager.getInstance().bullets,
+        this.getHoverScale(),
+        false,
+        remoteOverrides
+      );
+    }
 
     return vp;
   }
@@ -602,6 +618,20 @@ export class Renderer {
           (pv.character as any)._touchSwitchIndicators.length > 0
         ) {
           this.drawTouchSwitchStageIndicator(pv.character, vp);
+        }
+        if (!isEditMode && !pv.character.isDying && !(pv.character as any).isAwaitingCharacterSelect) {
+          this.radarPass.render(
+            ctx,
+            arena,
+            pv.character,
+            allCharacters,
+            objects,
+            vp,
+            BulletManager.getInstance().bullets,
+            this.getHoverScale(),
+            true,
+            remoteOverrides
+          );
         }
       }
 
@@ -703,6 +733,20 @@ export class Renderer {
             (pv.character as any)._touchSwitchIndicators.length > 0
           ) {
             this.drawTouchSwitchStageIndicator(pv.character, vp);
+          }
+          if (!isEditMode && !pv.character.isDying && !(pv.character as any).isAwaitingCharacterSelect) {
+            this.radarPass.render(
+              ctx,
+              arena,
+              pv.character,
+              allCharacters,
+              objects,
+              vp,
+              BulletManager.getInstance().bullets,
+              this.getHoverScale(),
+              true,
+              remoteOverrides
+            );
           }
 
         } else if (i === 3 && playerViews.length === 3) {

@@ -23,6 +23,7 @@ import { PrefabsPanelSection } from "./devpanel/PrefabsPanelSection.js";
 import { SpawnersPanelSection } from "./devpanel/SpawnersPanelSection.js";
 import { BotsPanelSection } from "./devpanel/BotsPanelSection.js";
 import { MusicMixerPanelSection } from "./devpanel/MusicMixerPanelSection.js";
+import { RadarPanelSection } from "./devpanel/RadarPanelSection.js";
 import { DevConfigPersistence } from "./devpanel/DevConfigPersistence.js";
 import { EntityModuleCardsHtml } from "./devpanel/EntityModuleCardsHtml.js";
 import { EntityModuleLifecycle } from "./devpanel/EntityModuleLifecycle.js";
@@ -1117,6 +1118,15 @@ export class DevPanel {
           </div>
         </div>
 
+        <!-- 🧭 Compass & Minimap Section -->
+        <div id="radar-settings-section" class="dev-section" style="border: 1px solid rgba(56, 189, 248, 0.3); background: rgba(56, 189, 248, 0.04);">
+          ${this.renderCollapsibleHeader("radar-settings", "🧭 Compass & Minimap", `<span id="badge-radar-mode" class="badge" style="background: rgba(56, 189, 248, 0.2); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4);">Compass</span>`)}
+          <div id="collapse-body-radar-settings" style="display: ${this.isSectionCollapsed('radar-settings') ? 'none' : 'block'}; margin-top: 8px;">
+            <p class="section-desc">Client-local 3D line-of-sight circular compass and transparent overlay minimap. Toggle with <code>M</code> (keyboard), <code>D-Pad Up</code> (controller), or top-right switch (touch).</p>
+            <div id="radar-settings-content"></div>
+          </div>
+        </div>
+
         <!-- 🎵 Music Mixer Section -->
         <div id="music-mixer-section" class="dev-section" style="border: 1px solid rgba(34, 211, 238, 0.3); background: rgba(34, 211, 238, 0.04);">
           ${this.renderCollapsibleHeader("music-mixer", "🎵 Music Mixer", `<span id="badge-music-mixer-count" class="badge" style="background: rgba(34, 211, 238, 0.2); color: #67e8f9; border: 1px solid rgba(34, 211, 238, 0.4);">0 tracks</span>`)}
@@ -1793,6 +1803,9 @@ export class DevPanel {
 
     // 3c-3. Music Mixer controls
     MusicMixerPanelSection.bindStaticControls(this);
+
+    // 3c-4. Compass & Minimap controls
+    RadarPanelSection.bindStaticControls(this);
 
     // 3d. Object Name & Color Listeners
     const entityNameInput = this.container.querySelector("#input-entity-name") as HTMLInputElement | null;
