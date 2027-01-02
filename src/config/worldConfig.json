@@ -1,6 +1,6 @@
 {
-  "version": 359,
-  "lastSaved": "2027-01-02T05:59:28.606Z",
+  "version": 360,
+  "lastSaved": "2027-01-02T08:10:25.321Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -1068,7 +1068,7 @@
     "allowCompass": true,
     "allowMap": true,
     "defaultMode": "compass",
-    "showOnScreenTargetsOnCompass": true,
+    "showOnScreenTargetsOnCompass": false,
     "hideOnScreenObjectsOnCompass": true,
     "hideHeldBySelf": true,
     "showCharacters": true,
