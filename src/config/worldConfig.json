@@ -27442,15 +27442,14 @@
                 "coastHeight": 1.5,
                 "dashTrigger": {
                   "code": "Space",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
                 "dashCancelTrigger": {
                   "code": null,
                   "requireCleanPress": true
                 },
                 "dashMode": "quickPress",
-                "dashTargetDistance": 10,
-                "dashRetriggerOnHold": true
+                "dashTargetDistance": 10
               },
               {
                 "type": "telepunch",
@@ -27814,15 +27813,14 @@
                 "coastHeight": 1.5,
                 "dashTrigger": {
                   "code": "GamepadLB",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
                 "dashCancelTrigger": {
                   "code": "GamepadLS",
                   "requireCleanPress": true
                 },
                 "dashMode": "quickPress",
-                "dashTargetDistance": 10,
-                "dashRetriggerOnHold": true
+                "dashTargetDistance": 10
               },
               {
                 "type": "cursor",
@@ -28095,10 +28093,9 @@
                 "dashMode": "quickPress",
                 "dashTrigger": {
                   "code": "Touch:dash_btn:press",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
-                "dashTargetDistance": 10,
-                "dashRetriggerOnHold": true
+                "dashTargetDistance": 10
               },
               {
                 "type": "telepunch",
@@ -28587,12 +28584,12 @@
           "dashHorizontalSpeed": 15,
           "dashUpwardSpeed": 10,
           "dashMaxPower": 2500,
-          "dashCooldownSec": 0,
+          "dashCooldownSec": 1,
           "dashMinEnergy": 0,
           "dashConsumesEnergy": true,
           "dashAllowPartialPower": true,
           "dashRequireGroundAnchor": true,
-          "dashRequireGroundOrActiveFlight": true
+          "dashRequireGroundOrActiveFlight": false
         },
         "hasTelekinesis": true,
         "telekinesisModule": {
@@ -30153,15 +30150,14 @@
               "coastHeight": 1.5,
               "dashTrigger": {
                 "code": "Space",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
               "dashCancelTrigger": {
                 "code": null,
                 "requireCleanPress": true
               },
               "dashMode": "quickPress",
-              "dashTargetDistance": 10,
-              "dashRetriggerOnHold": true
+              "dashTargetDistance": 10
             },
             {
               "type": "telepunch",
@@ -30525,15 +30521,14 @@
               "coastHeight": 1.5,
               "dashTrigger": {
                 "code": "GamepadLB",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
               "dashCancelTrigger": {
                 "code": "GamepadLS",
                 "requireCleanPress": true
               },
               "dashMode": "quickPress",
-              "dashTargetDistance": 10,
-              "dashRetriggerOnHold": true
+              "dashTargetDistance": 10
             },
             {
               "type": "cursor",
@@ -30806,10 +30801,9 @@
               "dashMode": "quickPress",
               "dashTrigger": {
                 "code": "Touch:dash_btn:press",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
-              "dashTargetDistance": 10,
-              "dashRetriggerOnHold": true
+              "dashTargetDistance": 10
             },
             {
               "type": "telepunch",

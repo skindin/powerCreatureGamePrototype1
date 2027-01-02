@@ -286,10 +286,7 @@ export class ExperimentalMouseStickMode {
           block.ascendTrigger = { code: "Space", requireCleanPress: false };
           block.descendTrigger = { code: "KeyS", requireCleanPress: false };
           block.flightToggleTrigger = { code: "KeyG", requireCleanPress: true };
-          block.dashMode = "quickPress";
-          block.dashTargetDistance = Number.isFinite(block.dashTargetDistance) ? block.dashTargetDistance : 10;
-          block.dashRetriggerOnHold = true;
-          block.dashTrigger = { code: "ShiftLeft", requireCleanPress: false };
+          block.dashTrigger = { code: "ShiftLeft", requireCleanPress: block.dashRetriggerOnHold ? false : true };
           block.dashCancelTrigger = { code: "KeyS", requireCleanPress: true };
           break;
         }

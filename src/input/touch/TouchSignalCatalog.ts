@@ -1209,10 +1209,9 @@ export function createDefaultTelepathTouchConfig(): TouchConfig {
       coastHeight: 1.5,
       faceFlightDirection: true,
       dashMode: "quickPress",
-      dashRetriggerOnHold: true,
       dashTrigger: {
         code: "Touch:dash_btn:press",
-        requireCleanPress: false,
+        requireCleanPress: true,
       },
       dashTargetDistance: 10,
     },
