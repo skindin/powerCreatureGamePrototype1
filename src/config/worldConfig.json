@@ -1,6 +1,6 @@
 {
-  "version": 357,
-  "lastSaved": "2027-01-02T05:18:21.052Z",
+  "version": 358,
+  "lastSaved": "2027-01-02T05:56:00.846Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -1055,13 +1055,18 @@
       }
     ]
   },
+  "sightSettings": {
+    "visionMode": "lineOfSight",
+    "maxRange": 0,
+    "losColliderSamples": true,
+    "alwaysVisibleRadius": 18,
+    "predictiveLookaheadSec": 0.4,
+    "serverUpdateHz": 20
+  },
   "radarSettings": {
     "allowCompass": true,
     "allowMap": true,
     "defaultMode": "compass",
-    "visionMode": "lineOfSight",
-    "maxRange": 0,
-    "losColliderSamples": true,
     "showOnScreenTargetsOnCompass": true,
     "hideHeldBySelf": true,
     "showCharacters": true,
@@ -1083,10 +1088,10 @@
     "mapLostSightExpandSec": 4,
     "mapLostSightExpandSpeed": 3.5,
     "mapLostSightAffectsItems": true,
-    "compassRadiusPx": 125,
+    "compassRadiusPx": 220,
     "compassOpacity": 0.85,
     "compassEdgeMarginPx": 24,
-    "compassShowRingOutline": true,
+    "compassShowRingOutline": false,
     "mapOpacity": 0.55,
     "mapScale": 0.78,
     "mapShowWalls": true,
