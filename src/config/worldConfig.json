@@ -1,6 +1,6 @@
 {
-  "version": 356,
-  "lastSaved": "2027-01-02T02:42:32.610Z",
+  "version": 357,
+  "lastSaved": "2027-01-02T05:18:21.052Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -28599,7 +28599,7 @@
           "maxMoveSpeed": 13.5,
           "holdHoverHeight": 0.65,
           "groundAnchorRange": 5.5,
-          "stability": 0.9,
+          "stability": 1,
           "minEnergy": 6000,
           "consumesEnergy": true,
           "allowPartialPower": true
