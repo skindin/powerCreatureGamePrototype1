@@ -34,6 +34,7 @@ import { SlamModule, type SlamModuleOptions } from "../character/SlamModule.js";
 import { quarryPreset, createQuarryStones } from "../engine/maps/QuarryMap.js";
 import { Character } from "../character/Character.js";
 import type { ControlSchema, GamepadStickLerpSettings } from "../input/schema/ControlSchemaTypes.js";
+import type { RadarSettings } from "../ui/RadarSettings.js";
 
 export interface SerializedGameObjectConfig {
   id: string;
@@ -533,6 +534,8 @@ export interface SerializedMusicMixerConfig {
   tracks: SerializedMusicTrackConfig[];
 }
 
+export type SerializedRadarSettingsConfig = Partial<RadarSettings>;
+
 export interface WorldConfig {
   version: number;
   lastSaved: string;
@@ -551,6 +554,7 @@ export interface WorldConfig {
   viewSettings?: SerializedViewSettingsConfig;
   gamepadStickLerp?: GamepadStickLerpSettings;
   musicMixer?: SerializedMusicMixerConfig;
+  radarSettings?: SerializedRadarSettingsConfig;
   player?: SerializedCharacterConfig;
   objects: SerializedGameObjectConfig[];
   prefabs?: SerializedPrefabConfig[];
@@ -559,12 +563,13 @@ export interface WorldConfig {
 
 export interface WorldConfigDelta {
   clientVersion: number;
-  sections: ("arena" | "globalPhysics" | "viewSettings" | "gamepadStickLerp" | "musicMixer" | "player" | "objects" | "prefabs" | "spawners")[];
+  sections: ("arena" | "globalPhysics" | "viewSettings" | "gamepadStickLerp" | "musicMixer" | "radarSettings" | "player" | "objects" | "prefabs" | "spawners")[];
   arena?: Partial<WorldConfig["arena"]>;
   globalPhysics?: Partial<WorldConfig["globalPhysics"]>;
   viewSettings?: Partial<SerializedViewSettingsConfig>;
   gamepadStickLerp?: GamepadStickLerpSettings;
   musicMixer?: SerializedMusicMixerConfig;
+  radarSettings?: SerializedRadarSettingsConfig;
   player?: SerializedCharacterConfig;
   objectsDelta?: {
     upsert?: SerializedGameObjectConfig[];
@@ -2378,6 +2383,8 @@ export function mergeWorldConfigDelta(base: WorldConfig, delta: WorldConfigDelta
     globalPhysics: { ...base.globalPhysics },
     viewSettings: base.viewSettings ? { ...base.viewSettings } : undefined,
     gamepadStickLerp: base.gamepadStickLerp ? JSON.parse(JSON.stringify(base.gamepadStickLerp)) : undefined,
+    musicMixer: base.musicMixer ? JSON.parse(JSON.stringify(base.musicMixer)) : undefined,
+    radarSettings: base.radarSettings ? { ...base.radarSettings } : undefined,
     player: base.player ? { ...base.player } : undefined,
     objects: [...base.objects],
     prefabs: base.prefabs ? [...base.prefabs] : undefined,
@@ -2406,6 +2413,11 @@ export function mergeWorldConfigDelta(base: WorldConfig, delta: WorldConfigDelta
       updated.gamepadStickLerp = {
         ...(updated.gamepadStickLerp || {}),
         ...delta.gamepadStickLerp,
+      };
+    } else if (section === "radarSettings" && delta.radarSettings) {
+      updated.radarSettings = {
+        ...(updated.radarSettings || {}),
+        ...delta.radarSettings,
       };
     } else if (section === "objects" && delta.objectsDelta) {
       if (delta.objectsDelta.replaceAll) {

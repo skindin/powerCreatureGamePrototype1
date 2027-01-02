@@ -120,6 +120,7 @@ async function bootstrap(): Promise<void> {
   }
   loadGlobalGamepadStickLerpFromWorldConfig(worldConfig);
   void musicMixer.loadFromWorldConfig(worldConfig.musicMixer);
+  radarSettingsStore.loadFromWorldConfig(worldConfig.radarSettings);
 
   // 1. Initialize Arena from cached local map (defaults to Quarry / worldConfig)
   let activeLocalMapId: string = getCachedMapId();
@@ -3567,7 +3568,6 @@ async function bootstrap(): Promise<void> {
   // Wire top-right mobile 3-state radar switch (Off -> Compass -> Map) with tap & drag-slide support
   const mobileRadarSwitch = document.getElementById("mobile-radar-switch-btn");
   if (mobileRadarSwitch) {
-    const MODES: readonly RadarDisplayMode[] = ["off", "compass", "map"];
     const thumbEl = mobileRadarSwitch.querySelector<HTMLElement>(".mobile-radar-thumb");
     const segBtns = Array.from(mobileRadarSwitch.querySelectorAll<HTMLButtonElement>("[data-radar-mode]"));
     let activePointerId: number | null = null;
@@ -3575,15 +3575,28 @@ async function bootstrap(): Promise<void> {
     let hasDragged = false;
     let downMode: RadarDisplayMode | null = null;
 
-    const getNotchMetrics = () => {
-      const firstSeg = segBtns[0];
-      const lastSeg = segBtns[segBtns.length - 1];
+    const getVisibleSegments = () => {
+      const visibleBtns: HTMLButtonElement[] = [];
+      const visibleModes: RadarDisplayMode[] = [];
+      for (const btn of segBtns) {
+        const m = btn.dataset.radarMode as RadarDisplayMode | undefined;
+        if (m && radarSettingsStore.isModeAllowed(m)) {
+          visibleBtns.push(btn);
+          visibleModes.push(m);
+        }
+      }
+      return { visibleBtns, visibleModes };
+    };
+
+    const getNotchMetrics = (visibleBtns: HTMLButtonElement[]) => {
+      const firstSeg = visibleBtns[0];
+      const lastSeg = visibleBtns[visibleBtns.length - 1];
       const segW = firstSeg?.offsetWidth || 36;
       const minLeft = firstSeg && firstSeg.offsetLeft > 0 ? firstSeg.offsetLeft : 3;
       const measuredSpan =
         firstSeg && lastSeg && lastSeg.offsetLeft > firstSeg.offsetLeft
           ? lastSeg.offsetLeft - firstSeg.offsetLeft
-          : 76;
+          : Math.max(0, (visibleBtns.length - 1) * segW);
       return { minLeft, span: measuredSpan, segW };
     };
 
@@ -3593,20 +3606,37 @@ async function bootstrap(): Promise<void> {
     };
 
     const syncRadarSwitch = () => {
-      const mode = radarSettingsStore.getModeForPlayer("primary");
+      const anyAllowed = radarSettingsStore.isAnyModeAllowed();
+      mobileRadarSwitch.classList.toggle("radar-disabled", !anyAllowed);
+      mobileRadarSwitch.setAttribute("aria-hidden", String(!anyAllowed));
+
       segBtns.forEach((btn) => {
+        const m = btn.dataset.radarMode as RadarDisplayMode | undefined;
+        const allowed = Boolean(m && radarSettingsStore.isModeAllowed(m));
+        btn.classList.toggle("hidden", !allowed);
+        btn.disabled = !allowed;
+      });
+
+      if (!anyAllowed) return;
+
+      const { visibleBtns, visibleModes } = getVisibleSegments();
+      const mode = radarSettingsStore.getModeForPlayer("primary");
+      visibleBtns.forEach((btn) => {
         const isActive = btn.dataset.radarMode === mode;
         btn.classList.toggle("active", isActive);
         btn.setAttribute("aria-pressed", String(isActive));
       });
       if (!hasDragged) {
-        const idx = Math.max(0, MODES.indexOf(mode));
-        const { minLeft, span } = getNotchMetrics();
-        const activeBtn = segBtns[idx];
+        const idx = Math.max(0, visibleModes.indexOf(mode));
+        const { minLeft, span } = getNotchMetrics(visibleBtns);
+        const activeBtn = visibleBtns[idx];
+        const denom = Math.max(1, visibleBtns.length - 1);
         const targetX =
           activeBtn && activeBtn.offsetLeft > 0
             ? activeBtn.offsetLeft - minLeft
-            : idx * (span / 2);
+            : visibleBtns.length <= 1
+            ? 0
+            : idx * (span / denom);
         setThumbPx(targetX);
       }
     };
@@ -3616,13 +3646,15 @@ async function bootstrap(): Promise<void> {
     }, { passive: true });
 
     mobileRadarSwitch.addEventListener("pointerdown", (e) => {
+      if (!radarSettingsStore.isAnyModeAllowed()) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       e.stopPropagation();
       activePointerId = e.pointerId;
       startX = e.clientX;
       hasDragged = false;
       const hitBtn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-radar-mode]");
-      downMode = (hitBtn?.dataset.radarMode as RadarDisplayMode | undefined) ?? null;
+      const hitMode = (hitBtn?.dataset.radarMode as RadarDisplayMode | undefined) ?? null;
+      downMode = hitMode && radarSettingsStore.isModeAllowed(hitMode) ? hitMode : null;
       try {
         mobileRadarSwitch.setPointerCapture(e.pointerId);
       } catch {}
@@ -3630,6 +3662,7 @@ async function bootstrap(): Promise<void> {
 
     mobileRadarSwitch.addEventListener("pointermove", (e) => {
       if (activePointerId === null || e.pointerId !== activePointerId) return;
+      if (!radarSettingsStore.isAnyModeAllowed()) return;
       e.stopPropagation();
       const dx = e.clientX - startX;
       if (!hasDragged && Math.abs(dx) >= 5) {
@@ -3638,14 +3671,17 @@ async function bootstrap(): Promise<void> {
       }
       if (!hasDragged) return;
 
+      const { visibleBtns, visibleModes } = getVisibleSegments();
+      if (visibleModes.length === 0) return;
+
       const rect = mobileRadarSwitch.getBoundingClientRect();
-      const { minLeft, span, segW } = getNotchMetrics();
+      const { minLeft, span, segW } = getNotchMetrics(visibleBtns);
       const localX = e.clientX - rect.left - minLeft - segW * 0.5;
       setThumbPx(Math.max(0, Math.min(span, localX)));
 
       const frac = (e.clientX - rect.left) / Math.max(1, rect.width);
-      const idx = Math.max(0, Math.min(2, Math.floor(frac * 3)));
-      const nextMode = MODES[idx];
+      const idx = Math.max(0, Math.min(visibleModes.length - 1, Math.floor(frac * visibleModes.length)));
+      const nextMode = visibleModes[idx];
       if (radarSettingsStore.getModeForPlayer("primary") !== nextMode) {
         radarSettingsStore.setModeForPlayer(nextMode, "primary");
         try {
@@ -3668,7 +3704,7 @@ async function bootstrap(): Promise<void> {
       hasDragged = false;
       downMode = null;
       mobileRadarSwitch.classList.remove("dragging");
-      if (!didDrag && !canceled) {
+      if (!didDrag && !canceled && radarSettingsStore.isAnyModeAllowed()) {
         if (tapMode) {
           radarSettingsStore.setModeForPlayer(tapMode, "primary");
         } else {

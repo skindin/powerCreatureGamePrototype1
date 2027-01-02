@@ -3,6 +3,11 @@ export type RadarVisionMode = "lineOfSight" | "rangeOnly" | "seeEverything";
 export type RadarDetailPreset = "minimal" | "standard" | "full";
 
 export interface RadarSettings {
+  // Developer Feature Availability & Boot Default
+  allowCompass: boolean;
+  allowMap: boolean;
+  defaultMode: RadarDisplayMode;
+
   // Vision & LOS
   visionMode: RadarVisionMode;
   maxRange: number; // 0 = unlimited
@@ -49,6 +54,11 @@ export interface RadarSettings {
 }
 
 export const DEFAULT_RADAR_SETTINGS: RadarSettings = {
+  // Developer Feature Availability & Boot Default
+  allowCompass: true,
+  allowMap: true,
+  defaultMode: "compass",
+
   // Vision & LOS
   visionMode: "lineOfSight",
   maxRange: 0,
@@ -96,7 +106,7 @@ export const DEFAULT_RADAR_SETTINGS: RadarSettings = {
 
 const SETTINGS_STORAGE_KEY = "pcg_radar_settings_v1";
 const MODE_STORAGE_KEY = "pcg_radar_mode_v1";
-const MODE_ORDER: readonly RadarDisplayMode[] = ["off", "compass", "map"];
+const WORLD_SIG_STORAGE_KEY = "pcg_radar_settings_world_sig_v1";
 
 function isValidMode(v: unknown): v is RadarDisplayMode {
   return v === "off" || v === "compass" || v === "map";
@@ -116,7 +126,19 @@ function sanitizeSettings(raw: Partial<RadarSettings> | null | undefined): Radar
   const d = DEFAULT_RADAR_SETTINGS;
   if (!raw || typeof raw !== "object") return { ...d };
   const bool = (v: unknown, fb: boolean) => (typeof v === "boolean" ? v : fb);
+  const allowCompass = bool(raw.allowCompass, d.allowCompass);
+  const allowMap = bool(raw.allowMap, d.allowMap);
+  const rawDefaultMode = isValidMode(raw.defaultMode) ? raw.defaultMode : d.defaultMode;
+  const defaultMode: RadarDisplayMode =
+    (rawDefaultMode === "compass" && !allowCompass) ||
+    (rawDefaultMode === "map" && !allowMap)
+      ? "off"
+      : rawDefaultMode;
   return {
+    allowCompass,
+    allowMap,
+    defaultMode,
+
     visionMode: isValidVisionMode(raw.visionMode) ? raw.visionMode : d.visionMode,
     maxRange: clampNum(raw.maxRange, d.maxRange, 0, 80),
     losColliderSamples: bool(raw.losColliderSamples, d.losColliderSamples),
@@ -161,6 +183,7 @@ class RadarSettingsStore {
   private settings: RadarSettings = { ...DEFAULT_RADAR_SETTINGS };
   private modesByPlayer: Map<string, RadarDisplayMode> = new Map();
   private listeners: Set<() => void> = new Set();
+  private savedWorldConfigJson: string | null = null;
 
   constructor() {
     this.loadFromStorage();
@@ -168,7 +191,7 @@ class RadarSettingsStore {
 
   private loadFromStorage(): void {
     if (typeof window === "undefined" || !window.localStorage) {
-      this.modesByPlayer.set("primary", "compass");
+      this.modesByPlayer.set("primary", this.clampMode(this.settings.defaultMode));
       return;
     }
     try {
@@ -182,9 +205,10 @@ class RadarSettingsStore {
 
     try {
       const rawMode = window.localStorage.getItem(MODE_STORAGE_KEY);
-      this.modesByPlayer.set("primary", isValidMode(rawMode) ? rawMode : "compass");
+      const initialMode = isValidMode(rawMode) ? rawMode : this.settings.defaultMode;
+      this.modesByPlayer.set("primary", this.clampMode(initialMode));
     } catch {
-      this.modesByPlayer.set("primary", "compass");
+      this.modesByPlayer.set("primary", this.clampMode(this.settings.defaultMode));
     }
   }
 
@@ -223,20 +247,153 @@ class RadarSettingsStore {
     };
   }
 
+  public isModeAllowed(mode: RadarDisplayMode): boolean {
+    if (mode === "off") return true;
+    if (mode === "compass") return this.settings.allowCompass;
+    if (mode === "map") return this.settings.allowMap;
+    return false;
+  }
+
+  public getAllowedModes(): RadarDisplayMode[] {
+    const allowed: RadarDisplayMode[] = ["off"];
+    if (this.settings.allowCompass) allowed.push("compass");
+    if (this.settings.allowMap) allowed.push("map");
+    return allowed;
+  }
+
+  public isAnyModeAllowed(): boolean {
+    return this.settings.allowCompass || this.settings.allowMap;
+  }
+
+  private clampMode(mode: RadarDisplayMode): RadarDisplayMode {
+    return this.isModeAllowed(mode) ? mode : "off";
+  }
+
+  private clampAllPlayerModes(): void {
+    for (const [key, mode] of this.modesByPlayer.entries()) {
+      const clamped = this.clampMode(mode);
+      if (clamped !== mode) {
+        this.modesByPlayer.set(key, clamped);
+        if (key === "primary") {
+          this.savePrimaryMode(clamped);
+        }
+      }
+    }
+  }
+
   public getSettings(): RadarSettings {
     return this.settings;
   }
 
   public updateSettings(partial: Partial<RadarSettings>): void {
     this.settings = sanitizeSettings({ ...this.settings, ...partial });
+    this.clampAllPlayerModes();
     this.saveSettings();
     this.notify();
   }
 
   public resetSettings(): void {
     this.settings = { ...DEFAULT_RADAR_SETTINGS };
+    this.clampAllPlayerModes();
     this.saveSettings();
     this.notify();
+  }
+
+  public serializeForWorldConfig(): RadarSettings {
+    return { ...this.settings };
+  }
+
+  public hasUnsavedChanges(): boolean {
+    const baseline = this.savedWorldConfigJson ?? JSON.stringify(DEFAULT_RADAR_SETTINGS);
+    return JSON.stringify(this.settings) !== baseline;
+  }
+
+  public markSavedToProject(): void {
+    const sig = JSON.stringify(this.settings);
+    this.savedWorldConfigJson = sig;
+    if (typeof window !== "undefined" && window.localStorage) {
+      try {
+        window.localStorage.setItem(WORLD_SIG_STORAGE_KEY, sig);
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+    this.notify();
+  }
+
+  public loadFromWorldConfig(
+    cfg: Partial<RadarSettings> | null | undefined,
+    options?: { replaceAll?: boolean }
+  ): void {
+    const sanitized = sanitizeSettings(cfg);
+    const hasCfg = Boolean(cfg && typeof cfg === "object");
+    const worldSig = hasCfg ? JSON.stringify(sanitized) : "";
+    this.savedWorldConfigJson = hasCfg ? worldSig : null;
+
+    let storedSig: string | null = null;
+    if (typeof window !== "undefined" && window.localStorage) {
+      try {
+        storedSig = window.localStorage.getItem(WORLD_SIG_STORAGE_KEY);
+      } catch {
+        storedSig = null;
+      }
+    }
+
+    const writeWorldSig = (sig: string) => {
+      if (typeof window === "undefined" || !window.localStorage) return;
+      try {
+        if (sig) {
+          window.localStorage.setItem(WORLD_SIG_STORAGE_KEY, sig);
+        } else {
+          window.localStorage.removeItem(WORLD_SIG_STORAGE_KEY);
+        }
+      } catch {
+        // Ignore storage quota errors
+      }
+    };
+
+    if (options?.replaceAll) {
+      this.settings = sanitized;
+      this.modesByPlayer.clear();
+      const nextPrimary = this.clampMode(sanitized.defaultMode);
+      this.modesByPlayer.set("primary", nextPrimary);
+      this.saveSettings();
+      this.savePrimaryMode(nextPrimary);
+      writeWorldSig(worldSig);
+      this.notify();
+      return;
+    }
+
+    if (hasCfg && worldSig !== storedSig) {
+      this.settings = sanitized;
+      const nextPrimary = this.clampMode(sanitized.defaultMode);
+      this.modesByPlayer.set("primary", nextPrimary);
+      this.clampAllPlayerModes();
+      this.saveSettings();
+      this.savePrimaryMode(nextPrimary);
+      writeWorldSig(worldSig);
+      this.notify();
+      return;
+    }
+
+    if (hasCfg) {
+      let changed = false;
+      const next = { ...this.settings };
+      if (sanitized.allowCompass === false && next.allowCompass) {
+        next.allowCompass = false;
+        changed = true;
+      }
+      if (sanitized.allowMap === false && next.allowMap) {
+        next.allowMap = false;
+        changed = true;
+      }
+      if (changed) {
+        this.settings = sanitizeSettings(next);
+        this.clampAllPlayerModes();
+        this.saveSettings();
+        this.notify();
+      }
+    }
   }
 
   public applyDetailPreset(preset: RadarDetailPreset): void {
@@ -278,12 +435,12 @@ class RadarSettingsStore {
 
   public getModeForPlayer(playerKey: string = "primary"): RadarDisplayMode {
     const existing = this.modesByPlayer.get(playerKey);
-    if (existing) return existing;
-    return this.modesByPlayer.get("primary") ?? "compass";
+    const resolved = existing ?? this.modesByPlayer.get("primary") ?? this.settings.defaultMode;
+    return this.clampMode(resolved);
   }
 
   public setModeForPlayer(mode: RadarDisplayMode, playerKey: string = "primary"): void {
-    if (!isValidMode(mode)) return;
+    if (!isValidMode(mode) || !this.isModeAllowed(mode)) return;
     if (this.modesByPlayer.get(playerKey) === mode) return;
     this.modesByPlayer.set(playerKey, mode);
     if (playerKey === "primary") {
@@ -293,8 +450,21 @@ class RadarSettingsStore {
   }
 
   public cycleModeForPlayer(playerKey: string = "primary"): RadarDisplayMode {
+    const allowed = this.getAllowedModes();
+    if (allowed.length <= 1) {
+      const prev = this.modesByPlayer.get(playerKey);
+      if (prev !== "off") {
+        this.modesByPlayer.set(playerKey, "off");
+        if (playerKey === "primary") {
+          this.savePrimaryMode("off");
+        }
+        this.notify();
+      }
+      return "off";
+    }
     const current = this.getModeForPlayer(playerKey);
-    const next = MODE_ORDER[(MODE_ORDER.indexOf(current) + 1) % MODE_ORDER.length];
+    const idx = allowed.indexOf(current);
+    const next = allowed[(idx + 1) % allowed.length];
     this.setModeForPlayer(next, playerKey);
     return next;
   }

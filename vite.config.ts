@@ -675,6 +675,9 @@ function autoTunnelPlugin(): Plugin {
               ...(delta.musicMixer !== undefined
                 ? { musicMixer: delta.musicMixer }
                 : (currentConfig.musicMixer !== undefined ? { musicMixer: currentConfig.musicMixer } : {})),
+              ...(delta.radarSettings !== undefined
+                ? { radarSettings: delta.radarSettings }
+                : (currentConfig.radarSettings !== undefined ? { radarSettings: currentConfig.radarSettings } : {})),
               player: delta.player ? deepMerge(currentConfig.player || {}, delta.player) : currentConfig.player,
               objects: [...(currentConfig.objects || [])],
               prefabs: delta.prefabs ? [...delta.prefabs] : (currentConfig.prefabs ? [...currentConfig.prefabs] : undefined),

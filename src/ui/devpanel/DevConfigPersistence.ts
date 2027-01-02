@@ -30,6 +30,8 @@ import { GAMEPAD_STICK_LERP_WORLD_SIG_KEY, setGlobalGamepadStickLerp } from "../
 import { ControlBlockInheritance } from "../../input/schema/ControlBlockInheritance.js";
 import { bumpControlSchemaRevision } from "../../input/schema/ControlLegendBuilder.js";
 import { musicMixer } from "../../audio/MusicMixer.js";
+import { radarSettingsStore } from "../RadarSettings.js";
+import { RadarPanelSection } from "./RadarPanelSection.js";
 
 /**
  * Isolated DevPanel persistence service for saving individual properties,
@@ -1008,6 +1010,11 @@ export class DevConfigPersistence {
       window.dispatchEvent(new CustomEvent("pcg-apply-view-settings", { detail: config.viewSettings }));
     }
 
+    if (config?.radarSettings !== undefined) {
+      radarSettingsStore.loadFromWorldConfig(config.radarSettings, { replaceAll: true });
+      RadarPanelSection.render(panel);
+    }
+
     if (config?.prefabs && Array.isArray(config.prefabs)) {
       prefabManager.loadFromConfig(config.prefabs);
     }
@@ -1311,6 +1318,50 @@ export class DevConfigPersistence {
     }
   }
 
+  public static async saveRadarSettingsToProject(
+    panel: DevPanel
+  ): Promise<{ ok: boolean; error?: string }> {
+    if ((panel as any).isOnlineLocked) {
+      panel.showSaveToast("🔒 Compass & Minimap save disabled in online mode", true);
+      return { ok: false, error: "Disabled in online mode" };
+    }
+
+    const delta: WorldConfigDelta = {
+      clientVersion: (panel as any).currentConfigVersion ?? 1,
+      sections: ["radarSettings"],
+      radarSettings: radarSettingsStore.serializeForWorldConfig(),
+    };
+
+    try {
+      const saveResp = await fetch("/api/dev/save-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(delta),
+      });
+      if (!saveResp.ok) {
+        let errMsg = `Save failed (${saveResp.status})`;
+        try {
+          const errJson = await saveResp.json();
+          if (errJson?.error) errMsg = errJson.error;
+        } catch {}
+        throw new Error(errMsg);
+      }
+
+      const res = await saveResp.json();
+      if (res.version !== undefined) {
+        (panel as any).currentConfigVersion = res.version;
+      }
+      radarSettingsStore.markSavedToProject();
+      (panel as any).pollGitStatus?.();
+      panel.showSaveToast("💾 Compass & Minimap saved to project! Ready to Push Data in app header.");
+      return { ok: true };
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      panel.showSaveToast(`❌ Failed to save Compass & Minimap: ${msg}`, true);
+      return { ok: false, error: msg };
+    }
+  }
+
   public static async pushDataToGit(panel: DevPanel): Promise<void> {
     if ((panel as any).isOnlineLocked) {
       panel.showSaveToast("🔒 Git operations disabled in online mode", true);
@@ -1427,6 +1478,9 @@ export class DevConfigPersistence {
 
       await musicMixer.loadFromWorldConfig(config.musicMixer ?? null, { replaceAll: true });
       panel.renderMusicMixerSection();
+
+      radarSettingsStore.loadFromWorldConfig(config.radarSettings ?? null, { replaceAll: true });
+      RadarPanelSection.render(panel);
 
       if (Array.isArray(config.objects)) {
         (panel as any).onClearObjects();

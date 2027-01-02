@@ -1,4 +1,5 @@
 import type { DevPanel } from "../DevPanel.js";
+import { DevConfigPersistence } from "./DevConfigPersistence.js";
 import {
   radarSettingsStore,
   type RadarDisplayMode,
@@ -7,6 +8,7 @@ import {
 } from "../RadarSettings.js";
 
 function modeLabel(mode: RadarDisplayMode): string {
+  if (!radarSettingsStore.isAnyModeAllowed()) return "Disabled";
   if (mode === "compass") return "Compass";
   if (mode === "map") return "Map";
   return "Off";
@@ -22,6 +24,9 @@ export class RadarPanelSection {
 
     const s = radarSettingsStore.getSettings();
     const mode = radarSettingsStore.getModeForPlayer("primary");
+    const isOnlineLocked = Boolean((panel as any).isOnlineLocked);
+    const hasUnsaved = radarSettingsStore.hasUnsavedChanges();
+    const anyAllowed = radarSettingsStore.isAnyModeAllowed();
 
     const badge = panelEl.querySelector("#badge-radar-mode") as HTMLElement | null;
     if (badge) {
@@ -56,17 +61,57 @@ export class RadarPanelSection {
     `;
 
     container.innerHTML = `
+      <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;padding:6px;border-radius:6px;background:rgba(15,23,42,0.7);border:1px solid rgba(148,163,184,0.22);">
+        <button type="button" id="btn-radar-save-project" class="secondary-btn" ${isOnlineLocked ? "disabled" : ""} style="padding:4px 8px;font-size:0.72rem;white-space:nowrap;${
+          isOnlineLocked ? "opacity:0.45;cursor:not-allowed;" : "background:rgba(34,197,94,0.18);border-color:rgba(34,197,94,0.5);color:#bbf7d0;font-weight:700;"
+        }">💾 Save to Project</button>
+        <span id="radar-save-status" style="font-size:0.68rem;font-weight:600;color:${
+          isOnlineLocked ? "#94a3b8" : hasUnsaved ? "#f59e0b" : "#4ade80"
+        };">${
+          isOnlineLocked
+            ? "🔒 Online read-only"
+            : hasUnsaved
+            ? "● Unsaved changes"
+            : "✓ Saved to project"
+        }</span>
+      </div>
+
+      <div style="margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid rgba(148,163,184,0.18);">
+        <div style="font-size:0.72rem;font-weight:700;color:#94a3b8;margin-bottom:4px;">Feature Availability (Dev Locks)</div>
+        <div style="display:grid;grid-template-columns:1fr;gap:4px;">
+          ${rowToggle("allowCompass", "Allow Compass (M / D-Pad / Touch)", s.allowCompass)}
+          ${rowToggle("allowMap", "Allow Minimap (M / D-Pad / Touch)", s.allowMap)}
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:6px;">
+          <label for="sel-radar-default-mode" style="font-size:0.72rem;color:#cbd5e1;white-space:nowrap;">Default Mode on Boot</label>
+          <select id="sel-radar-default-mode" style="flex:1;font-size:0.72rem;padding:3px 6px;background:rgba(15,23,42,0.85);color:#f1f5f9;border:1px solid rgba(148,163,184,0.35);border-radius:6px;">
+            <option value="off" ${s.defaultMode === "off" ? "selected" : ""}>Off</option>
+            <option value="compass" ${s.defaultMode === "compass" ? "selected" : ""} ${!s.allowCompass ? "disabled" : ""}>Compass</option>
+            <option value="map" ${s.defaultMode === "map" ? "selected" : ""} ${!s.allowMap ? "disabled" : ""}>Minimap</option>
+          </select>
+        </div>
+        ${
+          !anyAllowed
+            ? `<div style="margin-top:5px;font-size:0.68rem;color:#fca5a5;background:rgba(127,29,29,0.35);border:1px solid rgba(248,113,113,0.4);border-radius:5px;padding:4px 6px;">Compass &amp; Minimap are disabled for all players and controllers.</div>`
+            : ""
+        }
+      </div>
+
       <div style="display:flex;gap:4px;margin-bottom:8px;">
         ${(["off", "compass", "map"] as RadarDisplayMode[])
-          .map(
-            (m) => `
-            <button type="button" data-radar-set-mode="${m}" class="secondary-btn" style="flex:1;padding:4px 6px;font-size:0.72rem;${
-              mode === m
+          .map((m) => {
+            const allowed = radarSettingsStore.isModeAllowed(m);
+            const active = mode === m && allowed;
+            return `
+            <button type="button" data-radar-set-mode="${m}" class="secondary-btn" ${allowed ? "" : "disabled"} style="flex:1;padding:4px 6px;font-size:0.72rem;${
+              !allowed
+                ? "opacity:0.4;cursor:not-allowed;"
+                : active
                 ? "background:rgba(56,189,248,0.28);border-color:#38bdf8;color:#f8fafc;font-weight:700;"
                 : ""
             }">${m === "off" ? "Off" : m === "compass" ? "🧭 Compass" : "🗺️ Map"}</button>
-          `
-          )
+          `;
+          })
           .join("")}
       </div>
 
@@ -153,8 +198,35 @@ export class RadarPanelSection {
     `;
 
     // Bind dynamic inner controls
+    const saveBtn = container.querySelector("#btn-radar-save-project") as HTMLButtonElement | null;
+    const saveStatus = container.querySelector("#radar-save-status") as HTMLElement | null;
+    saveBtn?.addEventListener("click", async () => {
+      if (saveBtn.disabled) return;
+      saveBtn.disabled = true;
+      saveBtn.textContent = "⏳ Saving...";
+      if (saveStatus) {
+        saveStatus.textContent = "Saving...";
+        saveStatus.style.color = "#94a3b8";
+      }
+      const res = await DevConfigPersistence.saveRadarSettingsToProject(panel);
+      if (!res.ok) {
+        saveBtn.disabled = Boolean((panel as any).isOnlineLocked);
+        saveBtn.textContent = "💾 Save to Project";
+        if (saveStatus) {
+          saveStatus.textContent = `❌ ${res.error || "Save failed"}`;
+          saveStatus.style.color = "#f87171";
+        }
+      }
+    });
+
+    const defaultModeSel = container.querySelector("#sel-radar-default-mode") as HTMLSelectElement | null;
+    defaultModeSel?.addEventListener("change", () => {
+      radarSettingsStore.updateSettings({ defaultMode: defaultModeSel.value as RadarDisplayMode });
+    });
+
     container.querySelectorAll<HTMLButtonElement>("[data-radar-set-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (btn.disabled) return;
         const next = btn.dataset.radarSetMode as RadarDisplayMode | undefined;
         if (next) radarSettingsStore.setModeForPlayer(next, "primary");
       });

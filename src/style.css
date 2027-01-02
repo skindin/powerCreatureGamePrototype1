@@ -8231,3 +8231,12 @@ html.pwa-standalone .mobile-radar-switch {
     right: max(68px, calc(env(safe-area-inset-right) + 58px)) !important;
   }
 }
+
+#mobile-radar-switch-btn.radar-disabled,
+.mobile-radar-switch.radar-disabled {
+  display: none !important;
+}
+
+.mobile-radar-seg.hidden {
+  display: none !important;
+}
